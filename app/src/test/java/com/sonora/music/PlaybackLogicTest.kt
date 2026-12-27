@@ -111,6 +111,22 @@ class PlaybackLogicTest {
     }
 
     @Test
+    fun widevineKeyUrisAcceptsLegacyWebPlaybackDataUri() {
+        val legacy = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:10
+            #EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI="data:text/plain;base64,AAAA",KEYFORMATVERSIONS="1"
+            #EXTINF:10.0,
+            seg.m4s
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        assertEquals(
+            listOf("data:text/plain;base64,AAAA"),
+            AppleHlsResolver.widevineKeyUris(legacy),
+        )
+    }
+
+    @Test
     fun singleKeyPlaylistUsesItsOnlyKey() {
         val single = buildString {
             appendLine("#EXTM3U")

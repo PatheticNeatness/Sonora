@@ -372,7 +372,28 @@ class DownloadRepository(
                     saveFull(track, key, dir, effectiveQuality)
                 }
             }
-            if (primaryAttempt.isFailure && effectiveQuality.wantsLossless) {
+            val primaryError = primaryAttempt.exceptionOrNull()
+            if (primaryAttempt.isFailure &&
+                primaryError is com.sonora.music.playback.FairPlayOnlyHlsAsset &&
+                !transcodeLossless &&
+                nativeTranscode
+            ) {
+                dir.deleteRecursively()
+                dir.mkdirs()
+                runCatching {
+                    saveTranscoded(
+                        track = track,
+                        key = key,
+                        dir = dir,
+                        quality = AudioQuality.LOSSLESS,
+                        extraNote = "FairPlay-only track — saved via Native FairPlay",
+                    )
+                }.onFailure { error ->
+                    dir.deleteRecursively()
+                    dir.mkdirs()
+                    note = "FairPlay-only track — Native FairPlay failed (${error.friendlyMessage()})"
+                }.exceptionOrNull()
+            } else if (primaryAttempt.isFailure && effectiveQuality.wantsLossless) {
                 dir.deleteRecursively()
                 dir.mkdirs()
                 val err = primaryAttempt.exceptionOrNull()
@@ -509,7 +530,13 @@ class DownloadRepository(
         addOrReplace(entry)
     }
 
-    private suspend fun saveTranscoded(track: Track, key: String, dir: File, quality: AudioQuality) {
+    private suspend fun saveTranscoded(
+        track: Track,
+        key: String,
+        dir: File,
+        quality: AudioQuality,
+        extraNote: String? = null,
+    ) {
         updateActive(key) { it?.copy(progress = 0.08f, message = "Downloading lossless") }
         val result = hls.downloadAndTranscode(
             track = track,
@@ -536,7 +563,9 @@ class DownloadRepository(
             dirName = dir.name,
             mainFile = result.file.name,
             bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() },
-            note = result.fallbackNote,
+            note = listOfNotNull(extraNote, result.fallbackNote)
+                .joinToString(" · ")
+                .takeIf { it.isNotBlank() },
             quality = result.quality.takeIf { it.hasAnyInfo },
             hasLyrics = hasLyrics,
         )

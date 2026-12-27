@@ -747,10 +747,12 @@ class PlaybackCoordinator(
             val caps = TranscodeCapabilities.current()
             var extraNote: String? = null
             var streamQualityOverride: AudioQuality? = qualityOverride
+            var nativeAttempted = false
             val nativeTranscode = hls.nativeFairPlaySignedIn && caps.preferredOutput != null
             val canTranscodeLossless = hls.nativeFairPlaySignedIn &&
                 (nativeTranscode || (!caps.nativeAlacDecoder && caps.supportsLosslessTranscode))
             if (qualityOverride == null && requested.wantsLossless && canTranscodeLossless) {
+                nativeAttempted = true
                 if (caps.preferredOutput != null || caps.supportsLosslessTranscode) {
                     val cached = runCatching { hls.cachedTranscoded(track, requested) }.getOrNull()
                     if (cached != null) {
@@ -873,7 +875,59 @@ class PlaybackCoordinator(
                     notice = listOfNotNull(extraNote, stream.fallbackNote).takeIf { it.isNotEmpty() }?.joinToString(" · "),
                 )
             }
-            val reason = prepared.exceptionOrNull()?.let { shortReason(it) } ?: "Apple did not return a Widevine stream"
+            val preparedError = prepared.exceptionOrNull()
+            var fairPlayFailureReason: String? = null
+            if (preparedError is FairPlayOnlyHlsAsset &&
+                !nativeAttempted &&
+                hls.nativeFairPlaySignedIn &&
+                caps.preferredOutput != null
+            ) {
+                val genAtStart = generation
+                val updateProgress: (Float, String) -> Unit = { fraction, stage ->
+                    if (generation == genAtStart) {
+                        val clamped = fraction.coerceIn(0f, 1f)
+                        val percent = (clamped * 100f).toInt().coerceIn(0, 100)
+                        _state.update { current ->
+                            val now = current.nowPlaying
+                            if (current.isLoading && now != null && now.track.stableKey == track.stableKey) {
+                                current.copy(
+                                    loadingProgress = clamped,
+                                    nowPlaying = now.copy(sourceLabel = "$stage $percent%"),
+                                )
+                            } else current
+                        }
+                    }
+                }
+                val fallbackAttempt = runCatching {
+                    hls.transcodeOnline(
+                        track = track,
+                        quality = AudioQuality.LOSSLESS,
+                        onProgress = updateProgress,
+                        isCancelled = { generation != genAtStart },
+                    )
+                }
+                if (generation != genAtStart) throw kotlinx.coroutines.CancellationException("Superseded")
+                val transcoded = fallbackAttempt.getOrNull()
+                if (transcoded != null) {
+                    return Resolved(
+                        item = buildMediaItem(track, Uri.fromFile(transcoded.file)),
+                        sourceLabel = "Streaming",
+                        usedFullOnline = true,
+                        quality = transcoded.quality,
+                        notice = listOfNotNull(
+                            "FairPlay-only track — playing via Native FairPlay",
+                            transcoded.fallbackNote,
+                        ).joinToString(" · "),
+                    )
+                }
+                fallbackAttempt.exceptionOrNull()?.let { error ->
+                    Log.w(TAG, "Native FairPlay fallback failed for FairPlay-only track", error)
+                    fairPlayFailureReason = "FairPlay-only track — Native FairPlay failed (${shortReason(error)})"
+                }
+            }
+            val reason = fairPlayFailureReason
+                ?: preparedError?.let { shortReason(it) }
+                ?: "Apple did not return a Widevine stream"
             val savedPreview = savedPreviewFile
             if (savedPreview != null) {
                 return Resolved(

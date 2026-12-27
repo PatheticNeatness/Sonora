@@ -483,8 +483,8 @@ private fun ReleaseScreen(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            0f to MaterialTheme.colorScheme.background.copy(alpha = 0.97f),
-                            0.62f to MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
+                            0f to MaterialTheme.colorScheme.background,
+                            0.72f to MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
                             1f to Color.Transparent,
                         ),
                     ),
@@ -820,7 +820,7 @@ private fun ReleaseScreen(
                 }
             }
             AnimatedVisibility(
-                visible = !isAlbum && canScroll && release != null,
+                visible = !isAlbum && canScroll && release != null && topBarVisible.value,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 16.dp, bottom = LocalBottomOverlayPadding.current),
@@ -829,9 +829,9 @@ private fun ReleaseScreen(
                 exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
                     scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.85f),
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalAlignment = Alignment.End,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PlaylistJumpButton(
                         icon = Icons.Rounded.KeyboardArrowUp,

@@ -1,5 +1,6 @@
 package com.sonora.music.api
 
+import android.util.Log
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.SongCreditContributor
@@ -40,6 +41,7 @@ class AppleMusicApi(
     }
 
     companion object {
+        private const val TAG = "SonoraApi"
         private const val TRACK_PAGE_LIMIT = 100
         private const val MAX_TRACK_PAGES = 10
         private const val MAX_PLAYLIST_TRACKS = 1000
@@ -484,6 +486,74 @@ class AppleMusicApi(
         return json.decodeFromString<ApplePlayAssetsResponse>(body)
             .results.assets.firstOrNull()?.url?.takeIf { it.isNotBlank() }
     }
+
+    /**
+     * Legacy MZPlay webPlayback endpoint. Unlike the Enhanced HLS master, its `28:ctrp256`
+     * asset carries Widevine AES-CTR keys (URI="data:;base64,[kid]"), which lets older or
+     * FairPlay-only catalog items play through the device Widevine CDM.
+     */
+    suspend fun webPlaybackWidevineAssetUrls(catalogId: String, isLibrary: Boolean): List<String> =
+        withContext(Dispatchers.IO) {
+            val session = sessionStore.current ?: return@withContext emptyList()
+            val mediaToken = session.mediaUserToken.takeIf { it.isNotBlank() }
+                ?: return@withContext emptyList()
+            val payload = if (isLibrary && catalogId.startsWith("i.")) {
+                buildJsonObject {
+                    put("universalLibraryId", catalogId)
+                    put("isLibrary", true)
+                }
+            } else {
+                buildJsonObject { put("salableAdamId", catalogId) }
+            }.toString()
+            var forceRefresh = false
+            var attempt = 0
+            while (true) {
+                val developerToken = authManager.scrapeDeveloperToken(forceRefresh)
+                val request = Request.Builder()
+                    .url("https://play.music.apple.com/WebObjects/MZPlay.woa/wa/webPlayback")
+                    .header("Authorization", "Bearer $developerToken")
+                    .header("X-Apple-Music-User-Token", mediaToken)
+                    .header("Origin", AppleAuthManager.WEB_ORIGIN)
+                    .header("Referer", AppleAuthManager.WEB_ORIGIN + "/")
+                    .header("User-Agent", AppleAuthManager.DESKTOP_UA)
+                    .header("Accept", "application/json")
+                    .header("Content-Type", "application/json")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                val (code, successful, body) = client.newCall(request).execute().use { response ->
+                    Triple(response.code, response.isSuccessful, response.body.string())
+                }
+                if (successful) {
+                    val assets = runCatching {
+                        json.decodeFromString<AppleWebPlaybackResponse>(body)
+                    }.getOrNull()?.songList?.firstOrNull()?.assets.orEmpty()
+                    return@withContext assets
+                        .filter { asset ->
+                            asset.url.isNotBlank() &&
+                                (asset.flavor.contains(":ctr", ignoreCase = true) ||
+                                    asset.flavor.isBlank())
+                        }
+                        .sortedBy { asset ->
+                            when {
+                                asset.flavor.startsWith("28:ctr") -> 0
+                                asset.flavor.startsWith("32:ctr") -> 1
+                                else -> 2
+                            }
+                        }
+                        .map { it.url }
+                        .distinct()
+                }
+                if (code == 401 && attempt == 0) {
+                    attempt++
+                    forceRefresh = true
+                    continue
+                }
+                Log.w(TAG, "webPlayback HTTP $code for catalogId=$catalogId")
+                return@withContext emptyList()
+            }
+            @Suppress("UNREACHABLE_CODE")
+            emptyList()
+        }
 
     suspend fun songLyricsTtml(storefront: String, catalogId: String): String? {
         val endpoints = listOf(

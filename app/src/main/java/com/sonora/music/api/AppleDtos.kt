@@ -179,6 +179,23 @@ data class ApplePlayAsset(
 )
 
 @Serializable
+data class AppleWebPlaybackResponse(
+    val songList: List<AppleWebPlaybackSong> = emptyList(),
+)
+
+@Serializable
+data class AppleWebPlaybackSong(
+    val assets: List<AppleWebPlaybackAsset> = emptyList(),
+)
+
+@Serializable
+data class AppleWebPlaybackAsset(
+    val flavor: String = "",
+    @kotlinx.serialization.SerialName("URL")
+    val url: String = "",
+)
+
+@Serializable
 data class AppleStorefrontData(
     val id: String = "",
 )

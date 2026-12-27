@@ -110,7 +110,12 @@ data class TranscodedAudio(
     val fallbackNote: String? = null,
 )
 
-class FullPlaybackUnavailable(message: String) : Exception(message)
+open class FullPlaybackUnavailable(message: String) : Exception(message)
+
+/** Apple only publishes FairPlay-keyed streams for this song, so Widevine needs a fallback. */
+class FairPlayOnlyHlsAsset(
+    message: String = "FairPlay-only track — sign in to Native FairPlay in Settings",
+) : FullPlaybackUnavailable(message)
 
 /** Thrown when Apple's Web API refuses to issue a Widevine license for ALAC lossless audio. */
 class LosslessLicenseUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -157,6 +162,10 @@ class AppleHlsResolver(
         val isLibrary: Boolean,
     )
 
+    private class ResolveState {
+        var sawFairPlayOnly = false
+    }
+
     private data class SegmentTask(
         val url: String,
         val range: Pair<Long, Long>?,
@@ -168,7 +177,12 @@ class AppleHlsResolver(
         qualityOverride: AudioQuality? = null,
     ): PreparedFullStream = withContext(Dispatchers.IO) {
         val requested = qualityOverride ?: prefs.settings.value.streamingQuality
-        val variant = resolveVariant(track, requested) ?: throw FullPlaybackUnavailable("No Widevine HLS asset")
+        val resolveState = ResolveState()
+        val variant = resolveVariant(track, requested, resolveState) ?: throw if (resolveState.sawFairPlayOnly) {
+            FairPlayOnlyHlsAsset()
+        } else {
+            FullPlaybackUnavailable("No Widevine HLS asset")
+        }
         // Fresh directory per prepare: replaying a track must not delete files ExoPlayer is still reading.
         val playlistsRoot = File(context.cacheDir, "playlists").apply { mkdirs() }
         try {
@@ -212,7 +226,12 @@ class AppleHlsResolver(
         onProgress: (Float, Long) -> Unit = { _, _ -> },
     ): OfflinePrepared = withContext(Dispatchers.IO) {
         val requested = qualityOverride ?: prefs.settings.value.downloadQuality
-        val variant = resolveVariant(track, requested) ?: throw FullPlaybackUnavailable("No Widevine HLS asset")
+        val resolveState = ResolveState()
+        val variant = resolveVariant(track, requested, resolveState) ?: throw if (resolveState.sawFairPlayOnly) {
+            FairPlayOnlyHlsAsset()
+        } else {
+            FullPlaybackUnavailable("No Widevine HLS asset")
+        }
         downloadVariant(variant, workDir, onProgress)
     }
 
@@ -255,8 +274,13 @@ class AppleHlsResolver(
             if (currentSessionHash != null && rejectedAlacSessionHash == currentSessionHash) {
                 throw LosslessLicenseUnavailable("Apple Web API does not issue Widevine keys for ALAC")
             }
-            val variant = resolveVariant(track, quality)
-                ?: throw FullPlaybackUnavailable("No Widevine HLS asset")
+            val resolveState = ResolveState()
+            val variant = resolveVariant(track, quality, resolveState)
+                ?: throw if (resolveState.sawFairPlayOnly) {
+                    FairPlayOnlyHlsAsset("FairPlay-only track — Native FairPlay could not provide lossless audio")
+                } else {
+                    FullPlaybackUnavailable("No Widevine HLS asset")
+                }
             if (!variant.quality.isLossless) {
                 throw IOException(variant.fallbackNote ?: "Apple did not return a Widevine lossless stream")
             }
@@ -849,7 +873,11 @@ class AppleHlsResolver(
         )
     }
 
-    private suspend fun resolveVariant(track: Track, quality: AudioQuality): VariantResult? {
+    private suspend fun resolveVariant(
+        track: Track,
+        quality: AudioQuality,
+        state: ResolveState = ResolveState(),
+    ): VariantResult? {
         val catalogId = track.playableCatalogId ?: return null
         val storefronts = buildList {
             add(track.storefront.lowercase())
@@ -872,8 +900,12 @@ class AppleHlsResolver(
             if (remoteSourcesLoaded) return
             remoteSourcesLoaded = true
             if (sessionStore.current == null) return
-            val assetUrl = coroutineScope {
+            val (assetUrl, webPlaybackUrls) = coroutineScope {
                 val assetDeferred = async { runCatching { api.playAssetUrl(catalogId) }.getOrNull() }
+                val webPlaybackDeferred = async {
+                    runCatching { api.webPlaybackWidevineAssetUrls(catalogId, track.isLibrary) }
+                        .getOrDefault(emptyList())
+                }
                 for (sf in storefronts) {
                     val resource = runCatching { api.catalogSong(sf, catalogId) }.getOrNull() ?: continue
                     if (refetchedResource == null) {
@@ -888,12 +920,13 @@ class AppleHlsResolver(
                         break
                     }
                 }
-                assetDeferred.await()
+                assetDeferred.await() to webPlaybackDeferred.await()
             }
             val refetched = refetchedResource?.attributes?.extendedAssetUrls?.enhancedHls
                 ?.takeIf { it.isNotBlank() }
             val extras = buildList {
                 refetched?.let { add(AssetCandidate(it, catalogId, track.isLibrary)) }
+                webPlaybackUrls.forEach { add(AssetCandidate(it, catalogId, track.isLibrary)) }
                 assetUrl?.let { add(AssetCandidate(it, catalogId, track.isLibrary)) }
             }
             if (extras.isNotEmpty()) {
@@ -998,7 +1031,11 @@ class AppleHlsResolver(
             val master = runCatching { fetchText(masterUrl) }.getOrNull() ?: continue
             val variants = preferredVariants(master, quality = effectiveQuality, allowAlac = allowAlac)
             if (variants.isEmpty()) {
-                val pssh = widevinePssh(master) ?: continue
+                val pssh = widevinePssh(master)
+                if (pssh == null) {
+                    if (hasFairPlayKey(master)) state.sawFairPlayOnly = true
+                    continue
+                }
                 val direct = VariantResult(
                     playlistUrl = masterUrl,
                     playlistBody = master,
@@ -1020,6 +1057,7 @@ class AppleHlsResolver(
                 val media = runCatching { fetchText(playlistUrl) }.getOrNull() ?: continue
                 val pssh = widevinePssh(media)
                 if (pssh == null) {
+                    if (hasFairPlayKey(media)) state.sawFairPlayOnly = true
                     if (variant.isLossless) skippedLosslessNoWidevine = true
                     continue
                 }
@@ -1077,6 +1115,10 @@ class AppleHlsResolver(
             fb.copy(fallbackNote = note)
         }
     }
+
+    private fun hasFairPlayKey(playlist: String): Boolean =
+        playlist.contains("com.apple.streamingkeydelivery", ignoreCase = true) ||
+            playlist.contains("skd://", ignoreCase = true)
 
     private fun normalizedSongTitle(raw: String): String {
         var value = raw.lowercase()
@@ -1320,8 +1362,12 @@ class AppleHlsResolver(
             for (line in mediaPlaylist.lineSequence()) {
                 if (!line.startsWith("#EXT-X-KEY:")) continue
                 val attrs = parseAttributeList(line.substringAfter("#EXT-X-KEY:"))
-                if (attrs["KEYFORMAT"] != WIDEVINE_KEY_FORMAT) continue
                 val uri = attrs["URI"]?.takeIf { it.isNotBlank() } ?: continue
+                val keyFormat = attrs["KEYFORMAT"].orEmpty()
+                val isWidevine = keyFormat == WIDEVINE_KEY_FORMAT ||
+                    (keyFormat.isBlank() && uri.startsWith("data:") &&
+                        uri.contains("base64,", ignoreCase = true))
+                if (!isWidevine) continue
                 if (uri !in result) result += uri
             }
             return result
