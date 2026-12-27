@@ -1003,15 +1003,16 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Text(
-                                    strings.upToDateText(state.currentVersion),
+                                    text = strings.upToDateText(state.currentVersion),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f),
                                 )
                                 TextButton(onClick = { updater.checkForUpdates(manual = true) }) {
-                                    Text(strings.checkAgain)
+                                    Text(strings.checkAgain, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
