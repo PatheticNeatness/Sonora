@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,10 +73,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -101,6 +108,34 @@ import kotlinx.coroutines.delay
 
 val LocalBottomOverlayPadding = compositionLocalOf { 0.dp }
 val LocalShowDownloadQuality = compositionLocalOf { true }
+
+/** Hides the soft keyboard whenever a list inside this container starts scrolling. */
+@Composable
+fun Modifier.dismissKeyboardOnScroll(): Modifier {
+    val focusManager = LocalFocusManager.current
+    val connection = remember(focusManager) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput &&
+                    (kotlin.math.abs(available.x) > 0.5f || kotlin.math.abs(available.y) > 0.5f)
+                ) {
+                    focusManager.clearFocus()
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    return nestedScroll(connection)
+}
+
+/** Clears focus and hides the keyboard when tapping empty space outside child controls. */
+@Composable
+fun Modifier.dismissKeyboardOnTapOutside(): Modifier {
+    val focusManager = LocalFocusManager.current
+    return pointerInput(focusManager) {
+        detectTapGestures(onTap = { focusManager.clearFocus() })
+    }
+}
 
 enum class TrackDownloadState { NONE, QUEUED, DOWNLOADING, FAILED, OFFLINE_FULL, OFFLINE_PREVIEW }
 
@@ -508,6 +543,7 @@ fun TrackRow(
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     val showDownloadQuality = LocalShowDownloadQuality.current
+    val focusManager = LocalFocusManager.current
     val isDownloading = downloadState == TrackDownloadState.DOWNLOADING
     val isQueued = downloadState == TrackDownloadState.QUEUED
     val isOffline = downloadState == TrackDownloadState.OFFLINE_FULL || downloadState == TrackDownloadState.OFFLINE_PREVIEW
@@ -521,7 +557,10 @@ fun TrackRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+            .clickable {
+                focusManager.clearFocus()
+                onClick()
+            },
     ) {
         if (isDownloading && animatedProgress > 0.005f) {
             Box(

@@ -415,6 +415,27 @@ class AppleMusicApi(
         return json.decodeFromString<AppleResourceListResponse>(body).data
     }
 
+    suspend fun listenNowRecommendations(): List<AppleRecommendation> {
+        val offsetMinutes = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000
+        val sign = if (offsetMinutes >= 0) "+" else "-"
+        val absoluteMinutes = kotlin.math.abs(offsetMinutes)
+        val timezone = "%s%02d:%02d".format(sign, absoluteMinutes / 60, absoluteMinutes % 60)
+        val body = get(
+            "/v1/me/recommendations",
+            listOf(
+                "name" to "listen-now",
+                "timezone" to timezone,
+                "include[personal-recommendation]" to "primary-content",
+                "types" to "albums,playlists,library-playlists,stations,artists",
+                "art[url]" to "f",
+                "platform" to "web",
+                "limit[personal-recommendation]" to "20",
+            ),
+            requiresSession = true,
+        )
+        return json.decodeFromString<AppleRecommendationResponse>(body).data
+    }
+
     suspend fun catalogSong(storefront: String, id: String): AppleResource? {
         val body = get(
             "/v1/catalog/$storefront/songs/$id",

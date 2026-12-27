@@ -57,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +74,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.role
@@ -224,6 +226,15 @@ fun SonoraRoot() {
     var showSettings by remember { mutableStateOf(false) }
     var showLogin by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
+    var nowPlayingPresentation by remember { mutableIntStateOf(0) }
+    val focusManager = LocalFocusManager.current
+    val openNowPlaying: () -> Unit = {
+        if (playbackState.nowPlaying != null) {
+            focusManager.clearFocus()
+            nowPlayingPresentation++
+            showNowPlaying = true
+        }
+    }
     var dismissedUpdateTag by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryFocusRequest by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var downloadsFocusTrackKey by remember { mutableStateOf<String?>(null) }
@@ -387,7 +398,7 @@ fun SonoraRoot() {
                             onRequireSignIn = { showLogin = true },
                             onPlaylistMutated = { libraryRevision++ },
                             onBack = { route = Route.Tabs },
-                            onOpenNowPlaying = { showNowPlaying = true },
+                            onOpenNowPlaying = openNowPlaying,
                         )
                     }
                     is Route.AlbumRoute -> ScreenLayer(covered = detailCovered) {
@@ -401,7 +412,7 @@ fun SonoraRoot() {
                             focusTrackKey = current.focusTrackKey,
                             onRequireSignIn = { showLogin = true },
                             onBack = { route = Route.Tabs },
-                            onOpenNowPlaying = { showNowPlaying = true },
+                            onOpenNowPlaying = openNowPlaying,
                         )
                     }
                     is Route.ArtistRoute -> ScreenLayer(covered = detailCovered) {
@@ -412,7 +423,7 @@ fun SonoraRoot() {
                             playback = container.playback,
                             downloads = container.downloads,
                             onBack = { route = Route.Tabs },
-                            onOpenNowPlaying = { showNowPlaying = true },
+                            onOpenNowPlaying = openNowPlaying,
                             onOpenAlbum = { route = Route.AlbumRoute(it) },
                         )
                     }
@@ -424,7 +435,7 @@ fun SonoraRoot() {
                             downloads = container.downloads,
                             focusTrackKey = current.focusTrackKey,
                             onBack = { route = Route.Tabs },
-                            onOpenNowPlaying = { showNowPlaying = true },
+                            onOpenNowPlaying = openNowPlaying,
                             onOpenPlaylist = { route = Route.PlaylistRoute(it) },
                             onOpenAlbum = { route = Route.AlbumRoute(it) },
                         )
@@ -450,9 +461,7 @@ fun SonoraRoot() {
                 ) {
                     MiniPlayerBar(
                         state = playbackState,
-                        onOpen = {
-                            if (playbackState.nowPlaying != null) showNowPlaying = true
-                        },
+                        onOpen = openNowPlaying,
                         onTogglePlay = { container.playback.togglePlayPause() },
                         onNext = { container.playback.next() },
                     )
@@ -460,6 +469,7 @@ fun SonoraRoot() {
                         tabs = tabs,
                         selectedIndex = safeTab,
                         onSelect = { selected ->
+                            focusManager.clearFocus()
                             tab = selected
                             route = Route.Tabs
                         },
@@ -496,8 +506,9 @@ fun SonoraRoot() {
                 exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(),
             ) {
                 ScreenLayer {
-                    NowPlayingScreen(
-                        playback = container.playback,
+                    key(nowPlayingPresentation) {
+                        NowPlayingScreen(
+                            playback = container.playback,
                         repo = container.repo,
                         downloads = container.downloads,
                         lyricsRepo = container.lyrics,
@@ -537,6 +548,7 @@ fun SonoraRoot() {
                         },
                         onBack = { showNowPlaying = false },
                     )
+                    }
                 }
             }
             if (showLogin) {

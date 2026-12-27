@@ -29,6 +29,19 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 @Serializable
+data class HomeShelfItem(
+    val album: Album? = null,
+    val playlist: Playlist? = null,
+)
+
+@Serializable
+data class HomeShelf(
+    val id: String,
+    val title: String,
+    val items: List<HomeShelfItem> = emptyList(),
+)
+
+@Serializable
 data class HomeData(
     val storefront: String,
     val topSongs: List<Track>,
@@ -37,6 +50,8 @@ data class HomeData(
     val recentlyPlayed: List<Track> = emptyList(),
     val libraryPlaylists: List<Playlist> = emptyList(),
     val signedIn: Boolean = false,
+    val shelves: List<HomeShelf> = emptyList(),
+    val schemaVersion: Int = 0,
 )
 
 @Serializable
@@ -316,9 +331,11 @@ class MusicRepository(
         val storefront = activeStorefront()
         val key = homeKey()
         if (!force) {
-            getOrLoadHomeEntry(key)?.takeIf { fresh(it, HOME_TTL) }?.let {
-                return it.value.copy(libraryPlaylists = applyPlaylistOverrides(it.value.libraryPlaylists))
-            }
+            getOrLoadHomeEntry(key)
+                ?.takeIf { fresh(it, HOME_TTL) && it.value.schemaVersion >= HOME_SCHEMA_VERSION }
+                ?.let {
+                    return it.value.copy(libraryPlaylists = applyPlaylistOverrides(it.value.libraryPlaylists))
+                }
         }
 
         val data = supervisorScope {
@@ -330,6 +347,9 @@ class MusicRepository(
             } else null
             val libraryDeferred = if (session != null) {
                 async { runCatching { api.libraryPlaylists(limit = 20, maxPages = 1).items }.getOrDefault(emptyList()) }
+            } else null
+            val recommendationsDeferred = if (session != null) {
+                async { runCatching { api.listenNowRecommendations() }.getOrDefault(emptyList()) }
             } else null
 
             val songs = songsDeferred.await().results.songs.firstOrNull()?.data.orEmpty()
@@ -344,6 +364,23 @@ class MusicRepository(
                     libraryDeferred?.await().orEmpty().mapNotNull { it.toPlaylist(storefront) },
                 ),
             )
+            val shelves = recommendationsDeferred?.await().orEmpty().mapNotNull { rec ->
+                val title = rec.attributes.title.stringForDisplay
+                    .ifBlank { rec.attributes.title.standard }
+                    .ifBlank { rec.attributes.title.short }
+                    .trim()
+                if (title.isBlank()) return@mapNotNull null
+                val items = rec.relationships.contents.data.mapNotNull { resource ->
+                    when (resource.type) {
+                        "albums", "library-albums" ->
+                            resource.toAlbum(storefront)?.let { HomeShelfItem(album = it) }
+                        "playlists", "library-playlists" ->
+                            HomeShelfItem(playlist = resource.toPlaylist(storefront))
+                        else -> null
+                    }
+                }
+                if (items.isEmpty()) null else HomeShelf(id = rec.id, title = title, items = items)
+            }
 
             HomeData(
                 storefront = storefront,
@@ -353,6 +390,8 @@ class MusicRepository(
                 recentlyPlayed = recent,
                 libraryPlaylists = library,
                 signedIn = session != null,
+                shelves = shelves,
+                schemaVersion = HOME_SCHEMA_VERSION,
             )
         }
         val now = System.currentTimeMillis()
@@ -760,6 +799,7 @@ class MusicRepository(
     companion object {
         private const val ARTWORK_MEMO_KEY = "playlist_artwork_memo"
         const val CREDITS_FILE_NAME = "credits.json"
+        const val HOME_SCHEMA_VERSION = 1
         const val HOME_TTL = 15 * 60 * 1000L
         const val CHARTS_TTL = 30 * 60 * 1000L
         const val LIBRARY_TTL = 30 * 60 * 1000L

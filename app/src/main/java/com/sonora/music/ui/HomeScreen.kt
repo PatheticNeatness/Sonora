@@ -92,6 +92,7 @@ fun HomeScreen(
     val active by downloads.active.collectAsStateWithLifecycle()
     val playbackState by playback.state.collectAsStateWithLifecycle()
     val signedIn = session != null
+    val hasPersonalizedHome = signedIn && !data?.shelves.isNullOrEmpty()
 
     LaunchedEffect(refreshTick, session?.mediaUserToken, storefront) {
         val force = refreshTick > 0
@@ -100,7 +101,7 @@ fun HomeScreen(
         error = null
         runCatching { repo.loadHome(force = force) }
             .onSuccess { data = it }
-            .onFailure { error = it.message ?: "Could not load Apple Music charts." }
+            .onFailure { error = it.message ?: "Could not load Home." }
         loading = false
         syncing = false
     }
@@ -121,7 +122,11 @@ fun HomeScreen(
                     Column {
                         Text("Sonora", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "Apple Music charts · ${storefrontName(storefront)}",
+                            text = if (hasPersonalizedHome) {
+                                "Listen Now · ${storefrontName(storefront)}"
+                            } else {
+                                "Apple Music charts · ${storefrontName(storefront)}"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -131,7 +136,7 @@ fun HomeScreen(
                     TopSyncAction(
                         syncing = syncing,
                         onSync = { if (!syncing) refreshTick++ },
-                        contentDescription = "Sync charts",
+                        contentDescription = if (hasPersonalizedHome) "Sync home" else "Sync charts",
                     )
                     Box {
                         IconButton(onClick = { showMenu = true }) {
@@ -263,7 +268,7 @@ fun HomeScreen(
         val home = data
         when {
             loading && home == null -> Box(Modifier.fillMaxSize().padding(padding)) {
-                AppLoading(label = "Loading charts…", modifier = Modifier.align(Alignment.Center))
+                AppLoading(label = "Loading Home…", modifier = Modifier.align(Alignment.Center))
             }
             error != null && home == null -> Box(Modifier.fillMaxSize().padding(padding)) {
                 ErrorState(
@@ -297,6 +302,33 @@ fun HomeScreen(
                                 error = error.orEmpty(),
                                 onRetry = { refreshTick++ },
                             )
+                        }
+                    }
+                    if (signedIn && home.shelves.isNotEmpty()) {
+                        home.shelves.forEach { shelf ->
+                            item(key = "shelf-title-${shelf.id}") {
+                                SectionHeader(title = shelf.title)
+                            }
+                            item(key = "shelf-row-${shelf.id}") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    itemsIndexed(
+                                        shelf.items,
+                                        key = { index, item ->
+                                            "shelf-${shelf.id}-$index-${item.album?.id ?: item.playlist?.id.orEmpty()}"
+                                        },
+                                    ) { _, item ->
+                                        val album = item.album
+                                        val playlist = item.playlist
+                                        when {
+                                            album != null -> AlbumCard(album = album, onClick = { onOpenAlbum(album) })
+                                            playlist != null -> PlaylistCard(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     val topSongs = home.topSongs
@@ -388,7 +420,7 @@ fun HomeScreen(
                             }
                         }
                     }
-                    if (topSongs.isEmpty() && home.topAlbums.isEmpty() && home.topPlaylists.isEmpty()) {
+                    if (topSongs.isEmpty() && home.topAlbums.isEmpty() && home.topPlaylists.isEmpty() && home.shelves.isEmpty()) {
                         item {
                             EmptyState(
                                 icon = Icons.Rounded.Album,

@@ -116,7 +116,13 @@ fun SearchScreen(
             TopAppBar(title = { Text("Search", fontWeight = FontWeight.SemiBold) })
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .dismissKeyboardOnScroll()
+                .dismissKeyboardOnTapOutside(),
+        ) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -203,9 +209,9 @@ fun SearchScreen(
                     downloads = downloads,
                     offline = offline,
                     active = active,
-                    onOpenPlaylist = onOpenPlaylist,
-                    onOpenAlbum = onOpenAlbum,
-                    onOpenArtist = onOpenArtist,
+                    onOpenPlaylist = { focusManager.clearFocus(); onOpenPlaylist(it) },
+                    onOpenAlbum = { focusManager.clearFocus(); onOpenAlbum(it) },
+                    onOpenArtist = { focusManager.clearFocus(); onOpenArtist(it) },
                 )
             }
         }

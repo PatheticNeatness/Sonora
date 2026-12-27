@@ -240,6 +240,7 @@ private fun ReleaseScreen(
     var didAutoScrollToCurrent by remember(loadKey) { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
     val playbackState by playback.state.collectAsStateWithLifecycle()
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val active by downloads.active.collectAsStateWithLifecycle()
@@ -468,7 +469,7 @@ private fun ReleaseScreen(
     }
     val topBarVisible = remember { mutableStateOf(true) }
     val topBarRevealJob = remember { mutableStateOf<Job?>(null) }
-    val topBarScrollConnection = remember(scope, searchRevealThresholdPx) {
+    val topBarScrollConnection = remember(scope, searchRevealThresholdPx, focusManager) {
         object : NestedScrollConnection {
             private fun scheduleReveal(delayMs: Long) {
                 topBarRevealJob.value?.cancel()
@@ -479,6 +480,11 @@ private fun ReleaseScreen(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput &&
+                    (kotlin.math.abs(consumed.y) > 0.5f || kotlin.math.abs(available.y) > 0.5f)
+                ) {
+                    focusManager.clearFocus()
+                }
                 val atTop = !listState.canScrollBackward
                 val overscrollDown = !isAlbum &&
                     source == NestedScrollSource.UserInput &&
@@ -525,6 +531,7 @@ private fun ReleaseScreen(
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize().dismissKeyboardOnTapOutside(),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             AnimatedVisibility(
@@ -704,7 +711,6 @@ private fun ReleaseScreen(
                         }
                         if (!isAlbum) {
                             item(key = "playlist-search") {
-                                val focusManager = LocalFocusManager.current
                                 AnimatedVisibility(
                                     visible = showPlaylistSearch,
                                     enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
@@ -745,11 +751,16 @@ private fun ReleaseScreen(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                                     )
                                 },
-                                onPlay = { if (displayedTracks.isNotEmpty()) playback.playQueue(displayedTracks, 0, origin = origin) },
+                                onPlay = {
+                                    focusManager.clearFocus()
+                                    if (displayedTracks.isNotEmpty()) playback.playQueue(displayedTracks, 0, origin = origin)
+                                },
                                 onShuffle = {
+                                    focusManager.clearFocus()
                                     if (displayedTracks.isNotEmpty()) playback.playQueue(displayedTracks.shuffled(), 0, origin = origin)
                                 },
                                 onDownloadIconClick = {
+                                    focusManager.clearFocus()
                                     if (allDownloaded) {
                                         showRemoveDownloadsConfirm = true
                                     } else {

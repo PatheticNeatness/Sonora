@@ -36,6 +36,7 @@ data class ApplePreview(
 data class AppleText(
     val short: String = "",
     val standard: String = "",
+    val stringForDisplay: String = "",
 )
 
 @Serializable
@@ -122,6 +123,37 @@ data class AppleResourceResponse(
 data class AppleResourceListResponse(
     val data: List<AppleResource> = emptyList(),
     val next: String = "",
+)
+
+@Serializable
+data class AppleDisplay(
+    val kind: String = "",
+)
+
+@Serializable
+data class AppleRecommendationAttributes(
+    val title: AppleText = AppleText(),
+    val titleWithoutName: AppleText = AppleText(),
+    val display: AppleDisplay = AppleDisplay(),
+    val hasSeeAll: Boolean = false,
+)
+
+@Serializable
+data class AppleRecommendationRelationships(
+    val contents: AppleTrackRelationship = AppleTrackRelationship(),
+)
+
+@Serializable
+data class AppleRecommendation(
+    val id: String = "",
+    val type: String = "",
+    val attributes: AppleRecommendationAttributes = AppleRecommendationAttributes(),
+    val relationships: AppleRecommendationRelationships = AppleRecommendationRelationships(),
+)
+
+@Serializable
+data class AppleRecommendationResponse(
+    val data: List<AppleRecommendation> = emptyList(),
 )
 
 @Serializable
