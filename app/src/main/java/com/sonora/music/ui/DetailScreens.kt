@@ -68,6 +68,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,14 +85,17 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -241,15 +245,23 @@ private fun ReleaseScreen(
 
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
-    val playbackState by playback.state.collectAsStateWithLifecycle()
+    val activeTrackState by remember(playback) {
+        playback.state
+            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
+    )
+    val activeTrackKey = activeTrackState.first
+    val isTrackPlaying = activeTrackState.second
     val offline by downloads.downloads.collectAsStateWithLifecycle()
+    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
     val active by downloads.active.collectAsStateWithLifecycle()
     val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
 
     val sortOption = settings.playlistTrackSort
     var playlistSearchQuery by remember(loadKey) { mutableStateOf("") }
     var playlistSearchRevealed by remember(loadKey) { mutableStateOf(false) }
-    var playlistPullDistance by remember(loadKey) { mutableFloatStateOf(0f) }
     val searchRevealThresholdPx = with(LocalDensity.current) { 44.dp.toPx() }
     val showPlaylistSearch = !isAlbum && (playlistSearchRevealed || playlistSearchQuery.isNotBlank())
     val sortedTracks = remember(detail?.tracks, sortOption) {
@@ -271,14 +283,20 @@ private fun ReleaseScreen(
         }
     }
     val uniqueTracks = remember(sortedTracks) { sortedTracks.distinctBy { it.stableKey } }
-    val downloadedCount = uniqueTracks.count { t ->
-        val st = computeDownloadState(t, offline, active)
-        st == TrackDownloadState.OFFLINE_FULL || st == TrackDownloadState.OFFLINE_PREVIEW
+    val downloadCounts = remember(uniqueTracks, offlineByKey, active) {
+        var dl = 0
+        var prog = 0
+        for (t in uniqueTracks) {
+            when (computeDownloadState(t, offlineByKey, active)) {
+                TrackDownloadState.OFFLINE_FULL, TrackDownloadState.OFFLINE_PREVIEW -> dl++
+                TrackDownloadState.QUEUED, TrackDownloadState.DOWNLOADING -> prog++
+                else -> Unit
+            }
+        }
+        dl to prog
     }
-    val inProgressCount = uniqueTracks.count { t ->
-        val st = computeDownloadState(t, offline, active)
-        st == TrackDownloadState.QUEUED || st == TrackDownloadState.DOWNLOADING
-    }
+    val downloadedCount = downloadCounts.first
+    val inProgressCount = downloadCounts.second
     val allDownloaded = uniqueTracks.isNotEmpty() && downloadedCount >= uniqueTracks.size
 
     val quickCoverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -320,7 +338,7 @@ private fun ReleaseScreen(
     // When entering a playlist/album again, jump directly to the currently playing track if it belongs here.
     LaunchedEffect(loadKey, focusTrackKey, displayedTracks.size) {
         if (focusTrackKey != null || didAutoScrollToCurrent || displayedTracks.isEmpty()) return@LaunchedEffect
-        val currentKey = playbackState.nowPlaying?.track?.stableKey
+        val currentKey = activeTrackKey
         didAutoScrollToCurrent = true
         if (currentKey != null) {
             val idx = displayedTracks.indexOfFirst { it.stableKey == currentKey }
@@ -356,7 +374,7 @@ private fun ReleaseScreen(
     }
 
     aboutSongTrack?.let { track ->
-        val activeQuality = playbackState.nowPlaying?.takeIf { it.track.stableKey == track.stableKey }?.quality
+        val activeQuality = playback.state.value.nowPlaying?.takeIf { it.track.stableKey == track.stableKey }?.quality
         AboutSongSheet(
             track = track,
             repo = repo,
@@ -464,70 +482,64 @@ private fun ReleaseScreen(
 
     val listBottomPadding = LocalBottomOverlayPadding.current + 16.dp
     val listTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
-    val canScroll by remember {
+    val canScroll = remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
     }
-    val topBarVisible = remember { mutableStateOf(true) }
-    val topBarRevealJob = remember { mutableStateOf<Job?>(null) }
-    val topBarScrollConnection = remember(scope, searchRevealThresholdPx, focusManager) {
-        object : NestedScrollConnection {
-            private fun scheduleReveal(delayMs: Long) {
-                topBarRevealJob.value?.cancel()
-                topBarRevealJob.value = scope.launch {
-                    delay(delayMs)
-                    topBarVisible.value = true
+    val topBarVisible = remember(loadKey) { mutableStateOf(true) }
+    LaunchedEffect(listState, loadKey) {
+        topBarVisible.value = true
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling) {
+                    if (showPlaylistSearch) focusManager.clearFocus()
+                    if (listState.canScrollBackward && topBarVisible.value) {
+                        topBarVisible.value = false
+                    }
+                } else if (!topBarVisible.value) {
+                    delay(180L)
+                    if (!listState.isScrollInProgress) {
+                        topBarVisible.value = true
+                    }
                 }
             }
+    }
+    val topBarScrollConnection = remember(searchRevealThresholdPx, isAlbum) {
+        object : NestedScrollConnection {
+            private var pullDistance = 0f
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput &&
-                    (kotlin.math.abs(consumed.y) > 0.5f || kotlin.math.abs(available.y) > 0.5f)
-                ) {
-                    focusManager.clearFocus()
-                }
+                if (isAlbum) return Offset.Zero
                 val atTop = !listState.canScrollBackward
-                val overscrollDown = !isAlbum &&
-                    source == NestedScrollSource.UserInput &&
+                val overscrollDown = source == NestedScrollSource.UserInput &&
                     atTop &&
                     (consumed.y > 0f || available.y > 0f)
                 if (overscrollDown) {
                     val pullDelta = if (consumed.y > 0f) consumed.y else available.y
                     if (!playlistSearchRevealed) {
-                        playlistPullDistance += pullDelta
-                        if (playlistPullDistance >= searchRevealThresholdPx) {
+                        pullDistance += pullDelta
+                        if (pullDistance >= searchRevealThresholdPx) {
                             playlistSearchRevealed = true
-                            playlistPullDistance = 0f
+                            pullDistance = 0f
                         }
                     }
-                    topBarRevealJob.value?.cancel()
-                    topBarVisible.value = true
+                    if (!topBarVisible.value) topBarVisible.value = true
                     return Offset.Zero
                 }
-                if (!isAlbum && playlistSearchRevealed && playlistSearchQuery.isBlank() &&
-                    source == NestedScrollSource.UserInput && consumed.y < -4f
+                if (playlistSearchRevealed && playlistSearchQuery.isBlank() &&
+                    source == NestedScrollSource.UserInput && consumed.y < -8f
                 ) {
                     playlistSearchRevealed = false
-                    playlistPullDistance = 0f
-                }
-                val dy = kotlin.math.abs(consumed.y)
-                val threshold = if (source == NestedScrollSource.SideEffect) 4f else 1f
-                if (dy >= threshold) {
-                    if (topBarVisible.value) topBarVisible.value = false
-                    scheduleReveal(160L)
+                    pullDistance = 0f
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                playlistPullDistance = 0f
-                if (!topBarVisible.value) scheduleReveal(80L)
+                pullDistance = 0f
                 return Velocity.Zero
             }
         }
-    }
-    LaunchedEffect(loadKey) {
-        topBarRevealJob.value?.cancel()
-        topBarVisible.value = true
     }
 
     Scaffold(
@@ -790,10 +802,14 @@ private fun ReleaseScreen(
                                 }
                             }
                         }
-                        itemsIndexed(displayedTracks, key = { index, track -> "${track.stableKey}-$index" }) { index, track ->
-                            val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+                        itemsIndexed(
+                            items = displayedTracks,
+                            key = { index, track -> "${track.stableKey}-$index" },
+                            contentType = { _, _ -> "track" },
+                        ) { index, track ->
+                            val isCurrent = activeTrackKey == track.stableKey
                             val isHighlighted = highlightedTrackKey == track.stableKey
-                            val dlState = computeDownloadState(track, offline, active)
+                            val dlState = computeDownloadState(track, offlineByKey, active)
                             val isOffline = dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW
                             var trackMenuOpen by remember { mutableStateOf(false) }
                             Row(
@@ -810,11 +826,11 @@ private fun ReleaseScreen(
                                     trailingNumber = index + 1,
                                     showArtwork = true,
                                     isCurrent = isCurrent,
-                                    isPlaying = isCurrent && playbackState.isPlaying,
+                                    isPlaying = isCurrent && isTrackPlaying,
                                     onClick = { playback.playQueue(displayedTracks, index, origin = origin) },
                                     downloadState = dlState,
                                     downloadProgress = computeDownloadProgress(track, active),
-                                    downloadQualityTag = computeDownloadQualityTag(track, offline),
+                                    downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                     modifier = Modifier.weight(1f).padding(start = 4.dp),
                                 )
@@ -830,92 +846,94 @@ private fun ReleaseScreen(
                                             modifier = Modifier.size(20.dp),
                                         )
                                     }
-                                    DropdownMenu(
-                                        expanded = trackMenuOpen,
-                                        onDismissRequest = { trackMenuOpen = false },
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("About song") },
-                                            leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                                            onClick = {
-                                                trackMenuOpen = false
-                                                aboutSongTrack = track
-                                            },
-                                        )
-                                        if (dlState == TrackDownloadState.NONE ||
-                                            dlState == TrackDownloadState.FAILED ||
-                                            dlState == TrackDownloadState.OFFLINE_PREVIEW
+                                    if (trackMenuOpen) {
+                                        DropdownMenu(
+                                            expanded = true,
+                                            onDismissRequest = { trackMenuOpen = false },
                                         ) {
+                                            val strings = LocalStrings.current
                                             DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        when (dlState) {
-                                                            TrackDownloadState.FAILED -> "Retry download"
-                                                            TrackDownloadState.OFFLINE_PREVIEW -> "Download full song & lyrics"
-                                                            else -> "Download song & lyrics"
-                                                        },
-                                                    )
-                                                },
-                                                leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                                text = { Text(strings.aboutSong) },
+                                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
                                                 onClick = {
                                                     trackMenuOpen = false
-                                                    handleTrackDownload(track, downloads, offline, active)
+                                                    aboutSongTrack = track
                                                 },
                                             )
-                                        }
-                                        DropdownMenuItem(
-                                            text = { Text("Add to playlist") },
-                                            leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
-                                            onClick = {
-                                                trackMenuOpen = false
-                                                if (!signedIn) onRequireSignIn() else addToPlaylistTrack = track
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Add to library") },
-                                            leadingIcon = { Icon(Icons.Rounded.LibraryAdd, contentDescription = null) },
-                                            onClick = {
-                                                trackMenuOpen = false
-                                                if (!signedIn) {
-                                                    onRequireSignIn()
-                                                    return@DropdownMenuItem
-                                                }
-                                                scope.launch {
-                                                    runCatching { repo.addSongToLibrary(track) }
-                                                        .onSuccess { actionNotice = "Added \"${track.title}\" to your library" }
-                                                        .onFailure { actionNotice = it.message ?: "Could not add song to library." }
-                                                }
-                                            },
-                                        )
-                                        if (editablePlaylist != null) {
+                                            if (dlState == TrackDownloadState.NONE ||
+                                                dlState == TrackDownloadState.FAILED ||
+                                                dlState == TrackDownloadState.OFFLINE_PREVIEW
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            when (dlState) {
+                                                                TrackDownloadState.FAILED -> strings.retryDownload
+                                                                else -> strings.downloadSongAndLyrics
+                                                            },
+                                                        )
+                                                    },
+                                                    leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                                    onClick = {
+                                                        trackMenuOpen = false
+                                                        handleTrackDownload(track, downloads, offline, active)
+                                                    },
+                                                )
+                                            }
                                             DropdownMenuItem(
-                                                text = { Text("Remove from playlist") },
-                                                leadingIcon = { Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = null) },
+                                                text = { Text(strings.addToPlaylist) },
+                                                leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
                                                 onClick = {
                                                     trackMenuOpen = false
+                                                    if (!signedIn) onRequireSignIn() else addToPlaylistTrack = track
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(strings.addToLibrary) },
+                                                leadingIcon = { Icon(Icons.Rounded.LibraryAdd, contentDescription = null) },
+                                                onClick = {
+                                                    trackMenuOpen = false
+                                                    if (!signedIn) {
+                                                        onRequireSignIn()
+                                                        return@DropdownMenuItem
+                                                    }
                                                     scope.launch {
-                                                        runCatching { repo.removeTrackFromLibraryPlaylist(editablePlaylist.id, track) }
-                                                            .onSuccess {
-                                                                actionNotice = "Removed \"${track.title}\" from playlist"
-                                                                onPlaylistMutated()
-                                                                refreshTick++
-                                                            }
-                                                            .onFailure { err ->
-                                                                actionNotice = err.message ?: "Apple's web API did not allow removing this track."
-                                                            }
+                                                        runCatching { repo.addSongToLibrary(track) }
+                                                            .onSuccess { actionNotice = "${strings.addToLibrary}: \"${track.title}\"" }
+                                                            .onFailure { actionNotice = it.message ?: strings.somethingWentWrong }
                                                     }
                                                 },
                                             )
-                                        }
-                                        if (isOffline) {
-                                            RemoveDownloadMenuItem(
-                                                text = "Remove download",
-                                                onClick = {
-                                                    trackMenuOpen = false
-                                                    downloads.remove(track.stableKey)
-                                                    actionNotice = "Removed download for \"${track.title}\""
-                                                },
-                                            )
+                                            if (editablePlaylist != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(strings.removeFromPlaylist) },
+                                                    leadingIcon = { Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = null) },
+                                                    onClick = {
+                                                        trackMenuOpen = false
+                                                        scope.launch {
+                                                            runCatching { repo.removeTrackFromLibraryPlaylist(editablePlaylist.id, track) }
+                                                                .onSuccess {
+                                                                    actionNotice = "${strings.removeFromPlaylist}: \"${track.title}\""
+                                                                    onPlaylistMutated()
+                                                                    refreshTick++
+                                                                }
+                                                                .onFailure { err ->
+                                                                    actionNotice = err.message ?: strings.somethingWentWrong
+                                                                }
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                            if (isOffline) {
+                                                RemoveDownloadMenuItem(
+                                                    text = strings.removeDownload,
+                                                    onClick = {
+                                                        trackMenuOpen = false
+                                                        downloads.remove(track.stableKey)
+                                                        actionNotice = "${strings.removeDownload}: \"${track.title}\""
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -924,39 +942,57 @@ private fun ReleaseScreen(
                     }
                 }
             }
-            AnimatedVisibility(
-                visible = !isAlbum && canScroll && release != null && topBarVisible.value,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = LocalBottomOverlayPadding.current),
-                enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
-                    scaleIn(MaterialTheme.motionScheme.fastSpatialSpec(), initialScale = 0.85f),
-                exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
-                    scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.85f),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PlaylistJumpButton(
-                        icon = Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = "Jump to top of playlist",
-                        onClick = {
-                            scope.launch { listState.animateScrollToItem(0) }
-                        },
-                    )
-                    PlaylistJumpButton(
-                        icon = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Jump to bottom of playlist",
-                        onClick = {
-                            scope.launch {
-                                val last = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                                if (last > 0) listState.animateScrollToItem(last)
-                            }
-                        },
-                    )
-                }
+            if (!isAlbum && release != null) {
+                PlaylistJumpOverlay(
+                    canScroll = canScroll,
+                    topBarVisible = topBarVisible,
+                    onJumpTop = { scope.launch { listState.animateScrollToItem(0) } },
+                    onJumpBottom = {
+                        scope.launch {
+                            val last = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                            if (last > 0) listState.animateScrollToItem(last)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = LocalBottomOverlayPadding.current),
+                )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PlaylistJumpOverlay(
+    canScroll: State<Boolean>,
+    topBarVisible: State<Boolean>,
+    onJumpTop: () -> Unit,
+    onJumpBottom: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = canScroll.value && topBarVisible.value,
+        modifier = modifier,
+        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+            scaleIn(MaterialTheme.motionScheme.fastSpatialSpec(), initialScale = 0.85f),
+        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+            scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.85f),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PlaylistJumpButton(
+                icon = Icons.Rounded.KeyboardArrowUp,
+                contentDescription = "Jump to top of playlist",
+                onClick = onJumpTop,
+            )
+            PlaylistJumpButton(
+                icon = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Jump to bottom of playlist",
+                onClick = onJumpBottom,
+            )
         }
     }
 }

@@ -56,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -92,10 +93,13 @@ import com.sonora.music.core.Album
 import com.sonora.music.core.Artist
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.formatBytes
+import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
 import com.sonora.music.update.UpdateState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private sealed interface Route {
@@ -220,7 +224,11 @@ fun SonoraRoot() {
     val container = remember { (context.applicationContext as SonoraApp).container }
     val settings by container.prefs.settings.collectAsStateWithLifecycle()
     val session by container.sessionStore.session.collectAsStateWithLifecycle()
-    val playbackState by container.playback.state.collectAsStateWithLifecycle()
+    val hasNowPlaying by remember(container.playback) {
+        container.playback.state
+            .map { it.nowPlaying != null }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = container.playback.state.value.nowPlaying != null)
     val updateState by container.updater.state.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -231,7 +239,7 @@ fun SonoraRoot() {
     var nowPlayingPresentation by remember { mutableIntStateOf(0) }
     val focusManager = LocalFocusManager.current
     val openNowPlaying: () -> Unit = {
-        if (playbackState.nowPlaying != null) {
+        if (container.playback.state.value.nowPlaying != null) {
             focusManager.clearFocus()
             nowPlayingPresentation++
             showNowPlaying = true
@@ -248,34 +256,52 @@ fun SonoraRoot() {
         }
     }
 
-    // The floating bottom chrome hides as soon as a tab's list scrolls and slides right back
-    // as soon as scrolling or flinging settles.
+    // The floating bottom chrome hides once scrolling passes a small drag threshold and slides
+    // back smoothly after scrolling settles — without cancelling/launching coroutines on every 1px frame.
     val scope = rememberCoroutineScope()
     val chromeVisible = remember { mutableStateOf(true) }
     val chromeRevealJob = remember { mutableStateOf<Job?>(null) }
     val chromeScrollConnection = remember(scope) {
         object : NestedScrollConnection {
-            private fun scheduleReveal(delayMs: Long) {
-                chromeRevealJob.value?.cancel()
+            private var accumulatedDy = 0f
+            private var lastScrollAt = 0L
+
+            private fun ensureRevealWatcher(delayMs: Long) {
+                lastScrollAt = android.os.SystemClock.uptimeMillis()
+                if (chromeRevealJob.value?.isActive == true) return
                 chromeRevealJob.value = scope.launch {
-                    delay(delayMs)
+                    while (true) {
+                        val elapsed = android.os.SystemClock.uptimeMillis() - lastScrollAt
+                        val remaining = delayMs - elapsed
+                        if (remaining <= 0L) break
+                        delay(remaining)
+                    }
+                    accumulatedDy = 0f
                     chromeVisible.value = true
                 }
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 val dy = kotlin.math.abs(consumed.y)
-                val threshold = if (source == NestedScrollSource.SideEffect) 4f else 1f
-                if (dy >= threshold) {
-                    if (chromeVisible.value) chromeVisible.value = false
-                    scheduleReveal(160L)
+                if (dy < 0.5f) return Offset.Zero
+                if (!chromeVisible.value) {
+                    ensureRevealWatcher(240L)
+                    return Offset.Zero
+                }
+                accumulatedDy += dy
+                val threshold = if (source == NestedScrollSource.SideEffect) 24f else 18f
+                if (accumulatedDy >= threshold) {
+                    accumulatedDy = 0f
+                    chromeVisible.value = false
+                    ensureRevealWatcher(240L)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                accumulatedDy = 0f
                 if (!chromeVisible.value) {
-                    scheduleReveal(80L)
+                    ensureRevealWatcher(120L)
                 }
                 return Velocity.Zero
             }
@@ -303,7 +329,7 @@ fun SonoraRoot() {
 
     SonoraTheme(settings) {
         CompositionLocalProvider(LocalStrings provides strings) {
-        val nowPlayingOpen = showNowPlaying && playbackState.nowPlaying != null
+        val nowPlayingOpen = showNowPlaying && hasNowPlaying
         LaunchedEffect(nowPlayingOpen) {
             if (!nowPlayingOpen) {
                 chromeRevealJob.value?.cancel()
@@ -325,7 +351,7 @@ fun SonoraRoot() {
         )
         val safeTab = tab.coerceIn(0, tabs.lastIndex)
         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val bottomOverlayClearance = navBarBottom + if (playbackState.nowPlaying != null) 172.dp else 96.dp
+        val bottomOverlayClearance = navBarBottom + if (hasNowPlaying) 172.dp else 96.dp
 
         Box(modifier = Modifier.fillMaxSize().nestedScroll(chromeScrollConnection)) {
             CompositionLocalProvider(
@@ -449,39 +475,20 @@ fun SonoraRoot() {
                 }
             }
 
-            AnimatedVisibility(
-                visible = chromeVisible.value && !showSettings && !nowPlayingOpen && !showLogin,
+            FloatingBottomChrome(
+                chromeVisible = chromeVisible,
+                hiddenByOverlay = showSettings || nowPlayingOpen || showLogin,
+                playback = container.playback,
+                tabs = tabs,
+                selectedTab = safeTab,
+                onOpenNowPlaying = openNowPlaying,
+                onSelectTab = { selected ->
+                    focusManager.clearFocus()
+                    tab = selected
+                    route = Route.Tabs
+                },
                 modifier = Modifier.align(Alignment.BottomCenter),
-                enter = slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
-                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
-                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(bottom = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    MiniPlayerBar(
-                        state = playbackState,
-                        onOpen = openNowPlaying,
-                        onTogglePlay = { container.playback.togglePlayPause() },
-                        onNext = { container.playback.next() },
-                    )
-                    SonoraPillNav(
-                        tabs = tabs,
-                        selectedIndex = safeTab,
-                        onSelect = { selected ->
-                            focusManager.clearFocus()
-                            tab = selected
-                            route = Route.Tabs
-                        },
-                    )
-                }
-            }
+            )
 
             AnimatedVisibility(
                 visible = showSettings,
@@ -665,6 +672,50 @@ fun SonoraRoot() {
                 else -> Unit
             }
         }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FloatingBottomChrome(
+    chromeVisible: State<Boolean>,
+    hiddenByOverlay: Boolean,
+    playback: PlaybackCoordinator,
+    tabs: List<TabSpec>,
+    selectedTab: Int,
+    onOpenNowPlaying: () -> Unit,
+    onSelectTab: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = chromeVisible.value && !hiddenByOverlay,
+        modifier = modifier,
+        enter = slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+            fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+        exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+            fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+    ) {
+        val playbackState by playback.state.collectAsStateWithLifecycle()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            MiniPlayerBar(
+                state = playbackState,
+                onOpen = onOpenNowPlaying,
+                onTogglePlay = { playback.togglePlayPause() },
+                onNext = { playback.next() },
+            )
+            SonoraPillNav(
+                tabs = tabs,
+                selectedIndex = selectedTab,
+                onSelect = onSelectTab,
+            )
         }
     }
 }

@@ -156,6 +156,23 @@ fun computeDownloadState(
     }
 }
 
+fun computeDownloadState(
+    track: Track,
+    offlineByKey: Map<String, OfflineTrack>,
+    active: Map<String, DownloadProgress>,
+): TrackDownloadState {
+    val key = track.stableKey
+    offlineByKey[key]?.let {
+        return if (it.kind == OfflineKind.FULL) TrackDownloadState.OFFLINE_FULL else TrackDownloadState.OFFLINE_PREVIEW
+    }
+    return when (active[key]?.status) {
+        DownloadStatus.QUEUED -> TrackDownloadState.QUEUED
+        DownloadStatus.RUNNING -> TrackDownloadState.DOWNLOADING
+        DownloadStatus.FAILED -> TrackDownloadState.FAILED
+        null -> TrackDownloadState.NONE
+    }
+}
+
 fun computeDownloadProgress(
     track: Track,
     active: Map<String, DownloadProgress>,
@@ -166,8 +183,15 @@ fun computeDownloadProgress(
 fun computeDownloadQualityTag(
     track: Track,
     offline: List<OfflineTrack>,
-): String? {
-    val entry = offline.firstOrNull { it.track.stableKey == track.stableKey } ?: return null
+): String? = formatOfflineQualityTag(offline.firstOrNull { it.track.stableKey == track.stableKey })
+
+fun computeDownloadQualityTag(
+    track: Track,
+    offlineByKey: Map<String, OfflineTrack>,
+): String? = formatOfflineQualityTag(offlineByKey[track.stableKey])
+
+private fun formatOfflineQualityTag(entry: OfflineTrack?): String? {
+    if (entry == null) return null
     if (entry.kind == OfflineKind.PREVIEW) return "Preview"
     val q = entry.quality ?: return null
     return when {
@@ -551,10 +575,13 @@ fun TrackRow(
     val isQueued = downloadState == TrackDownloadState.QUEUED
     val isOffline = downloadState == TrackDownloadState.OFFLINE_FULL || downloadState == TrackDownloadState.OFFLINE_PREVIEW
     val rawProgress = downloadProgress?.coerceIn(0f, 1f)
-    val animatedProgress by animateFloatAsState(
-        targetValue = rawProgress ?: 0f,
-        label = "trackRowDownloadProgress",
-    )
+    val subtitleText = remember(track.artist, track.album) {
+        when {
+            track.artist.isBlank() -> track.album
+            track.album.isBlank() || track.album == track.artist -> track.artist
+            else -> "${track.artist} · ${track.album}"
+        }
+    }
 
     Box(
         modifier = modifier
@@ -565,16 +592,37 @@ fun TrackRow(
                 onClick()
             },
     ) {
-        if (isDownloading && animatedProgress > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize(),
-            ) {
-                Box(
+        if (isDownloading) {
+            val animatedProgress by animateFloatAsState(
+                targetValue = rawProgress ?: 0f,
+                label = "trackRowDownloadProgress",
+            )
+            if (animatedProgress > 0.005f) {
+                Box(modifier = Modifier.matchParentSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(animatedProgress)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                    )
+                }
+            }
+            if (rawProgress != null && rawProgress > 0.01f) {
+                LinearProgressIndicator(
+                    progress = { animatedProgress },
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(animatedProgress)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    trackColor = Color.Transparent,
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    trackColor = Color.Transparent,
                 )
             }
         }
@@ -598,6 +646,7 @@ fun TrackRow(
                     url = track.artworkUrl,
                     contentDescription = null,
                     modifier = Modifier.size(52.dp),
+                    sizePx = 200,
                     shape = RoundedCornerShape(12.dp),
                     iconSize = 22.dp,
                 )
@@ -644,7 +693,7 @@ fun TrackRow(
                         )
                     }
                     Text(
-                        text = listOf(track.artist, track.album).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+                        text = subtitleText,
                         style = MaterialTheme.typography.bodySmall,
                         color = subtitleColor,
                         maxLines = 1,
@@ -730,40 +779,22 @@ fun TrackRow(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    DropdownMenu(
-                        expanded = overflowOpen,
-                        onDismissRequest = { overflowOpen = false },
-                    ) {
-                        RemoveDownloadMenuItem(
-                            text = LocalStrings.current.removeDownload,
-                            showDividerAbove = false,
-                            onClick = {
-                                overflowOpen = false
-                                onRemoveDownload()
-                            },
-                        )
+                    if (overflowOpen) {
+                        DropdownMenu(
+                            expanded = true,
+                            onDismissRequest = { overflowOpen = false },
+                        ) {
+                            RemoveDownloadMenuItem(
+                                text = LocalStrings.current.removeDownload,
+                                showDividerAbove = false,
+                                onClick = {
+                                    overflowOpen = false
+                                    onRemoveDownload()
+                                },
+                            )
+                        }
                     }
                 }
-            }
-        }
-        if (isDownloading) {
-            if (rawProgress != null && rawProgress > 0.01f) {
-                LinearProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(2.dp),
-                    trackColor = Color.Transparent,
-                )
-            } else {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(2.dp),
-                    trackColor = Color.Transparent,
-                )
             }
         }
     }

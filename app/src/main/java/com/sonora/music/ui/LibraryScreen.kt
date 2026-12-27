@@ -78,6 +78,8 @@ import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -120,15 +122,24 @@ fun LibraryScreen(
     var pendingFocusTrackKey by remember { mutableStateOf<String?>(null) }
     val listState = remember(selectedTab) { LazyListState() }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
+    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
     val active by downloads.active.collectAsStateWithLifecycle()
-    val playbackState by playback.state.collectAsStateWithLifecycle()
+    val activeTrackState by remember(playback) {
+        playback.state
+            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
+    )
     val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
 
     val librarySongs = data?.songs.orEmpty()
     val uniqueLibrarySongs = remember(librarySongs) { librarySongs.distinctBy { it.stableKey } }
-    val downloadedLibrarySongsCount = uniqueLibrarySongs.count { t ->
-        val st = computeDownloadState(t, offline, active)
-        st == TrackDownloadState.OFFLINE_FULL || st == TrackDownloadState.OFFLINE_PREVIEW
+    val downloadedLibrarySongsCount = remember(uniqueLibrarySongs, offlineByKey, active) {
+        uniqueLibrarySongs.count { t ->
+            val st = computeDownloadState(t, offlineByKey, active)
+            st == TrackDownloadState.OFFLINE_FULL || st == TrackDownloadState.OFFLINE_PREVIEW
+        }
     }
     val allLibrarySongsDownloaded = uniqueLibrarySongs.isNotEmpty() && downloadedLibrarySongsCount >= uniqueLibrarySongs.size
 
@@ -190,7 +201,7 @@ fun LibraryScreen(
     }
 
     aboutSongTrack?.let { track ->
-        val activeQuality = playbackState.nowPlaying?.takeIf { it.track.stableKey == track.stableKey }?.quality
+        val activeQuality = playback.state.value.nowPlaying?.takeIf { it.track.stableKey == track.stableKey }?.quality
         AboutSongSheet(
             track = track,
             repo = repo,
@@ -518,8 +529,10 @@ fun LibraryScreen(
                     ),
                     playback = playback,
                     downloads = downloads,
-                    playbackState = playbackState,
+                    activeTrackKey = activeTrackState.first,
+                    isTrackPlaying = activeTrackState.second,
                     offline = offline,
+                    offlineByKey = offlineByKey,
                     active = active,
                     hiddenCount = overridesState.hiddenIds.size,
                     onOpenPlaylist = onOpenPlaylist,
@@ -586,8 +599,10 @@ private fun keyedLibraryContent(
     data: LibraryData,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
-    playbackState: com.sonora.music.playback.PlaybackUiState,
+    activeTrackKey: String?,
+    isTrackPlaying: Boolean,
     offline: List<com.sonora.music.core.OfflineTrack>,
+    offlineByKey: Map<String, com.sonora.music.core.OfflineTrack>,
     active: Map<String, com.sonora.music.download.DownloadProgress>,
     hiddenCount: Int,
     onOpenPlaylist: (Playlist) -> Unit,
@@ -674,9 +689,13 @@ private fun keyedLibraryContent(
                         )
                     }
                 }
-                itemsIndexed(data.songs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
-                    val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
-                    val dlState = computeDownloadState(track, offline, active)
+                itemsIndexed(
+                    items = data.songs,
+                    key = { index, t -> "${t.stableKey}-$index" },
+                    contentType = { _, _ -> "track" },
+                ) { index, track ->
+                    val isCurrent = activeTrackKey == track.stableKey
+                    val dlState = computeDownloadState(track, offlineByKey, active)
                     val isOffline = dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW
                     var trackMenuOpen by remember { mutableStateOf(false) }
                     Row(
@@ -686,11 +705,11 @@ private fun keyedLibraryContent(
                         TrackRow(
                             track = track,
                             isCurrent = isCurrent,
-                            isPlaying = isCurrent && playbackState.isPlaying,
+                            isPlaying = isCurrent && isTrackPlaying,
                             onClick = { playback.playQueue(data.songs, index, origin = PlaybackOrigin.LibrarySongsOrigin) },
                             downloadState = dlState,
                             downloadProgress = computeDownloadProgress(track, active),
-                            downloadQualityTag = computeDownloadQualityTag(track, offline),
+                            downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                             onDownload = { handleTrackDownload(track, downloads, offline, active) },
                             modifier = Modifier.weight(1f).padding(start = 4.dp),
                         )
@@ -706,54 +725,56 @@ private fun keyedLibraryContent(
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
-                            DropdownMenu(
-                                expanded = trackMenuOpen,
-                                onDismissRequest = { trackMenuOpen = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(strings.aboutSong) },
-                                    leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                                    onClick = {
-                                        trackMenuOpen = false
-                                        onAboutSong(track)
-                                    },
-                                )
-                                if (dlState == TrackDownloadState.NONE ||
-                                    dlState == TrackDownloadState.FAILED ||
-                                    dlState == TrackDownloadState.OFFLINE_PREVIEW
+                            if (trackMenuOpen) {
+                                DropdownMenu(
+                                    expanded = true,
+                                    onDismissRequest = { trackMenuOpen = false },
                                 ) {
                                     DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                when (dlState) {
-                                                    TrackDownloadState.FAILED -> strings.retryDownload
-                                                    else -> strings.downloadSongAndLyrics
-                                                },
-                                            )
-                                        },
-                                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                        text = { Text(strings.aboutSong) },
+                                        leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
                                         onClick = {
                                             trackMenuOpen = false
-                                            handleTrackDownload(track, downloads, offline, active)
+                                            onAboutSong(track)
                                         },
                                     )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(strings.addToPlaylist) },
-                                    leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
-                                    onClick = {
-                                        trackMenuOpen = false
-                                        onAddSongToPlaylist(track)
-                                    },
-                                )
-                                if (isOffline) {
-                                    RemoveDownloadMenuItem(
-                                        text = strings.removeDownload,
+                                    if (dlState == TrackDownloadState.NONE ||
+                                        dlState == TrackDownloadState.FAILED ||
+                                        dlState == TrackDownloadState.OFFLINE_PREVIEW
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    when (dlState) {
+                                                        TrackDownloadState.FAILED -> strings.retryDownload
+                                                        else -> strings.downloadSongAndLyrics
+                                                    },
+                                                )
+                                            },
+                                            leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                            onClick = {
+                                                trackMenuOpen = false
+                                                handleTrackDownload(track, downloads, offline, active)
+                                            },
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(strings.addToPlaylist) },
+                                        leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
                                         onClick = {
                                             trackMenuOpen = false
-                                            onRemoveSongDownload(track)
+                                            onAddSongToPlaylist(track)
                                         },
                                     )
+                                    if (isOffline) {
+                                        RemoveDownloadMenuItem(
+                                            text = strings.removeDownload,
+                                            onClick = {
+                                                trackMenuOpen = false
+                                                onRemoveSongDownload(track)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
