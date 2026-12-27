@@ -30,11 +30,14 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.AudioQualityInfo
+import com.sonora.music.fairplay.NativeFairPlay
 import com.sonora.music.transcode.FlacPcmOutput
 import com.sonora.music.transcode.LosslessOutputFormat
 import com.sonora.music.transcode.LosslessTranscoder
 import com.sonora.music.transcode.WavPcmOutput
 import okhttp3.OkHttpClient
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -364,6 +367,14 @@ class TranscodeInstrumentedTest {
             sessionId?.let { runCatching { drm.closeSession(it) } }
             drm.release()
         }
+    }
+
+    @Test
+    fun nativeFairPlayHelperIsExecutableAndResponds() = runBlocking {
+        val native = NativeFairPlay(context)
+        assertTrue("bundled native helper should be executable", native.isAvailable)
+        withTimeout(20_000) { native.refresh() }
+        assertTrue("helper status check should finish", !native.state.value.loading)
     }
 
     @Test

@@ -305,7 +305,9 @@ class DownloadRepository(
             val requestedQuality = prefs.settings.value.downloadQuality
             val caps = TranscodeCapabilities.current()
             val effectiveQuality = requestedQuality.effectiveForDevice(caps.losslessPlayable)
-            val transcodeLossless = effectiveQuality.wantsLossless && !caps.nativeAlacDecoder && caps.supportsLosslessTranscode
+            val nativeTranscode = hls.nativeFairPlaySignedIn && caps.preferredOutput != null
+            val transcodeLossless = effectiveQuality.wantsLossless &&
+                (nativeTranscode || (!caps.nativeAlacDecoder && caps.supportsLosslessTranscode))
             val primaryAttempt = runCatching {
                 if (transcodeLossless) {
                     saveTranscoded(track, key, dir, requestedQuality)
@@ -319,7 +321,12 @@ class DownloadRepository(
                 val err = primaryAttempt.exceptionOrNull()
                 val losslessErr = err?.friendlyMessage()
                 val fallbackNote = if (err is com.sonora.music.playback.LosslessLicenseUnavailable) {
-                    "Apple Web API does not issue Widevine keys for ALAC — saved AAC 256 kbps"
+                    val reason = err.message.orEmpty()
+                    if (reason.startsWith("Apple Web API does not issue Widevine keys for ALAC")) {
+                        "Apple Web API does not issue Widevine keys for ALAC — saved AAC 256 kbps"
+                    } else {
+                        "${reason.ifBlank { "Lossless license unavailable" }} — saved AAC 256 kbps"
+                    }
                 } else {
                     "Lossless unavailable (${losslessErr ?: "fallback"}) — saved AAC 256 kbps"
                 }

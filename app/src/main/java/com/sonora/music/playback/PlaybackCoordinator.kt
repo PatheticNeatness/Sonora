@@ -675,8 +675,10 @@ class PlaybackCoordinator(
             val caps = TranscodeCapabilities.current()
             var extraNote: String? = null
             var streamQualityOverride: AudioQuality? = qualityOverride
-            if (qualityOverride == null && requested.wantsLossless && !caps.nativeAlacDecoder) {
-                if (caps.supportsLosslessTranscode) {
+            val nativeTranscode = hls.nativeFairPlaySignedIn && caps.preferredOutput != null
+            val canTranscodeLossless = nativeTranscode || (!caps.nativeAlacDecoder && caps.supportsLosslessTranscode)
+            if (qualityOverride == null && requested.wantsLossless && canTranscodeLossless) {
+                if (caps.preferredOutput != null || caps.supportsLosslessTranscode) {
                     val cached = runCatching { hls.cachedTranscoded(track, requested) }.getOrNull()
                     if (cached != null) {
                         return Resolved(
@@ -711,7 +713,12 @@ class PlaybackCoordinator(
                     } catch (error: Throwable) {
                         Log.w(TAG, "Lossless transcode failed; falling back to AAC", error)
                         extraNote = if (error is LosslessLicenseUnavailable) {
-                            "Apple Web API does not issue Widevine keys for ALAC — playing AAC 256 kbps"
+                            val reason = error.message.orEmpty()
+                            if (reason.startsWith("Apple Web API does not issue Widevine keys for ALAC")) {
+                                "Apple Web API does not issue Widevine keys for ALAC — playing AAC 256 kbps"
+                            } else {
+                                "${reason.ifBlank { "Lossless license unavailable" }} — playing AAC 256 kbps"
+                            }
                         } else {
                             "Lossless transcode failed (${shortReason(error)}) — playing AAC 256 kbps"
                         }

@@ -477,6 +477,7 @@ fun SonoraRoot() {
                         sessionStore = container.sessionStore,
                         repo = container.repo,
                         updater = container.updater,
+                        nativeFairPlay = container.nativeFairPlay,
                         onBack = { showSettings = false },
                         onSignIn = { showLogin = true },
                     )

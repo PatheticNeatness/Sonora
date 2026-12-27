@@ -45,6 +45,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -53,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -66,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +78,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -86,9 +90,15 @@ import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.ThemeMode
 import com.sonora.music.core.formatBytes
 import com.sonora.music.data.MusicRepository
+import com.sonora.music.fairplay.NativeFairPlay
 import com.sonora.music.transcode.TranscodeCapabilities
 import com.sonora.music.update.UpdateChecker
 import com.sonora.music.update.UpdateState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -97,6 +107,7 @@ fun SettingsScreen(
     sessionStore: SessionStore,
     repo: MusicRepository,
     updater: UpdateChecker,
+    nativeFairPlay: NativeFairPlay,
     onBack: () -> Unit = {},
     onSignIn: () -> Unit,
 ) {
@@ -104,6 +115,8 @@ fun SettingsScreen(
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val session by sessionStore.session.collectAsStateWithLifecycle()
     val updateState by updater.state.collectAsStateWithLifecycle()
+    val nativeState by nativeFairPlay.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     val caps = remember { TranscodeCapabilities.current() }
     val losslessPlayable = caps.losslessPlayable
     val transcodesLossless = !caps.nativeAlacDecoder && caps.supportsLosslessTranscode
@@ -118,8 +131,17 @@ fun SettingsScreen(
     val bestSupported = AudioQuality.bestSupported(losslessPlayable)
 
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmNativeSignOut by remember { mutableStateOf(false) }
     var showStorefrontPicker by remember { mutableStateOf(false) }
     var iconChangedNote by remember { mutableStateOf<String?>(null) }
+    var showNativeLogin by remember { mutableStateOf(false) }
+    var nativeBusy by remember { mutableStateOf(false) }
+    var nativeError by remember { mutableStateOf<String?>(null) }
+    var nativeUsername by remember { mutableStateOf("") }
+    var nativePassword by remember { mutableStateOf("") }
+    var nativeCodePrompt by remember { mutableStateOf<CompletableDeferred<String?>?>(null) }
+    var nativeCodeDialog by remember { mutableStateOf(false) }
+    var nativeCode by remember { mutableStateOf("") }
 
     if (confirmSignOut) {
         AlertDialog(
@@ -184,6 +206,175 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showStorefrontPicker = false }) { Text("Close") }
+            },
+        )
+    }
+
+    if (confirmNativeSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmNativeSignOut = false },
+            title = { Text("Sign out of native FairPlay?") },
+            text = {
+                Text("This removes the FairPlay helper's saved Apple ID session from app-private storage. You stay signed in to the web session and downloads are kept.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    confirmNativeSignOut = false
+                    scope.launch { nativeFairPlay.logout() }
+                }) { Text("Sign out") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmNativeSignOut = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showNativeLogin) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!nativeBusy) {
+                    showNativeLogin = false
+                    nativeError = null
+                    nativePassword = ""
+                }
+            },
+            title = { Text("Native FairPlay sign-in") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Apple only releases lossless ALAC keys to native apps. Sign in to Apple's FairPlay endpoints on this device; your password is sent only to Apple over TLS and is not stored. Two-factor authentication is supported.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = nativeUsername,
+                        onValueChange = { nativeUsername = it },
+                        label = { Text("Apple ID") },
+                        singleLine = true,
+                        enabled = !nativeBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = nativePassword,
+                        onValueChange = { nativePassword = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        enabled = !nativeBusy,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    nativeError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (nativeBusy) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text("Contacting Apple…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !nativeBusy && nativeUsername.isNotBlank() && nativePassword.isNotEmpty(),
+                    onClick = {
+                        nativeError = null
+                        nativeBusy = true
+                        scope.launch {
+                            try {
+                                nativeFairPlay.login(
+                                    username = nativeUsername.trim(),
+                                    password = nativePassword,
+                                    onCodeNeeded = {
+                                        val deferred = CompletableDeferred<String?>()
+                                        withContext(Dispatchers.Main.immediate) {
+                                            nativeCode = ""
+                                            nativeCodePrompt = deferred
+                                            nativeCodeDialog = true
+                                        }
+                                        deferred.await()
+                                    },
+                                )
+                                showNativeLogin = false
+                                nativePassword = ""
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (error: Throwable) {
+                                nativeError = error.message ?: "Native sign-in failed"
+                            } finally {
+                                nativeBusy = false
+                                val pending = nativeCodePrompt
+                                nativeCodePrompt = null
+                                nativeCodeDialog = false
+                                if (pending != null && !pending.isCompleted) pending.complete(null)
+                            }
+                        }
+                    },
+                ) { Text(if (nativeBusy) "Signing in…" else "Sign in") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !nativeBusy,
+                    onClick = {
+                        showNativeLogin = false
+                        nativeError = null
+                        nativePassword = ""
+                    },
+                ) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (nativeCodeDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                val pending = nativeCodePrompt
+                nativeCodePrompt = null
+                nativeCodeDialog = false
+                nativeCode = ""
+                if (pending != null && !pending.isCompleted) pending.complete(null)
+            },
+            title = { Text("Apple two-factor authentication") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Enter the 6-digit code shown on your trusted Apple device.")
+                    OutlinedTextField(
+                        value = nativeCode,
+                        onValueChange = { value -> nativeCode = value.filter { it.isDigit() }.take(6) },
+                        label = { Text("6-digit code") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = nativeCode.length == 6,
+                    onClick = {
+                        val pending = nativeCodePrompt
+                        nativeCodePrompt = null
+                        nativeCodeDialog = false
+                        val code = nativeCode
+                        nativeCode = ""
+                        pending?.complete(code)
+                    },
+                ) { Text("Verify") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val pending = nativeCodePrompt
+                    nativeCodePrompt = null
+                    nativeCodeDialog = false
+                    nativeCode = ""
+                    pending?.complete(null)
+                }) { Text("Cancel") }
             },
         )
     }
@@ -258,6 +449,63 @@ fun SettingsScreen(
                     }
                 }
             }
+            item {
+                SettingsGroupCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Native FairPlay lossless",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = when {
+                                    !nativeState.available -> "Helper unavailable for this device ABI"
+                                    nativeState.signedIn -> buildString {
+                                        append("Signed in")
+                                        nativeState.accountName?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+                                        nativeState.region?.takeIf { it.isNotBlank() }?.let { append(" · ${it.uppercase()}") }
+                                    }
+                                    nativeState.loading -> "Checking native session…"
+                                    else -> "Not signed in"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        when {
+                            !nativeState.available -> Unit
+                            nativeState.loading && !nativeState.signedIn -> {
+                                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                            }
+                            nativeState.signedIn -> {
+                                OutlinedButton(onClick = { confirmNativeSignOut = true }) { Text("Sign out") }
+                            }
+                            else -> {
+                                Button(onClick = {
+                                    nativeError = null
+                                    showNativeLogin = true
+                                }) { Text("Sign in") }
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Apple only issues lossless ALAC keys to native apps. Sonora uses an on-device FairPlay helper (amcore-hiro-go, AGPL-3.0) with 2FA; the session stays in app-private storage. Used for lossless streaming and downloads when available.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
 
             // ── Audio & Playback ─────────────────────────────────────
             item { SettingsSectionLabel("Audio & Playback") }
@@ -304,7 +552,7 @@ fun SettingsScreen(
                             Text(
                                 text = when {
                                     transcodesLossless ->
-                                        "Lossless options are transcoded on this device: Apple's Widevine ALAC stream is decrypted and converted to $transcodeOutput (shown as \"Transcoded\" next to the quality indicator while playing and in downloads)."
+                                        "Lossless options are transcoded on this device: Apple's ALAC stream is decrypted (native FairPlay when signed in, otherwise Widevine) and converted to $transcodeOutput (shown as \"Transcoded\" next to the quality indicator while playing and in downloads)."
                                     !losslessPlayable ->
                                         "Lossless playback is unavailable on this device. Highest supported: ${bestSupported.label} (${bestSupported.shortLabel})."
                                     else -> ""

@@ -12,11 +12,13 @@ import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.Track
+import com.sonora.music.fairplay.NativeFairPlay
 import com.sonora.music.transcode.EncryptedPart
 import com.sonora.music.transcode.LosslessOutputFormat
 import com.sonora.music.transcode.LosslessTranscoder
 import com.sonora.music.transcode.TranscodeCapabilities
 import com.sonora.music.transcode.WidevineDecryptionSession
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -112,8 +114,12 @@ class AppleHlsResolver(
     private val sessionStore: SessionStore,
     private val prefs: AppPrefs,
     private val authManager: AppleAuthManager,
+    private val nativeFairPlay: NativeFairPlay,
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
+
+    /** True when the bundled native FairPlay helper has a signed-in Apple ID. */
+    val nativeFairPlaySignedIn: Boolean get() = nativeFairPlay.isSignedIn
     @Volatile
     private var rejectedAlacSessionHash: Int? = null
     private data class VariantResult(
@@ -186,43 +192,74 @@ class AppleHlsResolver(
         onProgress: (Float, String) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
     ): TranscodedAudio = withContext(Dispatchers.IO) {
-        val currentSessionHash = sessionStore.current?.mediaUserToken?.hashCode()
-        if (currentSessionHash != null && rejectedAlacSessionHash == currentSessionHash) {
-            throw LosslessLicenseUnavailable("Apple Web API does not issue Widevine keys for ALAC")
-        }
-        val variant = resolveVariant(track, quality)
-            ?: throw FullPlaybackUnavailable("No Widevine HLS asset")
-        if (!variant.quality.isLossless) {
-            throw IOException(variant.fallbackNote ?: "Apple did not return a Widevine lossless stream")
-        }
-        // Verify Apple will actually grant a Widevine license for this ALAC stream BEFORE
-        // downloading 30-50 MB of ALAC segments, preventing wasted data and double downloads.
-        preflightLosslessLicense(track, variant.pssh, currentSessionHash)
-        val workDir = File(
-            context.cacheDir,
-            "transcode_work/${track.stableKey.safeName()}_${System.currentTimeMillis()}",
-        ).apply {
-            deleteRecursively()
-            mkdirs()
+        var nativeError: Throwable? = null
+        if (nativeFairPlay.isSignedIn && TranscodeCapabilities.current().preferredOutput != null) {
+            try {
+                return@withContext transcodeNative(
+                    track = track,
+                    quality = quality,
+                    outDir = outDir,
+                    outBaseName = "audio",
+                    progressFrom = 0f,
+                    progressTo = 1f,
+                    onProgress = onProgress,
+                    isCancelled = isCancelled,
+                )
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Throwable) {
+                nativeError = error
+                Log.w(
+                    TAG,
+                    "Native FairPlay download failed; trying Widevine path: ${error.message ?: error.javaClass.simpleName}",
+                )
+            }
         }
         try {
-            val prepared = downloadVariant(variant, workDir) { fraction, _ ->
-                onProgress(fraction * 0.35f, "Downloading ALAC segments")
+            val currentSessionHash = sessionStore.current?.mediaUserToken?.hashCode()
+            if (currentSessionHash != null && rejectedAlacSessionHash == currentSessionHash) {
+                throw LosslessLicenseUnavailable("Apple Web API does not issue Widevine keys for ALAC")
             }
-            outDir.mkdirs()
-            transcodePrepared(
-                track = track,
-                prepared = prepared,
-                workDir = workDir,
-                outDir = outDir,
-                outBaseName = "audio",
-                progressFrom = 0.35f,
-                progressTo = 1f,
-                onProgress = onProgress,
-                isCancelled = isCancelled,
-            )
-        } finally {
-            runCatching { workDir.deleteRecursively() }
+            val variant = resolveVariant(track, quality)
+                ?: throw FullPlaybackUnavailable("No Widevine HLS asset")
+            if (!variant.quality.isLossless) {
+                throw IOException(variant.fallbackNote ?: "Apple did not return a Widevine lossless stream")
+            }
+            // Verify Apple will actually grant a Widevine license for this ALAC stream BEFORE
+            // downloading 30-50 MB of ALAC segments, preventing wasted data and double downloads.
+            preflightLosslessLicense(track, variant.pssh, currentSessionHash)
+            val workDir = File(
+                context.cacheDir,
+                "transcode_work/${track.stableKey.safeName()}_${System.currentTimeMillis()}",
+            ).apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            try {
+                val prepared = downloadVariant(variant, workDir) { fraction, _ ->
+                    onProgress(fraction * 0.35f, "Downloading ALAC segments")
+                }
+                outDir.mkdirs()
+                transcodePrepared(
+                    track = track,
+                    prepared = prepared,
+                    workDir = workDir,
+                    outDir = outDir,
+                    outBaseName = "audio",
+                    progressFrom = 0.35f,
+                    progressTo = 1f,
+                    onProgress = onProgress,
+                    isCancelled = isCancelled,
+                )
+            } finally {
+                runCatching { workDir.deleteRecursively() }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Throwable) {
+            val nativeFailure = nativeError
+            if (nativeFailure != null) throw nativeLosslessFailure(nativeFailure, error)
+            throw error
         }
     }
 
@@ -252,35 +289,115 @@ class AppleHlsResolver(
         onProgress: (Float, String) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
     ): TranscodedAudio? = withContext(Dispatchers.IO) {
-        val currentSessionHash = sessionStore.current?.mediaUserToken?.hashCode()
-        if (currentSessionHash != null && rejectedAlacSessionHash == currentSessionHash) {
-            throw LosslessLicenseUnavailable("Apple Web API does not issue Widevine keys for ALAC")
+        var nativeError: Throwable? = null
+        if (nativeFairPlay.isSignedIn && TranscodeCapabilities.current().preferredOutput != null) {
+            try {
+                return@withContext transcodeNativeOnline(
+                    track = track,
+                    quality = quality,
+                    onProgress = onProgress,
+                    isCancelled = isCancelled,
+                )
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Throwable) {
+                nativeError = error
+                Log.w(
+                    TAG,
+                    "Native FairPlay streaming transcode failed; trying Widevine path: ${error.message ?: error.javaClass.simpleName}",
+                )
+            }
         }
-        val variant = resolveVariant(track, quality) ?: return@withContext null
-        if (!variant.quality.isLossless) return@withContext null
-        preflightLosslessLicense(track, variant.pssh, currentSessionHash)
+        try {
+            val currentSessionHash = sessionStore.current?.mediaUserToken?.hashCode()
+            if (currentSessionHash != null && rejectedAlacSessionHash == currentSessionHash) {
+                throw LosslessLicenseUnavailable("Apple Web API does not issue Widevine keys for ALAC")
+            }
+            val variant = resolveVariant(track, quality) ?: run {
+                val nativeFailure = nativeError
+                if (nativeFailure != null) throw nativeLosslessFailure(nativeFailure)
+                return@withContext null
+            }
+            if (!variant.quality.isLossless) {
+                val nativeFailure = nativeError
+                if (nativeFailure != null) throw nativeLosslessFailure(nativeFailure)
+                return@withContext null
+            }
+            preflightLosslessLicense(track, variant.pssh, currentSessionHash)
+            val cacheDir = transcodedCacheDir()
+            val key = transcodeCacheKey(track, quality)
+            val workDir = File(
+                context.cacheDir,
+                "transcode_work/${key}_${System.currentTimeMillis()}",
+            ).apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            try {
+                val prepared = downloadVariant(variant, workDir) { fraction, _ ->
+                    onProgress(fraction * 0.30f, "Downloading lossless…")
+                }
+                if (!prepared.quality.isLossless) {
+                    val nativeFailure = nativeError
+                    if (nativeFailure != null) throw nativeLosslessFailure(nativeFailure)
+                    return@withContext null
+                }
+                val staging = File(workDir, "out").apply { mkdirs() }
+                val result = transcodePrepared(
+                    track = track,
+                    prepared = prepared,
+                    workDir = workDir,
+                    outDir = staging,
+                    outBaseName = "audio",
+                    progressFrom = 0.30f,
+                    progressTo = 1f,
+                    onProgress = onProgress,
+                    isCancelled = isCancelled,
+                )
+                clearTranscodeCacheKey(key)
+                val finalFile = File(cacheDir, "$key.${result.file.extension}")
+                if (!result.file.renameTo(finalFile)) {
+                    result.file.copyTo(finalFile, overwrite = true)
+                }
+                val meta = TranscodeCacheMeta(finalFile.name, result.quality, result.fallbackNote)
+                runCatching { File(cacheDir, "$key.json").writeText(json.encodeToString(meta)) }
+                pruneTranscodeCache(cacheDir)
+                TranscodedAudio(finalFile, result.quality, result.fallbackNote)
+            } finally {
+                runCatching { workDir.deleteRecursively() }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Throwable) {
+            val nativeFailure = nativeError
+            if (nativeFailure != null) throw nativeLosslessFailure(nativeFailure, error)
+            throw error
+        }
+    }
+
+    private suspend fun transcodeNativeOnline(
+        track: Track,
+        quality: AudioQuality,
+        onProgress: (Float, String) -> Unit,
+        isCancelled: () -> Boolean,
+    ): TranscodedAudio {
         val cacheDir = transcodedCacheDir()
         val key = transcodeCacheKey(track, quality)
         val workDir = File(
             context.cacheDir,
-            "transcode_work/${key}_${System.currentTimeMillis()}",
+            "transcode_work/native_${key}_${System.currentTimeMillis()}",
         ).apply {
             deleteRecursively()
             mkdirs()
         }
         try {
-            val prepared = downloadVariant(variant, workDir) { fraction, _ ->
-                onProgress(fraction * 0.30f, "Downloading lossless…")
-            }
-            if (!prepared.quality.isLossless) return@withContext null
             val staging = File(workDir, "out").apply { mkdirs() }
-            val result = transcodePrepared(
+            val result = transcodeNative(
                 track = track,
-                prepared = prepared,
-                workDir = workDir,
+                quality = quality,
                 outDir = staging,
                 outBaseName = "audio",
-                progressFrom = 0.30f,
+                progressFrom = 0f,
                 progressTo = 1f,
                 onProgress = onProgress,
                 isCancelled = isCancelled,
@@ -293,13 +410,81 @@ class AppleHlsResolver(
             val meta = TranscodeCacheMeta(finalFile.name, result.quality, result.fallbackNote)
             runCatching { File(cacheDir, "$key.json").writeText(json.encodeToString(meta)) }
             pruneTranscodeCache(cacheDir)
-            TranscodedAudio(finalFile, result.quality, result.fallbackNote)
-        } catch (error: Throwable) {
-            if (error is kotlinx.coroutines.CancellationException) throw error
-            throw error
+            return TranscodedAudio(finalFile, result.quality, result.fallbackNote)
         } finally {
             runCatching { workDir.deleteRecursively() }
         }
+    }
+
+    /**
+     * Downloads a decrypted ALAC stream through the native FairPlay helper and converts it to
+     * FLAC/WAV with the existing on-device transcoder.
+     */
+    private suspend fun transcodeNative(
+        track: Track,
+        quality: AudioQuality,
+        outDir: File,
+        outBaseName: String,
+        progressFrom: Float,
+        progressTo: Float,
+        onProgress: (Float, String) -> Unit,
+        isCancelled: () -> Boolean,
+    ): TranscodedAudio = withContext(Dispatchers.IO) {
+        val adamId = track.playableCatalogId ?: throw IOException("Not a catalog track")
+        val workDir = File(
+            context.cacheDir,
+            "transcode_work/native_${track.stableKey.safeName()}_${System.currentTimeMillis()}",
+        ).apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            if (isCancelled()) throw CancellationException("Cancelled")
+            onProgress(progressFrom, "Downloading native ALAC")
+            val nativeFile = File(workDir, "native_alac.m4a")
+            val native = nativeFairPlay.downloadAlac(adamId, quality, nativeFile) { fraction ->
+                if (isCancelled()) throw CancellationException("Cancelled")
+                val clamped = fraction.coerceIn(0f, 1f)
+                onProgress(
+                    progressFrom + (progressTo - progressFrom) * (clamped * 0.40f),
+                    "Downloading native ALAC",
+                )
+            }
+            if (isCancelled()) throw CancellationException("Cancelled")
+            val sourceQuality = AudioQualityInfo(
+                codec = "ALAC",
+                bitrateKbps = native.bitrateKbps,
+                sampleRateHz = native.sampleRateHz,
+                bitDepth = native.bitDepth,
+                channels = 2,
+                isLossless = true,
+                isHiRes = native.isHiRes,
+                group = "native-fairplay",
+            )
+            val caps = TranscodeCapabilities.current()
+            val transcoder = LosslessTranscoder(sessionStore, authManager, http)
+            val result = transcoder.transcodePlain(
+                sourceQuality = sourceQuality,
+                parts = listOf(nativeFile),
+                outDir = outDir,
+                outBaseName = outBaseName,
+                preferredOutput = caps.preferredOutput,
+                onProgress = { fraction, stage ->
+                    val mapped = progressFrom + (progressTo - progressFrom) *
+                        (0.40f + 0.60f * fraction.coerceIn(0f, 1f))
+                    onProgress(mapped, stage)
+                },
+                isCancelled = isCancelled,
+            )
+            TranscodedAudio(result.file, result.quality, fallbackNote = null)
+        } finally {
+            runCatching { workDir.deleteRecursively() }
+        }
+    }
+
+    private fun nativeLosslessFailure(nativeError: Throwable, cause: Throwable? = null): LosslessLicenseUnavailable {
+        val reason = nativeError.message?.takeIf { it.isNotBlank() } ?: nativeError.javaClass.simpleName
+        return LosslessLicenseUnavailable("Native FairPlay failed ($reason)", cause ?: nativeError)
     }
 
     @OptIn(UnstableApi::class)
