@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
@@ -27,11 +30,14 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -62,7 +68,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -114,6 +119,7 @@ fun LibraryScreen(
     var syncError by remember(token) { mutableStateOf<String?>(null) }
     var refreshTick by remember(token) { mutableIntStateOf(0) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val currentTab = if (selectedTab in 0..2) selectedTab else 0
     var showSortMenu by remember { mutableStateOf(false) }
     var showSongsMenu by remember { mutableStateOf(false) }
     var showRemoveAllSongDownloadsConfirm by remember { mutableStateOf(false) }
@@ -125,7 +131,7 @@ fun LibraryScreen(
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     var actionNotice by remember { mutableStateOf<String?>(null) }
     var pendingFocusTrackKey by remember { mutableStateOf<String?>(null) }
-    val listState = remember(selectedTab) { LazyListState() }
+    val listState = remember(currentTab) { LazyListState() }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
     val active by downloads.active.collectAsStateWithLifecycle()
@@ -163,10 +169,10 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(pendingFocusTrackKey, selectedTab, data?.songs?.size, settings.librarySongSort) {
+    LaunchedEffect(pendingFocusTrackKey, currentTab, data?.songs?.size, settings.librarySongSort) {
         val key = pendingFocusTrackKey ?: return@LaunchedEffect
         val songs = data?.songs?.sortedByOption(settings.librarySongSort) ?: return@LaunchedEffect
-        if (selectedTab != 1) return@LaunchedEffect
+        if (currentTab != 1) return@LaunchedEffect
         val idx = songs.indexOfFirst { it.stableKey == key }
         if (idx >= 0) {
             listState.animateScrollToItem(idx)
@@ -368,12 +374,12 @@ fun LibraryScreen(
                 },
                 actions = {
                     if (session != null) {
-                        if (selectedTab in 0..2) Box {
+                        if (currentTab in 0..2) Box {
                             IconButton(onClick = { showSortMenu = true }) {
                                 Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = strings.sortBy)
                             }
                             DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                                when (selectedTab) {
+                                when (currentTab) {
                                     0 -> PlaylistSortOption.entries.forEach { option ->
                                         val activeSort = settings.libraryPlaylistSort == option
                                         DropdownMenuItem(
@@ -410,7 +416,7 @@ fun LibraryScreen(
                                             },
                                         )
                                     }
-                                    2 -> AlbumSortOption.entries.forEach { option ->
+                                    else -> AlbumSortOption.entries.forEach { option ->
                                         val activeSort = settings.libraryAlbumSort == option
                                         DropdownMenuItem(
                                             text = {
@@ -431,7 +437,7 @@ fun LibraryScreen(
                                 }
                             }
                         }
-                        if (selectedTab == 0) {
+                        if (currentTab == 0) {
                             IconButton(onClick = { showCreatePlaylist = true }) {
                                 Icon(Icons.Rounded.Add, contentDescription = strings.newPlaylist)
                             }
@@ -441,7 +447,7 @@ fun LibraryScreen(
                             onSync = { if (!syncing) refreshTick++ },
                             contentDescription = strings.syncHome,
                         )
-                        if (selectedTab == 1 && uniqueLibrarySongs.isNotEmpty()) {
+                        if (currentTab == 1 && uniqueLibrarySongs.isNotEmpty()) {
                             Box {
                                 IconButton(onClick = { showSongsMenu = true }) {
                                     Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
@@ -510,20 +516,14 @@ fun LibraryScreen(
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                val tabs = listOf(strings.playlists, strings.songs, strings.albums, strings.recentlyAdded)
+                val tabs = listOf(strings.playlists, strings.songs, strings.albums)
                 tabs.forEachIndexed { index, label ->
                     SegmentedButton(
-                        selected = selectedTab == index,
+                        selected = currentTab == index,
                         onClick = { selectedTab = index },
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
                     ) {
-                        Text(
-                            label,
-                            maxLines = 2,
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelMedium,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -554,13 +554,27 @@ fun LibraryScreen(
                 }
                 library == null -> Unit
                 else -> keyedLibraryContent(
-                    tab = selectedTab,
+                    tab = currentTab,
                     data = library.copy(
-                        playlists = library.playlists.sortedByOption(settings.libraryPlaylistSort),
+                        playlists = sortPlaylistsWithPinned(
+                            library.playlists,
+                            settings.pinnedPlaylistIds,
+                            settings.libraryPlaylistSort,
+                        ),
                         songs = library.songs.sortedByOption(settings.librarySongSort),
                         albums = library.albums.sortedByOption(settings.libraryAlbumSort),
                     ),
                     recentItems = recentLibraryItems,
+                    pinnedPlaylistIds = remember(settings.pinnedPlaylistIds) { settings.pinnedPlaylistIds.toSet() },
+                    recentlyAddedGrid = settings.recentlyAddedGrid,
+                    onTogglePinPlaylist = { playlist ->
+                        if (playlist.id in settings.pinnedPlaylistIds) {
+                            prefs.unpinPlaylist(playlist.id)
+                        } else {
+                            prefs.pinPlaylist(playlist.id)
+                        }
+                    },
+                    onToggleRecentlyAddedLayout = { prefs.setRecentlyAddedGrid(!settings.recentlyAddedGrid) },
                     playback = playback,
                     downloads = downloads,
                     activeTrackKey = activeTrackState.first,
@@ -633,6 +647,10 @@ private fun keyedLibraryContent(
     tab: Int,
     data: LibraryData,
     recentItems: List<RecentLibraryItem>,
+    pinnedPlaylistIds: Set<String>,
+    recentlyAddedGrid: Boolean,
+    onTogglePinPlaylist: (Playlist) -> Unit,
+    onToggleRecentlyAddedLayout: () -> Unit,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
     activeTrackKey: String?,
@@ -688,6 +706,8 @@ private fun keyedLibraryContent(
                 itemsIndexed(data.playlists, key = { index, p -> "${p.id}-$index" }) { _, playlist ->
                     LibraryPlaylistRow(
                         playlist = playlist,
+                        isPinned = playlist.id in pinnedPlaylistIds,
+                        onTogglePin = { onTogglePinPlaylist(playlist) },
                         onClick = { onOpenPlaylist(playlist) },
                         onDownload = { onDownloadPlaylist(playlist) },
                         onRemoveDownloads = { onRemovePlaylistDownloads(playlist) },
@@ -704,6 +724,83 @@ private fun keyedLibraryContent(
                             TextButton(onClick = onRestoreHidden) {
                                 Text("${strings.restoreHiddenPlaylists} ($hiddenCount)")
                             }
+                        }
+                    }
+                }
+                item(key = "library-recent-header") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 18.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = strings.recentlyAdded,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onToggleRecentlyAddedLayout) {
+                            Icon(
+                                imageVector = if (recentlyAddedGrid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                                contentDescription = strings.recentlyAddedLayoutToggleLabel(recentlyAddedGrid),
+                            )
+                        }
+                    }
+                }
+                if (recentItems.isEmpty()) {
+                    item(key = "library-recent-empty") {
+                        Text(
+                            text = strings.nothingRecentlyAddedMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                } else if (recentlyAddedGrid) {
+                    itemsIndexed(
+                        items = recentItems.chunked(2),
+                        key = { _, row -> "recent-grid:${row.firstOrNull()?.key}" },
+                    ) { _, row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            row.forEach { item ->
+                                RecentLibraryGridCard(
+                                    item = item,
+                                    onClick = {
+                                        when (item) {
+                                            is RecentLibraryItem.AlbumItem -> onOpenAlbum(item.album)
+                                            is RecentLibraryItem.PlaylistItem -> onOpenPlaylist(item.playlist)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (row.size < 2) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    itemsIndexed(recentItems, key = { _, item -> "recent:${item.key}" }) { _, item ->
+                        when (item) {
+                            is RecentLibraryItem.PlaylistItem -> LibraryPlaylistRow(
+                                playlist = item.playlist,
+                                isPinned = item.playlist.id in pinnedPlaylistIds,
+                                onTogglePin = { onTogglePinPlaylist(item.playlist) },
+                                onClick = { onOpenPlaylist(item.playlist) },
+                                onDownload = { onDownloadPlaylist(item.playlist) },
+                                onRemoveDownloads = { onRemovePlaylistDownloads(item.playlist) },
+                                onEdit = { onEditPlaylist(item.playlist) },
+                                onDelete = { onDeletePlaylist(item.playlist) },
+                            )
+                            is RecentLibraryItem.AlbumItem -> SimpleLibraryRow(
+                                title = item.album.title,
+                                subtitle = listOf(
+                                    item.album.artist,
+                                    item.album.trackCount.takeIf { it > 0 }?.let { strings.trackCountText(it) },
+                                ).filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
+                                artworkUrl = item.album.artworkUrl,
+                                onClick = { onOpenAlbum(item.album) },
+                            )
                         }
                     }
                 }
@@ -860,47 +957,7 @@ private fun keyedLibraryContent(
                     )
                 }
             }
-            else -> LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
-            ) {
-                if (syncError != null) {
-                    item(key = "library-recent-error") {
-                        TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
-                    }
-                }
-                if (recentItems.isEmpty()) {
-                    item {
-                        EmptyState(
-                            icon = Icons.Rounded.LibraryMusic,
-                            title = strings.recentlyAdded,
-                            message = strings.nothingRecentlyAddedMessage,
-                        )
-                    }
-                }
-                itemsIndexed(recentItems, key = { _, item -> item.key }) { _, item ->
-                    when (item) {
-                        is RecentLibraryItem.PlaylistItem -> LibraryPlaylistRow(
-                            playlist = item.playlist,
-                            onClick = { onOpenPlaylist(item.playlist) },
-                            onDownload = { onDownloadPlaylist(item.playlist) },
-                            onRemoveDownloads = { onRemovePlaylistDownloads(item.playlist) },
-                            onEdit = { onEditPlaylist(item.playlist) },
-                            onDelete = { onDeletePlaylist(item.playlist) },
-                        )
-                        is RecentLibraryItem.AlbumItem -> SimpleLibraryRow(
-                            title = item.album.title,
-                            subtitle = listOf(
-                                item.album.artist,
-                                item.album.trackCount.takeIf { it > 0 }?.let { strings.trackCountText(it) },
-                            ).filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
-                            artworkUrl = item.album.artworkUrl,
-                            onClick = { onOpenAlbum(item.album) },
-                        )
-                    }
-                }
-            }
+            else -> Unit
         }
     }
 }
@@ -908,6 +965,8 @@ private fun keyedLibraryContent(
 @Composable
 private fun LibraryPlaylistRow(
     playlist: Playlist,
+    isPinned: Boolean,
+    onTogglePin: () -> Unit,
     onClick: () -> Unit,
     onDownload: () -> Unit,
     onRemoveDownloads: () -> Unit,
@@ -934,7 +993,25 @@ private fun LibraryPlaylistRow(
             iconSize = 24.dp,
         )
         Column(modifier = Modifier.weight(1f)) {
-            Text(playlist.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isPinned) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(
+                    playlist.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             if (subtitle.isNotBlank()) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -944,6 +1021,14 @@ private fun LibraryPlaylistRow(
                 Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text(strings.pinToTopLabel(isPinned)) },
+                    leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onTogglePin()
+                    },
+                )
                 DropdownMenuItem(
                     text = { Text(strings.downloadPlaylist) },
                     leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
@@ -977,6 +1062,71 @@ private fun LibraryPlaylistRow(
                 )
             }
         }
+    }
+}
+
+private fun sortPlaylistsWithPinned(
+    playlists: List<Playlist>,
+    pinnedIds: List<String>,
+    option: PlaylistSortOption,
+): List<Playlist> {
+    val sorted = playlists.sortedByOption(option)
+    if (pinnedIds.isEmpty()) return sorted
+    val byId = sorted.associateBy { it.id }
+    val pinned = pinnedIds.distinct().mapNotNull { byId[it] }
+    if (pinned.isEmpty()) return sorted
+    val pinnedSet = pinned.mapTo(mutableSetOf()) { it.id }
+    return pinned + sorted.filterNot { it.id in pinnedSet }
+}
+
+@Composable
+private fun RecentLibraryGridCard(
+    item: RecentLibraryItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val title: String
+    val subtitle: String
+    val artworkUrl: String?
+    when (item) {
+        is RecentLibraryItem.AlbumItem -> {
+            title = item.album.title
+            subtitle = item.album.artist
+            artworkUrl = item.album.artworkUrl
+        }
+        is RecentLibraryItem.PlaylistItem -> {
+            title = item.playlist.title
+            subtitle = strings.trackCountText(item.playlist.trackCount)
+            artworkUrl = item.playlist.artworkUrl
+        }
+    }
+    Column(
+        modifier = modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(4.dp),
+    ) {
+        Artwork(
+            url = artworkUrl,
+            contentDescription = title,
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+            shape = RoundedCornerShape(18.dp),
+            icon = Icons.Rounded.Album,
+            iconSize = 32.dp,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

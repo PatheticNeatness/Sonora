@@ -43,6 +43,8 @@ data class AppSettings(
     val playlistTrackSort: SongSortOption = SongSortOption.DEFAULT,
     val libraryPlaylistSort: PlaylistSortOption = PlaylistSortOption.RECENTLY_ADDED,
     val libraryAlbumSort: AlbumSortOption = AlbumSortOption.RECENTLY_ADDED,
+    val pinnedPlaylistIds: List<String> = emptyList(),
+    val recentlyAddedGrid: Boolean = false,
 )
 
 class AppPrefs(context: Context) {
@@ -83,6 +85,8 @@ class AppPrefs(context: Context) {
             playlistTrackSort = readEnum(KEY_PLAYLIST_TRACK_SORT, SongSortOption.DEFAULT),
             libraryPlaylistSort = readEnum(KEY_LIBRARY_PLAYLIST_SORT, PlaylistSortOption.RECENTLY_ADDED),
             libraryAlbumSort = readEnum(KEY_LIBRARY_ALBUM_SORT, AlbumSortOption.RECENTLY_ADDED),
+            pinnedPlaylistIds = readPinnedPlaylistIds(),
+            recentlyAddedGrid = prefs.getBoolean(KEY_RECENTLY_ADDED_GRID, false),
         )
     }
 
@@ -191,6 +195,33 @@ class AppPrefs(context: Context) {
         _settings.value = _settings.value.copy(libraryAlbumSort = option)
     }
 
+    fun pinPlaylist(id: String) {
+        val clean = id.trim()
+        if (clean.isBlank()) return
+        val current = _settings.value.pinnedPlaylistIds
+        if (clean in current) return
+        val next = current + clean
+        prefs.edit().putString(KEY_PINNED_PLAYLISTS, next.joinToString("\u001f")).apply()
+        _settings.value = _settings.value.copy(pinnedPlaylistIds = next)
+    }
+
+    fun unpinPlaylist(id: String) {
+        val current = _settings.value.pinnedPlaylistIds
+        val next = current.filterNot { it == id }
+        if (next.size == current.size) return
+        if (next.isEmpty()) {
+            prefs.edit().remove(KEY_PINNED_PLAYLISTS).apply()
+        } else {
+            prefs.edit().putString(KEY_PINNED_PLAYLISTS, next.joinToString("\u001f")).apply()
+        }
+        _settings.value = _settings.value.copy(pinnedPlaylistIds = next)
+    }
+
+    fun setRecentlyAddedGrid(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_RECENTLY_ADDED_GRID, enabled).apply()
+        _settings.value = _settings.value.copy(recentlyAddedGrid = enabled)
+    }
+
     fun addRecentSearch(query: String) {
         val clean = query.trim()
         if (clean.length < 2) return
@@ -211,6 +242,14 @@ class AppPrefs(context: Context) {
             .map { it.trim() }
             .filter { it.isNotBlank() }
 
+    private fun readPinnedPlaylistIds(): List<String> =
+        prefs.getString(KEY_PINNED_PLAYLISTS, "")
+            .orEmpty()
+            .split('\u001f')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
     private companion object {
         const val KEY_THEME = "theme_mode"
         const val KEY_LANGUAGE = "app_language"
@@ -228,6 +267,8 @@ class AppPrefs(context: Context) {
         const val KEY_PLAYLIST_TRACK_SORT = "playlist_track_sort"
         const val KEY_LIBRARY_PLAYLIST_SORT = "library_playlist_sort"
         const val KEY_LIBRARY_ALBUM_SORT = "library_album_sort"
+        const val KEY_PINNED_PLAYLISTS = "pinned_playlists"
+        const val KEY_RECENTLY_ADDED_GRID = "recently_added_grid"
         const val KEY_RECENT_SEARCHES = "recent_searches"
     }
 }

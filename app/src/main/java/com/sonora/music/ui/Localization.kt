@@ -533,6 +533,20 @@ data class SonoraStrings(
         else -> "$count $tracksWord"
     }
 
+    fun pinToTopLabel(pinned: Boolean): String = when (languageCode) {
+        "ru" -> if (pinned) "Открепить" else "Закрепить сверху"
+        "fr" -> if (pinned) "Désépingler" else "Épingler en haut"
+        "ko" -> if (pinned) "상단 고정 해제" else "상단에 고정"
+        else -> if (pinned) "Unpin from top" else "Pin to top"
+    }
+
+    fun recentlyAddedLayoutToggleLabel(currentlyGrid: Boolean): String = when (languageCode) {
+        "ru" -> if (currentlyGrid) "Показать «Недавно добавленные» списком" else "Показать «Недавно добавленные» сеткой"
+        "fr" -> if (currentlyGrid) "Afficher Ajoutés récemment en liste" else "Afficher Ajoutés récemment en grille"
+        "ko" -> if (currentlyGrid) "최근 추가된 항목을 목록으로 보기" else "최근 추가된 항목을 그리드로 보기"
+        else -> if (currentlyGrid) "Show Recently Added as list" else "Show Recently Added as grid"
+    }
+
     fun lyricsSourceNote(source: String, isOffline: Boolean, isSynced: Boolean): String = buildString {
         when (languageCode) {
             "ru" -> append("Текст: $source")
@@ -889,7 +903,7 @@ val RussianStrings = SonoraStrings(
     recentSearches = "Недавние запросы",
     searchAppleMusicTitle = "Поиск в Apple Music",
     searchAppleMusicMessage = "Ищите треки по названию или исполнителю. После входа доступно полное воспроизведение, а без входа — отрывки.",
-    songs = "Треки",
+    songs = "Песни",
     albums = "Альбомы",
     playlists = "Плейлисты",
     artists = "Исполнители",
