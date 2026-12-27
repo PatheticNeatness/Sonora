@@ -577,13 +577,61 @@ class MusicRepository(
         )
     }
 
+    /**
+     * Silently checks Apple Music if the cached snapshot is older than [maxAgeMs], merges remote
+     * updates with local overrides, updates disk cache, and returns the new snapshot only if it
+     * differs from what is currently cached. Never throws on transient network errors.
+     */
+    suspend fun verifyHomeIfStale(maxAgeMs: Long = VERIFY_INTERVAL_MS): HomeData? {
+        val key = homeKey()
+        val existing = getOrLoadHomeEntry(key)
+        if (existing != null && fresh(existing, maxAgeMs)) return null
+        val freshData = runCatching { loadHome(force = true) }.getOrNull() ?: return null
+        return if (existing?.value != freshData) freshData else null
+    }
+
+    suspend fun verifyLibraryIfStale(maxAgeMs: Long = VERIFY_INTERVAL_MS): LibraryData? {
+        if (sessionStore.current == null) return null
+        val key = libraryKey()
+        val existing = getOrLoadLibraryEntry(key)
+        if (existing != null && fresh(existing, maxAgeMs)) return null
+        val freshData = runCatching { loadLibrary(force = true) }.getOrNull() ?: return null
+        return if (existing?.value != freshData) freshData else null
+    }
+
+    suspend fun verifyPlaylistIfStale(
+        id: String,
+        library: Boolean,
+        maxAgeMs: Long = VERIFY_INTERVAL_MS,
+    ): ReleaseDetail? {
+        val key = releaseKey("playlist", id, library)
+        val existing = getOrLoadReleaseEntry(key)
+        if (existing != null && fresh(existing, maxAgeMs)) return null
+        val freshData = runCatching { loadPlaylist(id, library, force = true) }.getOrNull() ?: return null
+        return if (existing?.value != freshData) freshData else null
+    }
+
+    suspend fun verifyAlbumIfStale(
+        id: String,
+        library: Boolean,
+        maxAgeMs: Long = VERIFY_INTERVAL_MS,
+    ): ReleaseDetail? {
+        val key = releaseKey("album", id, library)
+        val existing = getOrLoadReleaseEntry(key)
+        if (existing != null && fresh(existing, maxAgeMs)) return null
+        val freshData = runCatching { loadAlbum(id, library, force = true) }.getOrNull() ?: return null
+        return if (existing?.value != freshData) freshData else null
+    }
+
     companion object {
         private const val ARTWORK_MEMO_KEY = "playlist_artwork_memo"
         const val HOME_TTL = 15 * 60 * 1000L
         const val CHARTS_TTL = 30 * 60 * 1000L
         const val LIBRARY_TTL = 30 * 60 * 1000L
         const val RELEASE_TTL = 30 * 60 * 1000L
-        /** How often open playlist/library screens silently resync while visible. */
+        /** How often visible screens silently verify & merge cached playlists/songs with Apple Music. */
+        const val VERIFY_INTERVAL_MS = 45 * 1000L
+        /** Legacy fallback interval for chart screens. */
         const val SYNC_INTERVAL_MS = 5 * 60 * 1000L
     }
 }

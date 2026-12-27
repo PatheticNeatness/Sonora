@@ -64,6 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
@@ -706,6 +709,29 @@ fun PeriodicSync(intervalMs: Long, enabled: Boolean = true, onTick: () -> Unit) 
         while (true) {
             delay(intervalMs)
             callback()
+        }
+    }
+}
+
+/**
+ * Silently verifies cached data against Apple Music when the screen resumes and every [intervalMs]
+ * while in the foreground (automatically pausing when the app is backgrounded to save battery).
+ */
+@Composable
+fun BackgroundCacheVerifier(
+    intervalMs: Long,
+    enabled: Boolean = true,
+    onVerify: suspend () -> Unit,
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val callback by rememberUpdatedState(onVerify)
+    LaunchedEffect(lifecycleOwner, enabled, intervalMs) {
+        if (!enabled) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                runCatching { callback() }
+                delay(intervalMs)
+            }
         }
     }
 }

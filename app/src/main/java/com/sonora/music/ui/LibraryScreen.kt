@@ -157,8 +157,11 @@ fun LibraryScreen(
         loading = false
         syncing = false
     }
-    PeriodicSync(MusicRepository.SYNC_INTERVAL_MS, enabled = token != null && data != null) {
-        refreshTick++
+    BackgroundCacheVerifier(
+        intervalMs = MusicRepository.VERIFY_INTERVAL_MS,
+        enabled = token != null && data != null && !loading && !syncing,
+    ) {
+        repo.verifyLibraryIfStale()?.let { updated -> data = updated }
     }
 
     if (showCreatePlaylist) {

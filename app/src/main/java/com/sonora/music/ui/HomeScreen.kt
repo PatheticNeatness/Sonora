@@ -94,6 +94,12 @@ fun HomeScreen(
         loading = false
         syncing = false
     }
+    BackgroundCacheVerifier(
+        intervalMs = MusicRepository.VERIFY_INTERVAL_MS,
+        enabled = data != null && !loading && !syncing,
+    ) {
+        repo.verifyHomeIfStale()?.let { updated -> data = updated }
+    }
 
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
 

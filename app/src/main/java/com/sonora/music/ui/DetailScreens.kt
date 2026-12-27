@@ -108,6 +108,7 @@ fun PlaylistDetailScreen(
         loadKey = "playlist:${playlist.isLibrary}:${playlist.id}",
         initial = repo.peekPlaylist(playlist.id, playlist.isLibrary),
         load = { force -> repo.loadPlaylist(playlist.id, playlist.isLibrary, force) },
+        verifySilent = { repo.verifyPlaylistIfStale(playlist.id, playlist.isLibrary) },
         repo = repo,
         playback = playback,
         downloads = downloads,
@@ -140,6 +141,7 @@ fun AlbumDetailScreen(
         loadKey = "album:${album.isLibrary}:${album.id}",
         initial = repo.peekAlbum(album.id, album.isLibrary),
         load = { force -> repo.loadAlbum(album.id, album.isLibrary, force) },
+        verifySilent = { repo.verifyAlbumIfStale(album.id, album.isLibrary) },
         repo = repo,
         playback = playback,
         downloads = downloads,
@@ -161,6 +163,7 @@ private fun ReleaseScreen(
     loadKey: String,
     initial: ReleaseDetail?,
     load: suspend (force: Boolean) -> ReleaseDetail,
+    verifySilent: suspend () -> ReleaseDetail?,
     repo: MusicRepository,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
@@ -244,8 +247,11 @@ private fun ReleaseScreen(
         loading = false
         syncing = false
     }
-    PeriodicSync(MusicRepository.SYNC_INTERVAL_MS, enabled = detail != null) {
-        refreshTick++
+    BackgroundCacheVerifier(
+        intervalMs = MusicRepository.VERIFY_INTERVAL_MS,
+        enabled = detail != null && !loading && !syncing,
+    ) {
+        verifySilent()?.let { updated -> detail = updated }
     }
 
     addToPlaylistTrack?.let { track ->
