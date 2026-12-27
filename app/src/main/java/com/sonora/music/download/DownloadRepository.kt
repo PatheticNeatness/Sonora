@@ -21,6 +21,7 @@ import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Track
 import com.sonora.music.data.toTrack
+import com.sonora.music.lyrics.LyricsRepository
 import com.sonora.music.playback.AppleHlsResolver
 import com.sonora.music.playback.AppleWidevineDrmCallback
 import com.sonora.music.playback.WidevineMediaDrm
@@ -65,6 +66,7 @@ class DownloadRepository(
     private val authManager: AppleAuthManager,
     private val hls: AppleHlsResolver,
     private val prefs: AppPrefs,
+    private val lyrics: LyricsRepository,
 ) {
     private val appContext = context.applicationContext
     private val offlineRoot = File(appContext.filesDir, "offline")
@@ -102,6 +104,11 @@ class DownloadRepository(
     fun offlineFile(entry: OfflineTrack): File? {
         val name = entry.mainFile ?: return null
         return File(File(offlineRoot, entry.dirName), name).takeIf { it.exists() }
+    }
+
+    fun offlineDirFor(trackKey: String): File? {
+        val entry = readyFor(trackKey) ?: return null
+        return File(offlineRoot, entry.dirName).takeIf { it.exists() }
     }
 
     fun enqueue(track: Track) {
@@ -230,6 +237,9 @@ class DownloadRepository(
                 .getOrNull()
         } else null
 
+        updateActive(key) { it?.copy(progress = 0.96f, message = "Downloading lyrics") }
+        val hasLyrics = runCatching { lyrics.downloadForOffline(track, dir) }.getOrDefault(false)
+
         val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         val combinedNote = listOfNotNull(
             extraNote,
@@ -249,6 +259,7 @@ class DownloadRepository(
             bytes = bytes,
             note = combinedNote,
             quality = prepared.quality.takeIf { it.hasAnyInfo },
+            hasLyrics = hasLyrics,
         )
         addOrReplace(entry)
     }
@@ -294,13 +305,15 @@ class DownloadRepository(
             temp.copyTo(target, overwrite = true)
             temp.delete()
         }
+        val hasLyrics = runCatching { lyrics.downloadForOffline(track, dir) }.getOrDefault(false)
         val entry = OfflineTrack(
             track = track,
             kind = OfflineKind.PREVIEW,
             dirName = dir.name,
             mainFile = target.name,
-            bytes = target.length(),
+            bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() },
             note = note?.let { "Preview clip — $it" } ?: "Preview clip",
+            hasLyrics = hasLyrics,
         )
         addOrReplace(entry)
     }

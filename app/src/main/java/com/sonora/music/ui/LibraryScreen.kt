@@ -6,21 +6,32 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +39,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -37,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,6 +66,9 @@ import com.sonora.music.data.LibraryData
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
+import com.sonora.music.playback.PlaybackOrigin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,11 +78,15 @@ fun LibraryScreen(
     downloads: DownloadRepository,
     session: AppleSession?,
     storefront: String,
+    revision: Int = 0,
+    focusRequest: Pair<Int, String>? = null,
+    onFocusHandled: () -> Unit = {},
     onSignIn: () -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
 ) {
     val token = session?.mediaUserToken
+    val scope = rememberCoroutineScope()
     val cached = remember(token) { if (token != null) repo.peekLibrary() else null }
     var data by remember(token) { mutableStateOf(cached) }
     var loading by remember(token) { mutableStateOf(token != null && cached == null) }
@@ -74,12 +95,44 @@ fun LibraryScreen(
     var syncError by remember(token) { mutableStateOf<String?>(null) }
     var refreshTick by remember(token) { mutableIntStateOf(0) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var editingPlaylist by remember { mutableStateOf<Playlist?>(null) }
+    var deletingPlaylist by remember { mutableStateOf<Playlist?>(null) }
+    var actionNotice by remember { mutableStateOf<String?>(null) }
+    var pendingFocusTrackKey by remember { mutableStateOf<String?>(null) }
     val listState = remember(selectedTab) { LazyListState() }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val active by downloads.active.collectAsStateWithLifecycle()
     val playbackState by playback.state.collectAsStateWithLifecycle()
+    val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
 
-    LaunchedEffect(token, refreshTick) {
+    LaunchedEffect(actionNotice) {
+        if (actionNotice != null) {
+            delay(3200)
+            actionNotice = null
+        }
+    }
+
+    LaunchedEffect(focusRequest) {
+        if (focusRequest != null) {
+            selectedTab = focusRequest.first
+            pendingFocusTrackKey = focusRequest.second
+            onFocusHandled()
+        }
+    }
+
+    LaunchedEffect(pendingFocusTrackKey, selectedTab, data?.songs?.size) {
+        val key = pendingFocusTrackKey ?: return@LaunchedEffect
+        val songs = data?.songs ?: return@LaunchedEffect
+        if (selectedTab != 1) return@LaunchedEffect
+        val idx = songs.indexOfFirst { it.stableKey == key }
+        if (idx >= 0) {
+            listState.animateScrollToItem(idx)
+            pendingFocusTrackKey = null
+        }
+    }
+
+    LaunchedEffect(token, refreshTick, revision) {
         if (token == null) {
             data = null
             error = null
@@ -87,7 +140,7 @@ fun LibraryScreen(
             loading = false
             return@LaunchedEffect
         }
-        val force = refreshTick > 0
+        val force = refreshTick > 0 || revision > 0
         if (data == null) loading = true
         if (force) {
             syncing = true
@@ -105,6 +158,91 @@ fun LibraryScreen(
     }
     PeriodicSync(MusicRepository.SYNC_INTERVAL_MS, enabled = token != null && data != null) {
         refreshTick++
+    }
+
+    if (showCreatePlaylist) {
+        PlaylistEditorDialog(
+            title = "New playlist",
+            initialName = "",
+            initialDescription = "",
+            initialCoverUrl = null,
+            hasCustomCover = false,
+            confirmLabel = "Create",
+            onDismiss = { showCreatePlaylist = false },
+            onSubmit = { name, desc, pickedCover, _ ->
+                showCreatePlaylist = false
+                scope.launch {
+                    runCatching {
+                        repo.createLibraryPlaylist(name = name, description = desc, coverUri = pickedCover)
+                    }.onSuccess { created ->
+                        actionNotice = "Created playlist \"${created.title}\""
+                        refreshTick++
+                    }.onFailure { err ->
+                        actionNotice = err.message ?: "Could not create playlist."
+                    }
+                }
+            },
+        )
+    }
+
+    editingPlaylist?.let { target ->
+        val hasCustomCover = overridesState.overrides[target.id]?.coverUri != null
+        PlaylistEditorDialog(
+            title = "Edit playlist",
+            initialName = target.title,
+            initialDescription = target.description,
+            initialCoverUrl = target.artworkUrl,
+            hasCustomCover = hasCustomCover,
+            confirmLabel = "Save",
+            onDismiss = { editingPlaylist = null },
+            onSubmit = { name, desc, pickedCover, clearCover ->
+                editingPlaylist = null
+                scope.launch {
+                    runCatching {
+                        repo.editLibraryPlaylist(
+                            playlistId = target.id,
+                            name = name,
+                            description = desc,
+                            coverUri = pickedCover,
+                            clearCover = clearCover,
+                        )
+                    }.onSuccess { res ->
+                        actionNotice = res.message
+                        refreshTick++
+                    }.onFailure { err ->
+                        actionNotice = err.message ?: "Could not update playlist."
+                    }
+                }
+            },
+        )
+    }
+
+    deletingPlaylist?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingPlaylist = null },
+            title = { Text("Remove \"${target.title}\"?") },
+            text = {
+                Text("Sonora will attempt to delete this playlist from your Apple Music library. If Apple's web API restricts deletion, it will be hidden locally in Sonora.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    deletingPlaylist = null
+                    scope.launch {
+                        runCatching { repo.deleteLibraryPlaylist(target.id) }
+                            .onSuccess { res ->
+                                actionNotice = res.message
+                                refreshTick++
+                            }
+                            .onFailure { err ->
+                                actionNotice = err.message ?: "Could not remove playlist."
+                            }
+                    }
+                }) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingPlaylist = null }) { Text("Cancel") }
+            },
+        )
     }
 
     Scaffold(
@@ -125,6 +263,9 @@ fun LibraryScreen(
                 },
                 actions = {
                     if (session != null) {
+                        IconButton(onClick = { showCreatePlaylist = true }) {
+                            Icon(Icons.Rounded.Add, contentDescription = "New playlist")
+                        }
                         TopSyncAction(
                             syncing = syncing,
                             onSync = { if (!syncing) refreshTick++ },
@@ -166,6 +307,20 @@ fun LibraryScreen(
                     ) { Text(label, maxLines = 1) }
                 }
             }
+            if (!actionNotice.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = actionNotice.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
             val library = data
             when {
                 loading && library == null -> Box(Modifier.fillMaxSize()) {
@@ -183,9 +338,16 @@ fun LibraryScreen(
                     playbackState = playbackState,
                     offline = offline,
                     active = active,
+                    hiddenCount = overridesState.hiddenIds.size,
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenAlbum = onOpenAlbum,
-                    onRetry = { refreshTick++ },
+                    onCreatePlaylist = { showCreatePlaylist = true },
+                    onEditPlaylist = { editingPlaylist = it },
+                    onDeletePlaylist = { deletingPlaylist = it },
+                    onRestoreHidden = {
+                        repo.restoreHiddenPlaylists()
+                        refreshTick++
+                    },
                     listState = listState,
                     syncing = syncing,
                     syncError = syncError,
@@ -206,9 +368,13 @@ private fun keyedLibraryContent(
     playbackState: com.sonora.music.playback.PlaybackUiState,
     offline: List<com.sonora.music.core.OfflineTrack>,
     active: Map<String, com.sonora.music.download.DownloadProgress>,
+    hiddenCount: Int,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
-    onRetry: () -> Unit,
+    onCreatePlaylist: () -> Unit,
+    onEditPlaylist: (Playlist) -> Unit,
+    onDeletePlaylist: (Playlist) -> Unit,
+    onRestoreHidden: () -> Unit,
     listState: LazyListState,
     syncing: Boolean,
     syncError: String?,
@@ -231,25 +397,44 @@ private fun keyedLibraryContent(
                         TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
                     }
                 }
+                item(key = "library-playlists-new") {
+                    FilledTonalButton(
+                        onClick = onCreatePlaylist,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Create new playlist")
+                    }
+                }
                 if (data.playlists.isEmpty()) {
                     item {
                         EmptyState(
                             icon = Icons.Rounded.LibraryMusic,
                             title = "No library playlists",
-                            message = "Playlists saved to your Apple Music library will show up here.",
+                            message = "Create a playlist above or save one to your Apple Music library.",
                         )
                     }
                 }
                 itemsIndexed(data.playlists, key = { index, p -> "${p.id}-$index" }) { _, playlist ->
-                    SimpleLibraryRow(
-                        title = playlist.title,
-                        subtitle = listOf(
-                            playlist.curator.takeIf { it.isNotBlank() },
-                            playlist.trackCount.takeIf { it > 0 }?.let { "$it tracks" },
-                        ).filterNotNull().joinToString(" · "),
-                        artworkUrl = playlist.artworkUrl,
+                    LibraryPlaylistRow(
+                        playlist = playlist,
                         onClick = { onOpenPlaylist(playlist) },
+                        onEdit = { onEditPlaylist(playlist) },
+                        onDelete = { onDeletePlaylist(playlist) },
                     )
+                }
+                if (hiddenCount > 0) {
+                    item(key = "library-playlists-restore-hidden") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TextButton(onClick = onRestoreHidden) {
+                                Text("Restore $hiddenCount hidden playlist${if (hiddenCount == 1) "" else "s"}")
+                            }
+                        }
+                    }
                 }
             }
             1 -> LazyColumn(
@@ -277,7 +462,7 @@ private fun keyedLibraryContent(
                         track = track,
                         isCurrent = isCurrent,
                         isPlaying = isCurrent && playbackState.isPlaying,
-                        onClick = { playback.playQueue(data.songs, index) },
+                        onClick = { playback.playQueue(data.songs, index, origin = PlaybackOrigin.LibrarySongsOrigin) },
                         downloadState = computeDownloadState(track, offline, active),
                         onDownload = { handleTrackDownload(track, downloads, offline, active) },
                         modifier = Modifier.padding(horizontal = 4.dp),
@@ -312,6 +497,63 @@ private fun keyedLibraryContent(
                         onClick = { onOpenAlbum(album) },
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryPlaylistRow(
+    playlist: Playlist,
+    onClick: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val subtitle = listOf(
+        playlist.curator.takeIf { it.isNotBlank() },
+        playlist.trackCount.takeIf { it > 0 }?.let { "$it tracks" },
+    ).filterNotNull().joinToString(" · ")
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Artwork(
+            url = playlist.artworkUrl,
+            contentDescription = playlist.title,
+            modifier = Modifier.size(60.dp),
+            shape = RoundedCornerShape(14.dp),
+            icon = Icons.Rounded.Album,
+            iconSize = 24.dp,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(playlist.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist options")
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("Edit playlist & cover") },
+                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onEdit()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Remove playlist") },
+                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onDelete()
+                    },
+                )
             }
         }
     }

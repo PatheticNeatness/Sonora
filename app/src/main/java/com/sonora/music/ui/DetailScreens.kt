@@ -1,5 +1,9 @@
 package com.sonora.music.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,10 +31,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -38,7 +52,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -47,9 +63,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,6 +81,9 @@ import com.sonora.music.data.ChartsData
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
+import com.sonora.music.playback.PlaybackOrigin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +92,10 @@ fun PlaylistDetailScreen(
     repo: MusicRepository,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
+    signedIn: Boolean = false,
+    focusTrackKey: String? = null,
+    onRequireSignIn: () -> Unit = {},
+    onPlaylistMutated: () -> Unit = {},
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
 ) {
@@ -79,8 +104,15 @@ fun PlaylistDetailScreen(
         loadKey = "playlist:${playlist.isLibrary}:${playlist.id}",
         initial = repo.peekPlaylist(playlist.id, playlist.isLibrary),
         load = { force -> repo.loadPlaylist(playlist.id, playlist.isLibrary, force) },
+        repo = repo,
         playback = playback,
         downloads = downloads,
+        origin = PlaybackOrigin.PlaylistOrigin(playlist),
+        editablePlaylist = if (playlist.isLibrary) playlist else null,
+        signedIn = signedIn,
+        focusTrackKey = focusTrackKey,
+        onRequireSignIn = onRequireSignIn,
+        onPlaylistMutated = onPlaylistMutated,
         onBack = onBack,
         onOpenNowPlaying = onOpenNowPlaying,
     )
@@ -93,6 +125,9 @@ fun AlbumDetailScreen(
     repo: MusicRepository,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
+    signedIn: Boolean = false,
+    focusTrackKey: String? = null,
+    onRequireSignIn: () -> Unit = {},
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
 ) {
@@ -101,8 +136,15 @@ fun AlbumDetailScreen(
         loadKey = "album:${album.isLibrary}:${album.id}",
         initial = repo.peekAlbum(album.id, album.isLibrary),
         load = { force -> repo.loadAlbum(album.id, album.isLibrary, force) },
+        repo = repo,
         playback = playback,
         downloads = downloads,
+        origin = PlaybackOrigin.AlbumOrigin(album),
+        editablePlaylist = null,
+        signedIn = signedIn,
+        focusTrackKey = focusTrackKey,
+        onRequireSignIn = onRequireSignIn,
+        onPlaylistMutated = {},
         onBack = onBack,
         onOpenNowPlaying = onOpenNowPlaying,
     )
@@ -115,21 +157,71 @@ private fun ReleaseScreen(
     loadKey: String,
     initial: ReleaseDetail?,
     load: suspend (force: Boolean) -> ReleaseDetail,
+    repo: MusicRepository,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
+    origin: PlaybackOrigin,
+    editablePlaylist: Playlist?,
+    signedIn: Boolean,
+    focusTrackKey: String?,
+    onRequireSignIn: () -> Unit,
+    onPlaylistMutated: () -> Unit,
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     var detail by remember(loadKey) { mutableStateOf(initial) }
     var loading by remember(loadKey) { mutableStateOf(initial == null) }
     var error by remember(loadKey) { mutableStateOf<String?>(null) }
     var syncing by remember(loadKey) { mutableStateOf(false) }
     var syncError by remember(loadKey) { mutableStateOf<String?>(null) }
     var refreshTick by remember(loadKey) { mutableIntStateOf(0) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showEditDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    var actionNotice by remember { mutableStateOf<String?>(null) }
+    var highlightedTrackKey by remember(loadKey, focusTrackKey) { mutableStateOf(focusTrackKey) }
+
     val listState = rememberLazyListState()
     val playbackState by playback.state.collectAsStateWithLifecycle()
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val active by downloads.active.collectAsStateWithLifecycle()
+    val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
+
+    val quickCoverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val pl = editablePlaylist ?: return@rememberLauncherForActivityResult
+        if (uri != null) {
+            scope.launch {
+                val saved = repo.playlistOverrides.saveCoverFromUri(pl.id, uri)
+                if (saved != null) {
+                    actionNotice = "Custom cover updated"
+                    onPlaylistMutated()
+                    refreshTick++
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(actionNotice) {
+        if (actionNotice != null) {
+            delay(3200)
+            actionNotice = null
+        }
+    }
+
+    LaunchedEffect(focusTrackKey, detail?.tracks?.size) {
+        val key = focusTrackKey ?: return@LaunchedEffect
+        val tracks = detail?.tracks ?: return@LaunchedEffect
+        val idx = tracks.indexOfFirst { it.stableKey == key }
+        if (idx >= 0) {
+            // +1 accounts for the ReleaseHeader item at index 0.
+            listState.animateScrollToItem((idx + 1).coerceAtLeast(0))
+            highlightedTrackKey = key
+            delay(2600)
+            if (highlightedTrackKey == key) highlightedTrackKey = null
+        }
+    }
 
     LaunchedEffect(loadKey, refreshTick) {
         val force = refreshTick > 0
@@ -150,6 +242,82 @@ private fun ReleaseScreen(
     }
     PeriodicSync(MusicRepository.SYNC_INTERVAL_MS, enabled = detail != null) {
         refreshTick++
+    }
+
+    addToPlaylistTrack?.let { track ->
+        AddToPlaylistDialog(
+            track = track,
+            repo = repo,
+            onDismiss = { addToPlaylistTrack = null },
+            onFeedback = {
+                actionNotice = it
+                onPlaylistMutated()
+            },
+        )
+    }
+
+    if (showEditDialog && editablePlaylist != null) {
+        val currentTitle = detail?.title ?: editablePlaylist.title
+        val currentDesc = detail?.description ?: editablePlaylist.description
+        val currentCover = detail?.artworkUrl ?: editablePlaylist.artworkUrl
+        val hasCustomCover = overridesState.overrides[editablePlaylist.id]?.coverUri != null
+        PlaylistEditorDialog(
+            title = "Edit playlist",
+            initialName = currentTitle,
+            initialDescription = currentDesc,
+            initialCoverUrl = currentCover,
+            hasCustomCover = hasCustomCover,
+            confirmLabel = "Save",
+            onDismiss = { showEditDialog = false },
+            onSubmit = { name, desc, pickedCover, clearCover ->
+                showEditDialog = false
+                scope.launch {
+                    runCatching {
+                        repo.editLibraryPlaylist(
+                            playlistId = editablePlaylist.id,
+                            name = name,
+                            description = desc,
+                            coverUri = pickedCover,
+                            clearCover = clearCover,
+                        )
+                    }.onSuccess { res ->
+                        actionNotice = res.message
+                        onPlaylistMutated()
+                        refreshTick++
+                    }.onFailure { err ->
+                        actionNotice = err.message ?: "Could not update playlist."
+                    }
+                }
+            },
+        )
+    }
+
+    if (showDeleteConfirm && editablePlaylist != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Remove \"${detail?.title ?: editablePlaylist.title}\"?") },
+            text = {
+                Text("Sonora will attempt to delete this playlist from your Apple Music library. If Apple's web API restricts deletion, it will be hidden locally in Sonora.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showDeleteConfirm = false
+                    scope.launch {
+                        runCatching { repo.deleteLibraryPlaylist(editablePlaylist.id) }
+                            .onSuccess {
+                                onPlaylistMutated()
+                                onBack()
+                            }
+                            .onFailure { err ->
+                                actionNotice = err.message ?: "Could not remove playlist."
+                            }
+                    }
+                }) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            },
+        )
     }
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -176,6 +344,41 @@ private fun ReleaseScreen(
                             contentDescription = "Sync playlist",
                         )
                     }
+                    if (editablePlaylist != null) {
+                        Box {
+                            IconButton(onClick = { showMenu = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist options")
+                            }
+                            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Edit playlist & cover") },
+                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showEditDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Change cover photo") },
+                                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        quickCoverPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        )
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Remove playlist") },
+                                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showDeleteConfirm = true
+                                    },
+                                )
+                            }
+                        }
+                    }
                 },
             )
         },
@@ -196,6 +399,22 @@ private fun ReleaseScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = listBottomPadding),
                     ) {
+                        if (!actionNotice.isNullOrBlank()) {
+                            item(key = "release-action-notice") {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = actionNotice.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    )
+                                }
+                            }
+                        }
                         if (syncError != null) {
                             item(key = "release-sync-error") {
                                 TopSyncErrorBanner(error = syncError.orEmpty(), onRetry = { if (!syncing) refreshTick++ })
@@ -204,9 +423,15 @@ private fun ReleaseScreen(
                         item {
                             ReleaseHeader(
                                 detail = release,
-                                onPlay = { if (release.tracks.isNotEmpty()) playback.playQueue(release.tracks, 0) },
+                                canEditCover = editablePlaylist != null,
+                                onEditCover = {
+                                    quickCoverPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                },
+                                onPlay = { if (release.tracks.isNotEmpty()) playback.playQueue(release.tracks, 0, origin = origin) },
                                 onShuffle = {
-                                    if (release.tracks.isNotEmpty()) playback.playQueue(release.tracks.shuffled(), 0)
+                                    if (release.tracks.isNotEmpty()) playback.playQueue(release.tracks.shuffled(), 0, origin = origin)
                                 },
                             )
                         }
@@ -221,17 +446,91 @@ private fun ReleaseScreen(
                         }
                         itemsIndexed(release.tracks, key = { index, track -> "${track.stableKey}-$index" }) { index, track ->
                             val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
-                            TrackRow(
-                                track = track,
-                                trailingNumber = index + 1,
-                                showArtwork = true,
-                                isCurrent = isCurrent,
-                                isPlaying = isCurrent && playbackState.isPlaying,
-                                onClick = { playback.playQueue(release.tracks, index) },
-                                downloadState = computeDownloadState(track, offline, active),
-                                onDownload = { handleTrackDownload(track, downloads, offline, active) },
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                            )
+                            val isHighlighted = highlightedTrackKey == track.stableKey
+                            var trackMenuOpen by remember { mutableStateOf(false) }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (isHighlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                        else Color.Transparent,
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TrackRow(
+                                    track = track,
+                                    trailingNumber = index + 1,
+                                    showArtwork = true,
+                                    isCurrent = isCurrent,
+                                    isPlaying = isCurrent && playbackState.isPlaying,
+                                    onClick = { playback.playQueue(release.tracks, index, origin = origin) },
+                                    downloadState = computeDownloadState(track, offline, active),
+                                    onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                                )
+                                Box {
+                                    IconButton(
+                                        onClick = { trackMenuOpen = true },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.MoreVert,
+                                            contentDescription = "Track options",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = trackMenuOpen,
+                                        onDismissRequest = { trackMenuOpen = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Add to playlist") },
+                                            leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
+                                            onClick = {
+                                                trackMenuOpen = false
+                                                if (!signedIn) onRequireSignIn() else addToPlaylistTrack = track
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Add to library") },
+                                            leadingIcon = { Icon(Icons.Rounded.LibraryAdd, contentDescription = null) },
+                                            onClick = {
+                                                trackMenuOpen = false
+                                                if (!signedIn) {
+                                                    onRequireSignIn()
+                                                    return@DropdownMenuItem
+                                                }
+                                                scope.launch {
+                                                    runCatching { repo.addSongToLibrary(track) }
+                                                        .onSuccess { actionNotice = "Added \"${track.title}\" to your library" }
+                                                        .onFailure { actionNotice = it.message ?: "Could not add song to library." }
+                                                }
+                                            },
+                                        )
+                                        if (editablePlaylist != null) {
+                                            DropdownMenuItem(
+                                                text = { Text("Remove from playlist") },
+                                                leadingIcon = { Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = null) },
+                                                onClick = {
+                                                    trackMenuOpen = false
+                                                    scope.launch {
+                                                        runCatching { repo.removeTrackFromLibraryPlaylist(editablePlaylist.id, track) }
+                                                            .onSuccess {
+                                                                actionNotice = "Removed \"${track.title}\" from playlist"
+                                                                onPlaylistMutated()
+                                                                refreshTick++
+                                                            }
+                                                            .onFailure { err ->
+                                                                actionNotice = err.message ?: "Apple's web API did not allow removing this track."
+                                                            }
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -259,6 +558,8 @@ private fun ReleaseScreen(
 @Composable
 private fun ReleaseHeader(
     detail: ReleaseDetail,
+    canEditCover: Boolean = false,
+    onEditCover: () -> Unit = {},
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
 ) {
@@ -267,7 +568,9 @@ private fun ReleaseHeader(
             Artwork(
                 url = detail.artworkUrl ?: detail.tracks.firstNotNullOfOrNull { it.artworkUrl },
                 contentDescription = detail.title,
-                modifier = Modifier.size(120.dp),
+                modifier = Modifier
+                    .size(120.dp)
+                    .then(if (canEditCover) Modifier.clickable(onClick = onEditCover) else Modifier),
                 shape = RoundedCornerShape(24.dp),
                 sizePx = 500,
                 icon = Icons.Rounded.Album,
@@ -332,6 +635,7 @@ fun ChartsScreen(
     repo: MusicRepository,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
+    focusTrackKey: String? = null,
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
@@ -353,6 +657,13 @@ fun ChartsScreen(
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val active by downloads.active.collectAsStateWithLifecycle()
     val playbackState by playback.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(focusTrackKey, data?.songs?.size) {
+        val key = focusTrackKey ?: return@LaunchedEffect
+        val songs = data?.songs ?: return@LaunchedEffect
+        val idx = songs.indexOfFirst { it.stableKey == key }
+        if (idx >= 0) listState.animateScrollToItem(idx)
+    }
 
     LaunchedEffect(type, refreshTick) {
         val force = refreshTick > 0
@@ -436,7 +747,7 @@ fun ChartsScreen(
                                     showArtwork = true,
                                     isCurrent = isCurrent,
                                     isPlaying = isCurrent && playbackState.isPlaying,
-                                    onClick = { playback.playQueue(charts.songs, index) },
+                                    onClick = { playback.playQueue(charts.songs, index, origin = PlaybackOrigin.ChartsOrigin(type)) },
                                     downloadState = computeDownloadState(track, offline, active),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                     modifier = Modifier.padding(horizontal = 4.dp),

@@ -84,6 +84,7 @@ import com.sonora.music.core.Album
 import com.sonora.music.core.Artist
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.formatBytes
+import com.sonora.music.playback.PlaybackOrigin
 import com.sonora.music.update.UpdateState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -91,10 +92,10 @@ import kotlinx.coroutines.launch
 
 private sealed interface Route {
     data object Tabs : Route
-    data class PlaylistRoute(val playlist: Playlist) : Route
-    data class AlbumRoute(val album: Album) : Route
+    data class PlaylistRoute(val playlist: Playlist, val focusTrackKey: String? = null) : Route
+    data class AlbumRoute(val album: Album, val focusTrackKey: String? = null) : Route
     data class ArtistRoute(val id: String, val name: String) : Route
-    data class ChartsRoute(val type: String) : Route
+    data class ChartsRoute(val type: String, val focusTrackKey: String? = null) : Route
 }
 
 private data class TabSpec(val label: String, val icon: ImageVector)
@@ -219,6 +220,9 @@ fun SonoraRoot() {
     var showLogin by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var dismissedUpdateTag by rememberSaveable { mutableStateOf<String?>(null) }
+    var libraryFocusRequest by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var downloadsFocusTrackKey by remember { mutableStateOf<String?>(null) }
+    var libraryRevision by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         container.updater.checkForUpdates(manual = false)
@@ -330,6 +334,9 @@ fun SonoraRoot() {
                                     downloads = container.downloads,
                                     session = session,
                                     storefront = activeStorefront,
+                                    revision = libraryRevision,
+                                    focusRequest = libraryFocusRequest,
+                                    onFocusHandled = { libraryFocusRequest = null },
                                     onSignIn = { showLogin = true },
                                     onOpenPlaylist = { route = Route.PlaylistRoute(it) },
                                     onOpenAlbum = { route = Route.AlbumRoute(it) },
@@ -338,6 +345,8 @@ fun SonoraRoot() {
                                     downloads = container.downloads,
                                     playback = container.playback,
                                     session = session,
+                                    focusTrackKey = downloadsFocusTrackKey,
+                                    onFocusHandled = { downloadsFocusTrackKey = null },
                                     onSignIn = { showLogin = true },
                                 )
                                 else -> SettingsScreen(
@@ -394,6 +403,10 @@ fun SonoraRoot() {
                         repo = container.repo,
                         playback = container.playback,
                         downloads = container.downloads,
+                        signedIn = session != null,
+                        focusTrackKey = current.focusTrackKey,
+                        onRequireSignIn = { showLogin = true },
+                        onPlaylistMutated = { libraryRevision++ },
                         onBack = { route = Route.Tabs },
                         onOpenNowPlaying = { showNowPlaying = true },
                     )
@@ -404,6 +417,9 @@ fun SonoraRoot() {
                         repo = container.repo,
                         playback = container.playback,
                         downloads = container.downloads,
+                        signedIn = session != null,
+                        focusTrackKey = current.focusTrackKey,
+                        onRequireSignIn = { showLogin = true },
                         onBack = { route = Route.Tabs },
                         onOpenNowPlaying = { showNowPlaying = true },
                     )
@@ -426,6 +442,7 @@ fun SonoraRoot() {
                         repo = container.repo,
                         playback = container.playback,
                         downloads = container.downloads,
+                        focusTrackKey = current.focusTrackKey,
                         onBack = { route = Route.Tabs },
                         onOpenNowPlaying = { showNowPlaying = true },
                         onOpenPlaylist = { route = Route.PlaylistRoute(it) },
@@ -438,8 +455,42 @@ fun SonoraRoot() {
                 ScreenLayer {
                     NowPlayingScreen(
                         playback = container.playback,
+                        repo = container.repo,
+                        downloads = container.downloads,
+                        lyricsRepo = container.lyrics,
+                        signedIn = session != null,
                         artworkBackground = settings.nowPlayingArtworkBackground,
                         animateBackground = settings.nowPlayingAnimateBackground,
+                        onRequireSignIn = { showLogin = true },
+                        onLocateInOrigin = { origin, track ->
+                            showNowPlaying = false
+                            when (origin) {
+                                is PlaybackOrigin.PlaylistOrigin -> {
+                                    route = Route.PlaylistRoute(origin.playlist, focusTrackKey = track.stableKey)
+                                }
+                                is PlaybackOrigin.AlbumOrigin -> {
+                                    route = Route.AlbumRoute(origin.album, focusTrackKey = track.stableKey)
+                                }
+                                is PlaybackOrigin.ChartsOrigin -> {
+                                    route = Route.ChartsRoute(origin.type, focusTrackKey = track.stableKey)
+                                }
+                                PlaybackOrigin.LibrarySongsOrigin -> {
+                                    route = Route.Tabs
+                                    tab = 2
+                                    libraryFocusRequest = 1 to track.stableKey
+                                }
+                                PlaybackOrigin.DownloadsOrigin -> {
+                                    route = Route.Tabs
+                                    tab = 3
+                                    downloadsFocusTrackKey = track.stableKey
+                                }
+                                PlaybackOrigin.None -> Unit
+                            }
+                        },
+                        onLocateInPlaylist = { playlist, track ->
+                            showNowPlaying = false
+                            route = Route.PlaylistRoute(playlist, focusTrackKey = track.stableKey)
+                        },
                         onBack = { showNowPlaying = false },
                     )
                 }

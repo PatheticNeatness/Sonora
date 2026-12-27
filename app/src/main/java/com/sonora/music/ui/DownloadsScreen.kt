@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +48,7 @@ import com.sonora.music.download.DownloadProgress
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.download.DownloadStatus
 import com.sonora.music.playback.PlaybackCoordinator
+import com.sonora.music.playback.PlaybackOrigin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,15 +56,28 @@ fun DownloadsScreen(
     downloads: DownloadRepository,
     playback: PlaybackCoordinator,
     session: AppleSession?,
+    focusTrackKey: String? = null,
+    onFocusHandled: () -> Unit = {},
     onSignIn: () -> Unit,
 ) {
     val saved by downloads.downloads.collectAsStateWithLifecycle()
     val activeMap by downloads.active.collectAsStateWithLifecycle()
     val playbackState by playback.state.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
     val active = activeMap.values.toList()
     val totalBytes = saved.sumOf { it.bytes }
 
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
+
+    LaunchedEffect(focusTrackKey, saved.size) {
+        val key = focusTrackKey ?: return@LaunchedEffect
+        val idx = saved.indexOfFirst { it.track.stableKey == key }
+        if (idx >= 0) {
+            val offset = (if (session == null) 1 else 0) + (if (active.isNotEmpty()) active.size + 1 else 0) + 1
+            listState.animateScrollToItem((offset + idx).coerceAtLeast(0))
+            onFocusHandled()
+        }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -83,6 +99,7 @@ fun DownloadsScreen(
         },
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(top = 8.dp, bottom = bottomOverlayPadding + 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -124,7 +141,7 @@ fun DownloadsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { playback.playQueue(saved.map { it.track }, index) }
+                            .clickable { playback.playQueue(saved.map { it.track }, index, origin = PlaybackOrigin.DownloadsOrigin) }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -153,11 +170,12 @@ fun DownloadsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val qualityTag = entry.quality?.shortTag()?.takeIf { it.isNotBlank() }
+                            val lyricsTag = if (entry.hasLyrics) "Lyrics" else null
                             Text(
                                 text = if (entry.kind == OfflineKind.FULL) {
-                                    listOfNotNull("Offline audio", qualityTag, formatBytes(entry.bytes)).joinToString(" · ")
+                                    listOfNotNull("Offline audio", qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
                                 } else {
-                                    listOfNotNull("Preview clip", qualityTag, formatBytes(entry.bytes)).joinToString(" · ")
+                                    listOfNotNull("Preview clip", qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (entry.kind == OfflineKind.FULL) {
@@ -176,7 +194,7 @@ fun DownloadsScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = { playback.playQueue(saved.map { it.track }, index) }) {
+                        IconButton(onClick = { playback.playQueue(saved.map { it.track }, index, origin = PlaybackOrigin.DownloadsOrigin) }) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = "Play offline")
                         }
                         IconButton(onClick = { downloads.remove(entry.track.stableKey) }) {

@@ -6,7 +6,9 @@ import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.data.MusicRepository
+import com.sonora.music.data.PlaylistOverridesStore
 import com.sonora.music.download.DownloadRepository
+import com.sonora.music.lyrics.LyricsRepository
 import com.sonora.music.playback.AppleHlsResolver
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.update.UpdateChecker
@@ -24,9 +26,11 @@ class AppContainer(application: Application) {
         .build()
     val authManager = AppleAuthManager(sessionStore, httpClient)
     val api = AppleMusicApi(httpClient, sessionStore, authManager)
-    val repo = MusicRepository(api, sessionStore, prefs)
+    val playlistOverrides = PlaylistOverridesStore(application)
+    val repo = MusicRepository(api, sessionStore, prefs, playlistOverrides)
+    val lyrics = LyricsRepository(api, httpClient, sessionStore, prefs)
     val hls = AppleHlsResolver(application, api, httpClient, sessionStore, prefs)
-    val downloads = DownloadRepository(application, httpClient, api, sessionStore, authManager, hls, prefs)
+    val downloads = DownloadRepository(application, httpClient, api, sessionStore, authManager, hls, prefs, lyrics)
     val playback = PlaybackCoordinator(application, sessionStore, hls, downloads)
     val updater = UpdateChecker(application, httpClient)
 }

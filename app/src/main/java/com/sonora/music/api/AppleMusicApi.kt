@@ -2,12 +2,24 @@ package com.sonora.music.api
 
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
+import com.sonora.music.core.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * Thin client over the private web-player API at amp-api.music.apple.com.
@@ -287,9 +299,158 @@ class AppleMusicApi(
             .results.assets.firstOrNull()?.url?.takeIf { it.isNotBlank() }
     }
 
+    suspend fun songLyricsTtml(storefront: String, catalogId: String): String? {
+        val endpoints = listOf(
+            "/v1/catalog/$storefront/songs/$catalogId/syllable-lyrics",
+            "/v1/catalog/$storefront/songs/$catalogId/lyrics",
+        )
+        for (path in endpoints) {
+            val body = runCatching { get(path, requiresSession = true) }.getOrNull() ?: continue
+            val ttml = extractTtmlFromLyricsResponse(body)
+            if (!ttml.isNullOrBlank()) return ttml
+        }
+        return null
+    }
+
+    suspend fun addSongToLibrary(catalogId: String) {
+        request(
+            method = "POST",
+            path = "/v1/me/library",
+            params = listOf("ids[songs]" to catalogId),
+            jsonBody = "",
+            requiresSession = true,
+        )
+    }
+
+    suspend fun createLibraryPlaylist(
+        name: String,
+        description: String = "",
+        initialTracks: List<Track> = emptyList(),
+    ): AppleResource? {
+        val payload = buildJsonObject {
+            put(
+                "attributes",
+                buildJsonObject {
+                    put("name", name.trim())
+                    if (description.isNotBlank()) put("description", description.trim())
+                },
+            )
+            val trackRefs = initialTracks.mapNotNull { trackToAppleRef(it) }
+            if (trackRefs.isNotEmpty()) {
+                put(
+                    "relationships",
+                    buildJsonObject {
+                        put(
+                            "tracks",
+                            buildJsonObject {
+                                put("data", buildJsonArray { trackRefs.forEach { add(it) } })
+                            },
+                        )
+                    },
+                )
+            }
+        }.toString()
+        val body = request(
+            method = "POST",
+            path = "/v1/me/library/playlists",
+            jsonBody = payload,
+            requiresSession = true,
+        )
+        return runCatching { json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull() }.getOrNull()
+    }
+
+    suspend fun addTracksToLibraryPlaylist(playlistId: String, tracks: List<Track>) {
+        val refs = tracks.mapNotNull { trackToAppleRef(it) }
+        if (refs.isEmpty()) throw AppleApiException(400, "No valid tracks to add.")
+        val payload = buildJsonObject {
+            put("data", buildJsonArray { refs.forEach { add(it) } })
+        }.toString()
+        request(
+            method = "POST",
+            path = "/v1/me/library/playlists/$playlistId/tracks",
+            jsonBody = payload,
+            requiresSession = true,
+        )
+    }
+
+    suspend fun updateLibraryPlaylist(playlistId: String, name: String, description: String) {
+        val payload = buildJsonObject {
+            put(
+                "attributes",
+                buildJsonObject {
+                    put("name", name.trim())
+                    put("description", description.trim())
+                },
+            )
+        }.toString()
+        request(
+            method = "PATCH",
+            path = "/v1/me/library/playlists/$playlistId",
+            jsonBody = payload,
+            requiresSession = true,
+        )
+    }
+
+    suspend fun deleteLibraryPlaylist(playlistId: String) {
+        request(
+            method = "DELETE",
+            path = "/v1/me/library/playlists/$playlistId",
+            requiresSession = true,
+        )
+    }
+
+    suspend fun removeTrackFromLibraryPlaylist(playlistId: String, track: Track) {
+        val param = when {
+            !track.libraryId.isNullOrBlank() -> "ids[library-songs]" to track.libraryId
+            !track.playableCatalogId.isNullOrBlank() -> "ids[songs]" to track.playableCatalogId!!
+            else -> "ids[library-songs]" to track.id
+        }
+        request(
+            method = "DELETE",
+            path = "/v1/me/library/playlists/$playlistId/tracks",
+            params = listOf(param),
+            requiresSession = true,
+        )
+    }
+
+    private fun trackToAppleRef(track: Track): JsonObject? {
+        val catalogId = track.playableCatalogId
+        return when {
+            !catalogId.isNullOrBlank() -> buildJsonObject {
+                put("id", catalogId)
+                put("type", "songs")
+            }
+            !track.libraryId.isNullOrBlank() -> buildJsonObject {
+                put("id", track.libraryId)
+                put("type", "library-songs")
+            }
+            track.id.isNotBlank() -> buildJsonObject {
+                put("id", track.id)
+                put("type", if (track.isLibrary) "library-songs" else "songs")
+            }
+            else -> null
+        }
+    }
+
+    private fun extractTtmlFromLyricsResponse(body: String): String? = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val data = root["data"] as? JsonArray ?: return@runCatching null
+        val first = data.firstOrNull()?.jsonObject ?: return@runCatching null
+        val attrs = first["attributes"]?.jsonObject ?: return@runCatching null
+        (attrs["ttml"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
     private suspend fun get(
         path: String,
         params: List<Pair<String, String>> = emptyList(),
+        requiresSession: Boolean = false,
+    ): String = request("GET", path, params, jsonBody = null, requiresSession = requiresSession)
+
+    private suspend fun request(
+        method: String,
+        path: String,
+        params: List<Pair<String, String>> = emptyList(),
+        jsonBody: String? = null,
         requiresSession: Boolean = false,
     ): String = withContext(Dispatchers.IO) {
         var forceRefresh = false
@@ -313,11 +474,25 @@ class AppleMusicApi(
                 .header("Accept", "application/json")
             session?.let {
                 requestBuilder.header("Cookie", "media-user-token=${it.mediaUserToken}")
-                if (requiresSession) requestBuilder.header("media-user-token", it.mediaUserToken)
+                if (requiresSession) {
+                    requestBuilder.header("media-user-token", it.mediaUserToken)
+                    requestBuilder.header("Music-User-Token", it.mediaUserToken)
+                }
+            }
+            val mediaType = "application/json; charset=utf-8".toMediaType()
+            when (method) {
+                "GET" -> requestBuilder.get()
+                "POST" -> requestBuilder.post((jsonBody ?: "").toRequestBody(mediaType))
+                "PATCH" -> requestBuilder.patch((jsonBody ?: "{}").toRequestBody(mediaType))
+                "DELETE" -> if (jsonBody != null) {
+                    requestBuilder.delete(jsonBody.toRequestBody(mediaType))
+                } else {
+                    requestBuilder.delete()
+                }
             }
 
             val result = client.newCall(requestBuilder.build()).execute().use { response ->
-                val body = response.body?.string().orEmpty()
+                val body = response.body.string()
                 Triple(response.code, response.isSuccessful, body)
             }
             val (code, successful, body) = result

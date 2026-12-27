@@ -12,6 +12,7 @@ import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
 import com.sonora.music.data.toTrack
+import com.sonora.music.lyrics.LyricsRepository
 import com.sonora.music.playback.AppleHlsResolver
 import com.sonora.music.playback.AppleWidevineDrmCallback
 import com.sonora.music.update.GitHubReleaseAsset
@@ -383,6 +384,38 @@ class PlaybackLogicTest {
         val monochrome = extractPaletteFromArgb(mono)
         assertTrue(monochrome.base.red < 0.2f)
         assertTrue(monochrome.primary.red > monochrome.base.red)
+    }
+
+    @Test
+    fun ttmlAndLrcLyricsParsingAndActiveLineLookup() {
+        val sampleTtml = """
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body>
+                <div>
+                  <p begin="00:01.200" end="00:04.500"><span>Walking</span> <span>in</span> <span>the</span> <span>rain &amp; sun</span></p>
+                  <p begin="00:05.000" end="00:08.000">Second line</p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+        val (ttmlLines, synced) = LyricsRepository.parseTtml(sampleTtml)
+        assertTrue(synced)
+        assertEquals(2, ttmlLines.size)
+        assertEquals(1200L, ttmlLines[0].startMs)
+        assertEquals("Walking in the rain & sun", ttmlLines[0].text)
+        assertEquals(0, LyricsRepository.activeLineIndex(ttmlLines, 2500L))
+        assertEquals(1, LyricsRepository.activeLineIndex(ttmlLines, 5200L))
+
+        val sampleLrc = """
+            [00:10.50]First synced line
+            [01:02.25]Second synced line
+        """.trimIndent()
+        val lrcLines = LyricsRepository.parseLrc(sampleLrc)
+        assertEquals(2, lrcLines.size)
+        assertEquals(10_500L, lrcLines[0].startMs)
+        assertEquals(62_250L, lrcLines[1].startMs)
+        assertEquals("First synced line", lrcLines[0].text)
+        assertEquals(1, LyricsRepository.activeLineIndex(lrcLines, 65_000L))
     }
 
     private fun hex(value: String): ByteArray =

@@ -177,6 +177,7 @@ data class OfflineTrack(
     val downloadedAt: Long = System.currentTimeMillis(),
     val note: String? = null,
     val quality: AudioQualityInfo? = null,
+    val hasLyrics: Boolean = false,
 )
 
 data class TrackPage(

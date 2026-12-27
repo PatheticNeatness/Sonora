@@ -6,61 +6,46 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Base diagonal coral -> rose-magenta -> electric violet -> sky cyan gradient -->
+    <!-- Silky diagonal coral -> rose -> violet -> sky-cyan gradient -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="8"
-                android:startY="8"
-                android:endX="100"
-                android:endY="100">
-                <item android:offset="0.0" android:color="#F65D4E" />
-                <item android:offset="0.34" android:color="#DF469E" />
-                <item android:offset="0.68" android:color="#874EF7" />
-                <item android:offset="1.0" android:color="#29B9FA" />
+                android:startX="10"
+                android:startY="10"
+                android:endX="98"
+                android:endY="98">
+                <item android:offset="0.0" android:color="#FF6354" />
+                <item android:offset="0.35" android:color="#E147AA" />
+                <item android:offset="0.70" android:color="#7D52F8" />
+                <item android:offset="1.0" android:color="#29B8FA" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Warm coral-orange top-left bloom -->
+    <!-- Soft ambient corner glows for depth -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="radial"
-                android:centerX="18"
-                android:centerY="16"
-                android:gradientRadius="68">
-                <item android:offset="0.0" android:color="#CCFF6B4D" />
-                <item android:offset="1.0" android:color="#00FF6B4D" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Deep electric violet bottom-left bloom -->
-    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="radial"
-                android:centerX="14"
-                android:centerY="96"
-                android:gradientRadius="66">
-                <item android:offset="0.0" android:color="#D98B44F8" />
-                <item android:offset="1.0" android:color="#008B44F8" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Luminous sky-blue bottom-right bloom -->
-    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="radial"
-                android:centerX="96"
+                android:centerX="16"
                 android:centerY="92"
                 android:gradientRadius="62">
-                <item android:offset="0.0" android:color="#E628C2FF" />
-                <item android:offset="1.0" android:color="#0028C2FF" />
+                <item android:offset="0.0" android:color="#B88744F8" />
+                <item android:offset="1.0" android:color="#008744F8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="94"
+                android:centerY="90"
+                android:gradientRadius="58">
+                <item android:offset="0.0" android:color="#CC26C4FF" />
+                <item android:offset="1.0" android:color="#0026C4FF" />
             </gradient>
         </aapt:attr>
     </path>

@@ -20,9 +20,11 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.sonora.music.api.AppleApiException
 import com.sonora.music.auth.SessionStore
+import com.sonora.music.core.Album
 import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.OfflineKind
+import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
 import com.sonora.music.download.DownloadRepository
@@ -41,6 +43,15 @@ import kotlinx.coroutines.launch
 import java.io.IOException
 import kotlin.random.Random
 
+sealed interface PlaybackOrigin {
+    data object None : PlaybackOrigin
+    data class PlaylistOrigin(val playlist: Playlist) : PlaybackOrigin
+    data class AlbumOrigin(val album: Album) : PlaybackOrigin
+    data object LibrarySongsOrigin : PlaybackOrigin
+    data class ChartsOrigin(val type: String) : PlaybackOrigin
+    data object DownloadsOrigin : PlaybackOrigin
+}
+
 data class NowPlaying(
     val track: Track,
     val sourceLabel: String,
@@ -53,6 +64,7 @@ data class PlaybackUiState(
     val nowPlaying: NowPlaying? = null,
     val queue: List<Track> = emptyList(),
     val index: Int = -1,
+    val origin: PlaybackOrigin = PlaybackOrigin.None,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val isLoading: Boolean = false,
@@ -213,20 +225,29 @@ class PlaybackCoordinator(
         }
     }
 
-    fun playQueue(tracks: List<Track>, startIndex: Int, sourceLabel: String? = null) {
+    fun playQueue(
+        tracks: List<Track>,
+        startIndex: Int,
+        sourceLabel: String? = null,
+        origin: PlaybackOrigin = PlaybackOrigin.None,
+    ) {
         if (tracks.isEmpty()) return
         val index = startIndex.coerceIn(0, tracks.lastIndex)
         _state.update {
-            it.copy(queue = tracks, index = index, error = null, notice = null, positionMs = 0L)
+            it.copy(queue = tracks, index = index, origin = origin, error = null, notice = null, positionMs = 0L)
         }
         scope.launch { playIndex(index) }
     }
 
-    fun playTrack(track: Track, contextQueue: List<Track>? = null) {
+    fun playTrack(
+        track: Track,
+        contextQueue: List<Track>? = null,
+        origin: PlaybackOrigin = PlaybackOrigin.None,
+    ) {
         val queue = contextQueue?.takeIf { list -> list.isNotEmpty() && list.any { it.stableKey == track.stableKey } }
             ?: listOf(track)
         val index = queue.indexOfFirst { it.stableKey == track.stableKey }.coerceAtLeast(0)
-        playQueue(queue, index)
+        playQueue(queue, index, origin = origin)
     }
 
     fun playFromQueue(index: Int) {
