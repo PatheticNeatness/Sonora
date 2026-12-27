@@ -902,8 +902,9 @@ class AppleHlsResolver(
         }
         val caps = TranscodeCapabilities.current()
         val losslessAvailable = caps.losslessPlayable
-        val effectiveQuality = quality.effectiveForDevice(losslessAvailable)
-        val allowAlac = effectiveQuality.wantsLossless && losslessAvailable
+        val nativeFairPlaySignedIn = nativeFairPlay.isSignedIn
+        val effectiveQuality = quality.effectiveForDevice(losslessAvailable, nativeFairPlaySignedIn)
+        val allowAlac = effectiveQuality.wantsLossless && losslessAvailable && nativeFairPlaySignedIn
 
         var aacFallback: VariantResult? = null
         var sawAnyAlacVariant = false

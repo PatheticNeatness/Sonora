@@ -269,23 +269,29 @@ enum class AudioQuality(
     LOW("High Efficiency", "HE-AAC 64k", "HE-AAC · 64 kbps · lowest data usage"),
     STANDARD("Standard", "AAC 128k", "AAC · 128 kbps · balanced data & quality"),
     HIGH("High Quality", "AAC 256k", "AAC · 256 kbps · Apple Music standard"),
-    LOSSLESS("Lossless", "ALAC 24/48", "ALAC up to 24-bit/48 kHz · falls back to AAC 256k if unavailable"),
-    HI_RES_LOSSLESS("Hi-Res Lossless", "ALAC 24/192", "ALAC up to 24-bit/192 kHz · falls back to Lossless or AAC 256k"),
+    LOSSLESS("Lossless", "ALAC 24/48", "ALAC up to 24-bit/48 kHz · requires Native FairPlay sign-in"),
+    HI_RES_LOSSLESS("Hi-Res Lossless", "ALAC 24/192", "ALAC up to 24-bit/192 kHz · requires Native FairPlay sign-in"),
     ;
 
     val wantsLossless: Boolean
         get() = this == LOSSLESS || this == HI_RES_LOSSLESS
 
     /**
-     * Lossless tiers stay selected whenever the device can play lossless at all: either through a
-     * platform ALAC decoder or through Sonora's on-device Widevine decrypt + ALAC → FLAC transcode.
+     * Lossless tiers are usable only when the device can play lossless and native FairPlay is
+     * signed in. Without native FairPlay, playback and downloads use High Quality AAC 256k.
      */
-    fun effectiveForDevice(losslessAvailable: Boolean): AudioQuality =
-        if (wantsLossless && !losslessAvailable) HIGH else this
+    fun effectiveForDevice(
+        losslessAvailable: Boolean,
+        nativeFairPlaySignedIn: Boolean = true,
+    ): AudioQuality =
+        if (wantsLossless && !(losslessAvailable && nativeFairPlaySignedIn)) HIGH else this
 
     companion object {
-        fun bestSupported(losslessAvailable: Boolean): AudioQuality =
-            if (losslessAvailable) HI_RES_LOSSLESS else HIGH
+        fun bestSupported(
+            losslessAvailable: Boolean,
+            nativeFairPlaySignedIn: Boolean = true,
+        ): AudioQuality =
+            if (losslessAvailable && nativeFairPlaySignedIn) HI_RES_LOSSLESS else HIGH
     }
 }
 

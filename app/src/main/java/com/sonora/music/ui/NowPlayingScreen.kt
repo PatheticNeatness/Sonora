@@ -80,11 +80,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -125,6 +128,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.AudioQualityInfo
+import com.sonora.music.core.PlayerProgressBarStyle
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
 import com.sonora.music.core.formatDuration
@@ -148,6 +152,7 @@ fun NowPlayingScreen(
     signedIn: Boolean,
     artworkBackground: Boolean = true,
     animateBackground: Boolean = true,
+    progressBarStyle: PlayerProgressBarStyle = PlayerProgressBarStyle.SLIDER,
     onRequireSignIn: () -> Unit,
     onLocateInOrigin: (PlaybackOrigin, Track) -> Unit,
     onLocateInPlaylist: (Playlist, Track) -> Unit,
@@ -650,6 +655,7 @@ fun NowPlayingScreen(
                             onCycleRepeat = { playback.cycleRepeat() },
                             onToggleLyrics = { showLyrics = false },
                             onOpenQuality = { showQualityDialog = true },
+                            progressBarStyle = progressBarStyle,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -818,6 +824,7 @@ fun NowPlayingScreen(
                                     quality = now.quality,
                                     lyricsActive = false,
                                     compact = false,
+                                    progressBarStyle = progressBarStyle,
                                     useArtworkBg = useArtworkBg,
                                     fgSecondary = fgSecondary,
                                     fgSubtle = fgSubtle,
@@ -884,6 +891,82 @@ fun NowPlayingScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SeekProgressBar(
+    style: PlayerProgressBarStyle,
+    sliderValue: Float,
+    durationMs: Long,
+    onDragChange: (Float) -> Unit,
+    onDragFinished: () -> Unit,
+    useArtworkBg: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val range = 0f..durationMs.toFloat().coerceAtLeast(1f)
+    val enabled = durationMs > 0L
+    val fraction = (sliderValue / durationMs.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val activeColor = if (useArtworkBg) Color.White else MaterialTheme.colorScheme.primary
+    val trackColor = if (useArtworkBg) {
+        Color.White.copy(alpha = 0.28f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val sliderColors = if (useArtworkBg) {
+        SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color.White,
+            inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+        )
+    } else {
+        SliderDefaults.colors()
+    }
+
+    if (style == PlayerProgressBarStyle.SLIDER) {
+        Slider(
+            value = sliderValue,
+            onValueChange = onDragChange,
+            onValueChangeFinished = onDragFinished,
+            valueRange = range,
+            enabled = enabled,
+            colors = sliderColors,
+            modifier = modifier,
+        )
+        return
+    }
+
+    Box(
+        modifier = modifier.height(48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (style == PlayerProgressBarStyle.WAVY) {
+            LinearWavyProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth(),
+                color = activeColor,
+                trackColor = trackColor,
+            )
+        } else {
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth(),
+                color = activeColor,
+                trackColor = trackColor,
+            )
+        }
+        // Invisible slider handles seek gestures and accessibility over the decorative bar.
+        Slider(
+            value = sliderValue,
+            onValueChange = onDragChange,
+            onValueChangeFinished = onDragFinished,
+            valueRange = range,
+            enabled = enabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = 0f },
+        )
+    }
+}
+
 @Composable
 private fun PlayerTransportSection(
     positionMs: Long,
@@ -903,6 +986,7 @@ private fun PlayerTransportSection(
     quality: AudioQualityInfo?,
     lyricsActive: Boolean,
     compact: Boolean,
+    progressBarStyle: PlayerProgressBarStyle,
     useArtworkBg: Boolean,
     fgSecondary: Color,
     fgSubtle: Color,
@@ -926,21 +1010,13 @@ private fun PlayerTransportSection(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
     ) {
-        Slider(
-            value = sliderValue,
-            onValueChange = onDragChange,
-            onValueChangeFinished = onDragFinished,
-            valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
-            enabled = durationMs > 0L,
-            colors = if (useArtworkBg) {
-                SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.28f),
-                )
-            } else {
-                SliderDefaults.colors()
-            },
+        SeekProgressBar(
+            style = progressBarStyle,
+            sliderValue = sliderValue,
+            durationMs = durationMs,
+            onDragChange = onDragChange,
+            onDragFinished = onDragFinished,
+            useArtworkBg = useArtworkBg,
             modifier = Modifier.fillMaxWidth(),
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1168,6 +1244,7 @@ private fun LyricsPanel(
     onCycleRepeat: () -> Unit,
     onToggleLyrics: () -> Unit,
     onOpenQuality: () -> Unit,
+    progressBarStyle: PlayerProgressBarStyle,
     modifier: Modifier = Modifier,
 ) {
     val activeIdx = remember(lyrics, positionMs) {
@@ -1427,6 +1504,7 @@ private fun LyricsPanel(
             quality = quality,
             lyricsActive = true,
             compact = true,
+            progressBarStyle = progressBarStyle,
             useArtworkBg = useArtworkBg,
             fgSecondary = fgSecondary,
             fgSubtle = fgSubtle,

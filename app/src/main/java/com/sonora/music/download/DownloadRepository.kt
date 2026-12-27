@@ -358,9 +358,12 @@ class DownloadRepository(
         val fullError: Throwable? = if (sessionStore.current != null && track.playableCatalogId != null) {
             val requestedQuality = prefs.settings.value.downloadQuality
             val caps = TranscodeCapabilities.current()
-            val effectiveQuality = requestedQuality.effectiveForDevice(caps.losslessPlayable)
+            val effectiveQuality = requestedQuality.effectiveForDevice(
+                caps.losslessPlayable,
+                hls.nativeFairPlaySignedIn,
+            )
             val nativeTranscode = hls.nativeFairPlaySignedIn && caps.preferredOutput != null
-            val transcodeLossless = effectiveQuality.wantsLossless &&
+            val transcodeLossless = hls.nativeFairPlaySignedIn && effectiveQuality.wantsLossless &&
                 (nativeTranscode || (!caps.nativeAlacDecoder && caps.supportsLosslessTranscode))
             val primaryAttempt = runCatching {
                 if (transcodeLossless) {

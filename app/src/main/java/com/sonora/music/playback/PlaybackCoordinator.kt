@@ -748,7 +748,8 @@ class PlaybackCoordinator(
             var extraNote: String? = null
             var streamQualityOverride: AudioQuality? = qualityOverride
             val nativeTranscode = hls.nativeFairPlaySignedIn && caps.preferredOutput != null
-            val canTranscodeLossless = nativeTranscode || (!caps.nativeAlacDecoder && caps.supportsLosslessTranscode)
+            val canTranscodeLossless = hls.nativeFairPlaySignedIn &&
+                (nativeTranscode || (!caps.nativeAlacDecoder && caps.supportsLosslessTranscode))
             if (qualityOverride == null && requested.wantsLossless && canTranscodeLossless) {
                 if (caps.preferredOutput != null || caps.supportsLosslessTranscode) {
                     val cached = runCatching { hls.cachedTranscoded(track, requested) }.getOrNull()

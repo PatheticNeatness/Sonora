@@ -95,6 +95,7 @@ import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.AppIconOption
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
+import com.sonora.music.core.PlayerProgressBarStyle
 import com.sonora.music.core.ThemeMode
 import com.sonora.music.core.formatBytes
 import com.sonora.music.data.MusicRepository
@@ -134,9 +135,16 @@ fun SettingsScreen(
         ?: session?.storefront?.takeIf { it.isNotBlank() }
         ?: "us"
 
-    val effectiveStreaming = settings.streamingQuality.effectiveForDevice(losslessPlayable)
-    val effectiveDownload = settings.downloadQuality.effectiveForDevice(losslessPlayable)
-    val bestSupported = AudioQuality.bestSupported(losslessPlayable)
+    val nativeFairPlaySignedIn = nativeState.signedIn
+    val effectiveStreaming = settings.streamingQuality.effectiveForDevice(
+        losslessPlayable,
+        nativeFairPlaySignedIn,
+    )
+    val effectiveDownload = settings.downloadQuality.effectiveForDevice(
+        losslessPlayable,
+        nativeFairPlaySignedIn,
+    )
+    val bestSupported = AudioQuality.bestSupported(losslessPlayable, nativeFairPlaySignedIn)
 
     var confirmSignOut by remember { mutableStateOf(false) }
     var confirmNativeSignOut by remember { mutableStateOf(false) }
@@ -629,6 +637,7 @@ fun SettingsScreen(
                         title = "Streaming quality",
                         selected = effectiveStreaming,
                         losslessPlayable = losslessPlayable,
+                        nativeFairPlaySignedIn = nativeFairPlaySignedIn,
                         transcodesLossless = transcodesLossless,
                         transcodeOutput = transcodeOutput,
                         bestSupported = bestSupported,
@@ -639,6 +648,7 @@ fun SettingsScreen(
                         title = "Download quality",
                         selected = effectiveDownload,
                         losslessPlayable = losslessPlayable,
+                        nativeFairPlaySignedIn = nativeFairPlaySignedIn,
                         transcodesLossless = transcodesLossless,
                         transcodeOutput = transcodeOutput,
                         bestSupported = bestSupported,
@@ -651,22 +661,30 @@ fun SettingsScreen(
                         checked = settings.showDownloadQualityBadge,
                         onCheckedChange = { prefs.setShowDownloadQualityBadge(it) },
                     )
-                    if (!losslessPlayable || transcodesLossless) {
+                    if (!nativeFairPlaySignedIn || !losslessPlayable || transcodesLossless) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         Row(
                             verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                if (transcodesLossless) Icons.Rounded.SyncAlt else Icons.Rounded.Memory,
+                                when {
+                                    !nativeFairPlaySignedIn -> Icons.Rounded.Lock
+                                    transcodesLossless -> Icons.Rounded.SyncAlt
+                                    else -> Icons.Rounded.Memory
+                                },
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp).padding(top = 2.dp),
                             )
                             Text(
                                 text = when {
+                                    !nativeFairPlaySignedIn && !losslessPlayable ->
+                                        "Lossless and Hi-Res Lossless require Native FairPlay sign-in, and this device does not support lossless playback. Highest supported: ${bestSupported.label} (${bestSupported.shortLabel})."
+                                    !nativeFairPlaySignedIn ->
+                                        "Lossless and Hi-Res Lossless require Native FairPlay sign-in above. Highest supported: ${bestSupported.label} (${bestSupported.shortLabel})."
                                     transcodesLossless ->
-                                        "Lossless options are transcoded on this device: Apple's ALAC stream is decrypted (native FairPlay when signed in, otherwise Widevine) and converted to $transcodeOutput (shown as \"Transcoded\" next to the quality indicator while playing and in downloads)."
+                                        "Lossless options are transcoded on this device: Apple's ALAC stream is decrypted with Native FairPlay and converted to $transcodeOutput (shown as \"Transcoded\" next to the quality indicator while playing and in downloads)."
                                     !losslessPlayable ->
                                         "Lossless playback is unavailable on this device. Highest supported: ${bestSupported.label} (${bestSupported.shortLabel})."
                                     else -> ""
@@ -740,6 +758,44 @@ fun SettingsScreen(
                         enabled = settings.nowPlayingArtworkBackground,
                         onCheckedChange = { prefs.setNowPlayingAnimateBackground(it) },
                     )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "Player progress bar",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = settings.nowPlayingProgressBarStyle.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            val styles = PlayerProgressBarStyle.entries
+                            styles.forEachIndexed { index, style ->
+                                SegmentedButton(
+                                    selected = settings.nowPlayingProgressBarStyle == style,
+                                    onClick = { prefs.setNowPlayingProgressBarStyle(style) },
+                                    shape = SegmentedButtonDefaults.itemShape(index = index, count = styles.size),
+                                ) {
+                                    Text(style.label, maxLines = 1)
+                                }
+                            }
+                        }
+                        Text(
+                            "Choose the seek bar style in the fullscreen player, including Material 3 Expressive linear and wavy progress.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
@@ -986,6 +1042,7 @@ private fun QualitySelectorBlock(
     title: String,
     selected: AudioQuality,
     losslessPlayable: Boolean,
+    nativeFairPlaySignedIn: Boolean,
     transcodesLossless: Boolean,
     transcodeOutput: String,
     bestSupported: AudioQuality,
@@ -1026,7 +1083,7 @@ private fun QualitySelectorBlock(
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             AudioQuality.entries.forEach { quality ->
-                val supported = !quality.wantsLossless || losslessPlayable
+                val supported = !quality.wantsLossless || (losslessPlayable && nativeFairPlaySignedIn)
                 val isTranscodedTier = quality.wantsLossless && transcodesLossless
                 val isBest = quality == bestSupported
                 FilterChip(
@@ -1038,7 +1095,11 @@ private fun QualitySelectorBlock(
                             {
                                 Icon(
                                     Icons.Rounded.Lock,
-                                    contentDescription = "Unavailable on this device",
+                                    contentDescription = if (quality.wantsLossless && !nativeFairPlaySignedIn) {
+                                        "Requires Native FairPlay sign-in"
+                                    } else {
+                                        "Unavailable on this device"
+                                    },
                                     modifier = Modifier.size(15.dp),
                                 )
                             }

@@ -9,6 +9,12 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+enum class PlayerProgressBarStyle(val label: String) {
+    SLIDER("Slider"),
+    LINEAR("Linear"),
+    WAVY("Wavy"),
+}
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
@@ -18,6 +24,7 @@ data class AppSettings(
     val showDownloadQualityBadge: Boolean = true,
     val nowPlayingArtworkBackground: Boolean = true,
     val nowPlayingAnimateBackground: Boolean = true,
+    val nowPlayingProgressBarStyle: PlayerProgressBarStyle = PlayerProgressBarStyle.SLIDER,
     val appIcon: AppIconOption = AppIconOption.DEFAULT,
     val checkUpdatesOnStartup: Boolean = true,
     val librarySongSort: SongSortOption = SongSortOption.DEFAULT,
@@ -51,6 +58,10 @@ class AppPrefs(context: Context) {
             showDownloadQualityBadge = prefs.getBoolean(KEY_SHOW_DOWNLOAD_QUALITY_BADGE, true),
             nowPlayingArtworkBackground = prefs.getBoolean(KEY_NP_ARTWORK_BG, true),
             nowPlayingAnimateBackground = prefs.getBoolean(KEY_NP_ANIMATE_BG, true),
+            nowPlayingProgressBarStyle = readEnum(
+                KEY_NP_PROGRESS_BAR_STYLE,
+                PlayerProgressBarStyle.SLIDER,
+            ),
             appIcon = prefs.getString(KEY_APP_ICON, null)
                 ?.let { runCatching { AppIconOption.valueOf(it) }.getOrNull() }
                 ?: AppIconOption.DEFAULT,
@@ -123,6 +134,11 @@ class AppPrefs(context: Context) {
         _settings.value = _settings.value.copy(nowPlayingAnimateBackground = enabled)
     }
 
+    fun setNowPlayingProgressBarStyle(style: PlayerProgressBarStyle) {
+        prefs.edit().putString(KEY_NP_PROGRESS_BAR_STYLE, style.name).apply()
+        _settings.value = _settings.value.copy(nowPlayingProgressBarStyle = style)
+    }
+
     fun setAppIcon(option: AppIconOption) {
         prefs.edit().putString(KEY_APP_ICON, option.name).apply()
         _settings.value = _settings.value.copy(appIcon = option)
@@ -186,6 +202,7 @@ class AppPrefs(context: Context) {
         const val KEY_SHOW_DOWNLOAD_QUALITY_BADGE = "show_download_quality_badge"
         const val KEY_NP_ARTWORK_BG = "np_artwork_bg"
         const val KEY_NP_ANIMATE_BG = "np_animate_bg"
+        const val KEY_NP_PROGRESS_BAR_STYLE = "np_progress_bar_style"
         const val KEY_APP_ICON = "app_icon"
         const val KEY_CHECK_UPDATES_STARTUP = "check_updates_on_startup"
         const val KEY_LIBRARY_SONG_SORT = "library_song_sort"

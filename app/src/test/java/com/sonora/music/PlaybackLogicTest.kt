@@ -600,6 +600,23 @@ class PlaybackLogicTest {
         assertEquals(listOf("Composer", "Producer"), groups[1].contributors.first().roles)
     }
 
+    @Test
+    fun losslessQualityRequiresNativeFairPlaySignIn() {
+        assertEquals(AudioQuality.LOSSLESS, AudioQuality.LOSSLESS.effectiveForDevice(true, true))
+        assertEquals(
+            AudioQuality.HI_RES_LOSSLESS,
+            AudioQuality.HI_RES_LOSSLESS.effectiveForDevice(true, true),
+        )
+        assertEquals(AudioQuality.HIGH, AudioQuality.LOSSLESS.effectiveForDevice(true, false))
+        assertEquals(AudioQuality.HIGH, AudioQuality.HI_RES_LOSSLESS.effectiveForDevice(true, false))
+        assertEquals(AudioQuality.HIGH, AudioQuality.LOSSLESS.effectiveForDevice(false, true))
+        assertEquals(AudioQuality.HIGH, AudioQuality.LOSSLESS.effectiveForDevice(false, false))
+        assertEquals(AudioQuality.HIGH, AudioQuality.HIGH.effectiveForDevice(false, false))
+        assertEquals(AudioQuality.HI_RES_LOSSLESS, AudioQuality.bestSupported(true, true))
+        assertEquals(AudioQuality.HIGH, AudioQuality.bestSupported(true, false))
+        assertEquals(AudioQuality.HIGH, AudioQuality.bestSupported(false, true))
+    }
+
     private fun hex(value: String): ByteArray =
         ByteArray(value.length / 2) { i -> value.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
 }

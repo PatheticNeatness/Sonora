@@ -504,6 +504,7 @@ fun SonoraRoot() {
                         signedIn = session != null,
                         artworkBackground = settings.nowPlayingArtworkBackground,
                         animateBackground = settings.nowPlayingAnimateBackground,
+                        progressBarStyle = settings.nowPlayingProgressBarStyle,
                         onRequireSignIn = { showLogin = true },
                         onLocateInOrigin = { origin, track ->
                             showNowPlaying = false
