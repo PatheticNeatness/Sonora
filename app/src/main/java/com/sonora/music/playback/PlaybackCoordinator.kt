@@ -710,7 +710,11 @@ class PlaybackCoordinator(
                         throw cancel
                     } catch (error: Throwable) {
                         Log.w(TAG, "Lossless transcode failed; falling back to AAC", error)
-                        extraNote = "Lossless transcode failed (${shortReason(error)}) — playing AAC 256 kbps"
+                        extraNote = if (error is LosslessLicenseUnavailable) {
+                            "Apple Web API does not issue Widevine keys for ALAC — playing AAC 256 kbps"
+                        } else {
+                            "Lossless transcode failed (${shortReason(error)}) — playing AAC 256 kbps"
+                        }
                         streamQualityOverride = AudioQuality.HIGH
                         null
                     }

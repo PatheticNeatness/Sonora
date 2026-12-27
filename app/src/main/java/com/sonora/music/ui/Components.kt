@@ -41,11 +41,13 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -88,6 +91,7 @@ import com.sonora.music.playback.PlaybackUiState
 import kotlinx.coroutines.delay
 
 val LocalBottomOverlayPadding = compositionLocalOf { 0.dp }
+val LocalShowDownloadQuality = compositionLocalOf { true }
 
 enum class TrackDownloadState { NONE, QUEUED, DOWNLOADING, FAILED, OFFLINE_FULL, OFFLINE_PREVIEW }
 
@@ -114,6 +118,53 @@ fun computeDownloadProgress(
 ): Float? = active[track.stableKey]
     ?.takeIf { it.status == DownloadStatus.RUNNING }
     ?.progress
+
+fun computeDownloadQualityTag(
+    track: Track,
+    offline: List<OfflineTrack>,
+): String? {
+    val entry = offline.firstOrNull { it.track.stableKey == track.stableKey } ?: return null
+    if (entry.kind == OfflineKind.PREVIEW) return "Preview"
+    val q = entry.quality ?: return null
+    return when {
+        q.isLossless && q.bitDepth > 0 && q.sampleRateHz > 0 -> {
+            val khz = if (q.sampleRateHz % 1000 == 0) "${q.sampleRateHz / 1000}k"
+            else String.format(java.util.Locale.US, "%.1fk", q.sampleRateHz / 1000.0)
+            "${q.codec.ifBlank { "ALAC" }} ${q.bitDepth}b/$khz"
+        }
+        q.codec.isNotBlank() && q.bitrateKbps > 0 -> "${q.codec} ${q.bitrateKbps}k"
+        q.codec.isNotBlank() -> q.codec
+        else -> null
+    }
+}
+
+/**
+ * Consistent subtle-red destructive menu item placed at the bottom of dropdown menus for
+ * removing a single track download or all downloads in a collection.
+ */
+@Composable
+fun RemoveDownloadMenuItem(
+    text: String,
+    onClick: () -> Unit,
+    showDividerAbove: Boolean = true,
+) {
+    val subtleRed = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+    if (showDividerAbove) {
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 4.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        )
+    }
+    DropdownMenuItem(
+        text = { Text(text, color = subtleRed) },
+        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = subtleRed) },
+        colors = MenuDefaults.itemColors(
+            textColor = subtleRed,
+            leadingIconColor = subtleRed,
+        ),
+        onClick = onClick,
+    )
+}
 
 @Composable
 fun Artwork(
@@ -388,6 +439,7 @@ fun TrackRow(
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
     downloadProgress: Float? = null,
+    downloadQualityTag: String? = null,
     onRemoveDownload: (() -> Unit)? = null,
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
@@ -397,6 +449,7 @@ fun TrackRow(
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
+    val showDownloadQuality = LocalShowDownloadQuality.current
     val isDownloading = downloadState == TrackDownloadState.DOWNLOADING
     val isQueued = downloadState == TrackDownloadState.QUEUED
     val isOffline = downloadState == TrackDownloadState.OFFLINE_FULL || downloadState == TrackDownloadState.OFFLINE_PREVIEW
@@ -524,6 +577,20 @@ fun TrackRow(
                             },
                             modifier = Modifier.size(13.dp),
                         )
+                        if (showDownloadQuality && !downloadQualityTag.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            ) {
+                                Text(
+                                    text = downloadQualityTag,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
                     }
                     Text(
                         text = listOf(track.artist, track.album).filter { it.isNotBlank() }.distinct().joinToString(" · "),
@@ -580,9 +647,9 @@ fun TrackRow(
                         expanded = overflowOpen,
                         onDismissRequest = { overflowOpen = false },
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Remove download") },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                        RemoveDownloadMenuItem(
+                            text = "Remove download",
+                            showDividerAbove = false,
                             onClick = {
                                 overflowOpen = false
                                 onRemoveDownload()

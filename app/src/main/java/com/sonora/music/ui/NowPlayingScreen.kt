@@ -380,17 +380,7 @@ fun NowPlayingScreen(
                                         )
                                         val dlState = computeDownloadState(now.track, offline, activeDownloads)
                                         val isOffline = dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW
-                                        if (isOffline) {
-                                            DropdownMenuItem(
-                                                text = { Text("Remove download") },
-                                                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                                                onClick = {
-                                                    showMenu = false
-                                                    downloads.remove(now.track.stableKey)
-                                                    actionFeedback = "Removed download for \"${now.track.title}\""
-                                                },
-                                            )
-                                        } else {
+                                        if (!isOffline) {
                                             val dlLabel = when (dlState) {
                                                 TrackDownloadState.DOWNLOADING, TrackDownloadState.QUEUED -> "Downloading…"
                                                 TrackDownloadState.FAILED -> "Retry download"
@@ -423,6 +413,16 @@ fun NowPlayingScreen(
                                                 showQualityDialog = true
                                             },
                                         )
+                                        if (isOffline) {
+                                            RemoveDownloadMenuItem(
+                                                text = "Remove download",
+                                                onClick = {
+                                                    showMenu = false
+                                                    downloads.remove(now.track.stableKey)
+                                                    actionFeedback = "Removed download for \"${now.track.title}\""
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }

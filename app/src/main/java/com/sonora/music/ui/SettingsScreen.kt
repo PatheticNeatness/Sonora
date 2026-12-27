@@ -282,6 +282,13 @@ fun SettingsScreen(
                         bestSupported = bestSupported,
                         onSelect = { prefs.setDownloadQuality(it) },
                     )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SettingsSwitchRow(
+                        title = "Show downloaded quality on songs",
+                        subtitle = "Display a compact quality tag (e.g. AAC 256k, FLAC) next to the offline icon",
+                        checked = settings.showDownloadQualityBadge,
+                        onCheckedChange = { prefs.setShowDownloadQualityBadge(it) },
+                    )
                     if (!losslessPlayable || transcodesLossless) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         Row(

@@ -130,9 +130,9 @@ fun DownloadsScreen(
                                 Icon(Icons.Rounded.MoreVert, contentDescription = "Download options")
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Remove all downloads") },
-                                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                RemoveDownloadMenuItem(
+                                    text = "Remove all downloads",
+                                    showDividerAbove = false,
                                     onClick = {
                                         showMenu = false
                                         showRemoveAllConfirm = true

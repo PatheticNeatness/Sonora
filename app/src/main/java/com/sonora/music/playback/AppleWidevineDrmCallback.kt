@@ -59,16 +59,17 @@ class AppleWidevineDrmCallback(
         } ?: session.developerToken
 
         val challenge = Base64.encodeToString(request.data, Base64.NO_WRAP)
-        val payload = buildJsonObject {
+        fun buildPayload(libraryFlag: Boolean): String = buildJsonObject {
             put("challenge", challenge)
             put("key-system", "com.widevine.alpha")
             put("uri", pssh)
             put("adamId", adamId)
-            put("isLibrary", isLibrary)
+            put("isLibrary", libraryFlag)
             put("user-initiated", true)
         }.toString()
 
         try {
+            var payload = buildPayload(isLibrary)
             var response = postLicense(token, session.mediaUserToken, payload)
             if (response.code == 401) {
                 // The cached web-player JWT can still look fresh while MZPlay rejects it.
@@ -87,10 +88,24 @@ class AppleWidevineDrmCallback(
                 Log.w(TAG, "License request failed HTTP ${response.code} for adamId=$adamId: ${response.body.take(300)}")
                 throw IllegalStateException("License HTTP ${response.code}: ${response.body.take(200)}")
             }
-            val body = response.body
-            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            var body = response.body
+            var root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
                 ?: throw IllegalStateException("License response was not JSON: ${body.take(160)}")
-            val license = root.string("license")
+            var license = root.string("license")
+            if (license.isBlank() && isLibrary && root.string("status") == "-1002") {
+                // Retry once in catalog mode when Apple returns -1002 for a library-flagged catalog adamId.
+                Log.w(TAG, "License got status -1002 with isLibrary=true for adamId=$adamId; retrying with isLibrary=false")
+                payload = buildPayload(false)
+                val retryResp = postLicense(token, session.mediaUserToken, payload)
+                if (retryResp.code in 200..299) {
+                    val retryRoot = runCatching { json.parseToJsonElement(retryResp.body).jsonObject }.getOrNull()
+                    if (retryRoot != null) {
+                        body = retryResp.body
+                        root = retryRoot
+                        license = retryRoot.string("license")
+                    }
+                }
+            }
             if (license.isBlank()) {
                 val failureType = root.string("failureType")
                 val customerMessage = root.string("customerMessage")
@@ -98,6 +113,9 @@ class AppleWidevineDrmCallback(
                 val detail = listOf(status, failureType, customerMessage).filter { it.isNotBlank() && it != "0" }
                     .joinToString(" ")
                 Log.w(TAG, "License response for adamId=$adamId had no license: ${body.take(300)}")
+                if (status == "-1002") {
+                    throw IllegalStateException("Apple Web API rejected Widevine license (-1002)")
+                }
                 throw IllegalStateException("Apple did not return a license${if (detail.isBlank()) "" else " ($detail)"}")
             }
             val bytes = runCatching { Base64.decode(license, Base64.DEFAULT) }

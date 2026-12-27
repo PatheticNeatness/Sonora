@@ -16,6 +16,7 @@ import com.sonora.music.transcode.EncryptedPart
 import com.sonora.music.transcode.LosslessOutputFormat
 import com.sonora.music.transcode.LosslessTranscoder
 import com.sonora.music.transcode.TranscodeCapabilities
+import com.sonora.music.transcode.WidevineDecryptionSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -91,6 +92,9 @@ data class TranscodedAudio(
 
 class FullPlaybackUnavailable(message: String) : Exception(message)
 
+/** Thrown when Apple's Web API refuses to issue a Widevine license for ALAC lossless audio. */
+class LosslessLicenseUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
+
 /**
  * Resolves Apple Music's Widevine HLS stream for a catalog song and rewrites the playlist into
  * something Android's Media3 + device Widevine CDM can actually play.
@@ -110,6 +114,8 @@ class AppleHlsResolver(
     private val authManager: AppleAuthManager,
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
+    @Volatile
+    private var rejectedAlacSessionHash: Int? = null
     private data class VariantResult(
         val playlistUrl: String,
         val playlistBody: String,
@@ -180,11 +186,18 @@ class AppleHlsResolver(
         onProgress: (Float, String) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
     ): TranscodedAudio = withContext(Dispatchers.IO) {
+        val currentSessionHash = sessionStore.current?.mediaUserToken?.hashCode()
+        if (currentSessionHash != null && rejectedAlacSessionHash == currentSessionHash) {
+            throw LosslessLicenseUnavailable("Apple Web API does not issue Widevine keys for ALAC")
+        }
         val variant = resolveVariant(track, quality)
             ?: throw FullPlaybackUnavailable("No Widevine HLS asset")
         if (!variant.quality.isLossless) {
             throw IOException(variant.fallbackNote ?: "Apple did not return a Widevine lossless stream")
         }
+        // Verify Apple will actually grant a Widevine license for this ALAC stream BEFORE
+        // downloading 30-50 MB of ALAC segments, preventing wasted data and double downloads.
+        preflightLosslessLicense(track, variant.pssh, currentSessionHash)
         val workDir = File(
             context.cacheDir,
             "transcode_work/${track.stableKey.safeName()}_${System.currentTimeMillis()}",
@@ -239,8 +252,13 @@ class AppleHlsResolver(
         onProgress: (Float, String) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
     ): TranscodedAudio? = withContext(Dispatchers.IO) {
+        val currentSessionHash = sessionStore.current?.mediaUserToken?.hashCode()
+        if (currentSessionHash != null && rejectedAlacSessionHash == currentSessionHash) {
+            throw LosslessLicenseUnavailable("Apple Web API does not issue Widevine keys for ALAC")
+        }
         val variant = resolveVariant(track, quality) ?: return@withContext null
         if (!variant.quality.isLossless) return@withContext null
+        preflightLosslessLicense(track, variant.pssh, currentSessionHash)
         val cacheDir = transcodedCacheDir()
         val key = transcodeCacheKey(track, quality)
         val workDir = File(
@@ -281,6 +299,33 @@ class AppleHlsResolver(
             throw error
         } finally {
             runCatching { workDir.deleteRecursively() }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun preflightLosslessLicense(track: Track, mainPssh: String, sessionHash: Int?) {
+        val adamId = track.playableCatalogId ?: throw IOException("Not a catalog track")
+        try {
+            WidevineDecryptionSession.open(
+                adamId = adamId,
+                pssh = mainPssh,
+                isLibrary = track.isLibrary,
+                sessionStore = sessionStore,
+                authManager = authManager,
+                http = http,
+            ).use { }
+        } catch (error: Throwable) {
+            val fullMsg = generateSequence(error) { it.cause }
+                .mapNotNull { it.message }
+                .joinToString(" ")
+            if (fullMsg.contains("-1002")) {
+                if (sessionHash != null) rejectedAlacSessionHash = sessionHash
+                throw LosslessLicenseUnavailable(
+                    "Apple Web API does not issue Widevine keys for ALAC (-1002)",
+                    error,
+                )
+            }
+            throw error
         }
     }
 

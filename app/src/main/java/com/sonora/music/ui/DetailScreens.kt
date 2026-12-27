@@ -479,21 +479,6 @@ private fun ReleaseScreen(
                                         },
                                     )
                                 }
-                                if (downloadedCount > 0) {
-                                    val removeLabel = if (allDownloaded) {
-                                        "Remove all downloads"
-                                    } else {
-                                        "Remove all downloads ($downloadedCount)"
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text(removeLabel) },
-                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                                        onClick = {
-                                            showMenu = false
-                                            showRemoveDownloadsConfirm = true
-                                        },
-                                    )
-                                }
                                 if (editablePlaylist != null) {
                                     DropdownMenuItem(
                                         text = { Text("Edit playlist & cover") },
@@ -519,6 +504,21 @@ private fun ReleaseScreen(
                                         onClick = {
                                             showMenu = false
                                             showDeleteConfirm = true
+                                        },
+                                    )
+                                }
+                                if (downloadedCount > 0) {
+                                    val removeLabel = if (allDownloaded) {
+                                        "Remove all downloads"
+                                    } else {
+                                        "Remove all downloads ($downloadedCount)"
+                                    }
+                                    RemoveDownloadMenuItem(
+                                        text = removeLabel,
+                                        showDividerAbove = !allDownloaded || editablePlaylist != null,
+                                        onClick = {
+                                            showMenu = false
+                                            showRemoveDownloadsConfirm = true
                                         },
                                     )
                                 }
@@ -629,6 +629,7 @@ private fun ReleaseScreen(
                                     onClick = { playback.playQueue(displayedTracks, index, origin = origin) },
                                     downloadState = dlState,
                                     downloadProgress = computeDownloadProgress(track, active),
+                                    downloadQualityTag = computeDownloadQualityTag(track, offline),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                     modifier = Modifier.weight(1f).padding(start = 4.dp),
                                 )
@@ -656,17 +657,7 @@ private fun ReleaseScreen(
                                                 aboutSongTrack = track
                                             },
                                         )
-                                        if (isOffline) {
-                                            DropdownMenuItem(
-                                                text = { Text("Remove download") },
-                                                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                                                onClick = {
-                                                    trackMenuOpen = false
-                                                    downloads.remove(track.stableKey)
-                                                    actionNotice = "Removed download for \"${track.title}\""
-                                                },
-                                            )
-                                        } else if (dlState == TrackDownloadState.NONE || dlState == TrackDownloadState.FAILED) {
+                                        if (!isOffline && (dlState == TrackDownloadState.NONE || dlState == TrackDownloadState.FAILED)) {
                                             DropdownMenuItem(
                                                 text = { Text(if (dlState == TrackDownloadState.FAILED) "Retry download" else "Download song & lyrics") },
                                                 leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
@@ -717,6 +708,16 @@ private fun ReleaseScreen(
                                                                 actionNotice = err.message ?: "Apple's web API did not allow removing this track."
                                                             }
                                                     }
+                                                },
+                                            )
+                                        }
+                                        if (isOffline) {
+                                            RemoveDownloadMenuItem(
+                                                text = "Remove download",
+                                                onClick = {
+                                                    trackMenuOpen = false
+                                                    downloads.remove(track.stableKey)
+                                                    actionNotice = "Removed download for \"${track.title}\""
                                                 },
                                             )
                                         }
@@ -989,6 +990,7 @@ fun ChartsScreen(
                                     onClick = { playback.playQueue(charts.songs, index, origin = PlaybackOrigin.ChartsOrigin(type)) },
                                     downloadState = computeDownloadState(track, offline, active),
                                     downloadProgress = computeDownloadProgress(track, active),
+                                    downloadQualityTag = computeDownloadQualityTag(track, offline),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                     onRemoveDownload = { downloads.remove(track.stableKey) },
                                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -1175,6 +1177,7 @@ fun ArtistScreen(
                                     onClick = { playback.playQueue(info.topSongs, index) },
                                     downloadState = computeDownloadState(track, offline, active),
                                     downloadProgress = computeDownloadProgress(track, active),
+                                    downloadQualityTag = computeDownloadQualityTag(track, offline),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                     onRemoveDownload = { downloads.remove(track.stableKey) },
                                     modifier = Modifier.padding(horizontal = 4.dp),

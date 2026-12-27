@@ -306,7 +306,10 @@ fun SonoraRoot() {
         val bottomOverlayClearance = navBarBottom + if (playbackState.nowPlaying != null) 172.dp else 96.dp
 
         Box(modifier = Modifier.fillMaxSize().nestedScroll(chromeScrollConnection)) {
-            CompositionLocalProvider(LocalBottomOverlayPadding provides bottomOverlayClearance) {
+            CompositionLocalProvider(
+                LocalBottomOverlayPadding provides bottomOverlayClearance,
+                LocalShowDownloadQuality provides settings.showDownloadQualityBadge,
+            ) {
                 val tabsCovered = route != Route.Tabs || showSettings || nowPlayingOpen || showLogin
                 ScreenLayer(covered = tabsCovered) {
                     Surface(

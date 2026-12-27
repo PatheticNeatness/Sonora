@@ -316,14 +316,20 @@ class DownloadRepository(
             if (primaryAttempt.isFailure && effectiveQuality.wantsLossless) {
                 dir.deleteRecursively()
                 dir.mkdirs()
-                val losslessErr = primaryAttempt.exceptionOrNull()?.friendlyMessage()
+                val err = primaryAttempt.exceptionOrNull()
+                val losslessErr = err?.friendlyMessage()
+                val fallbackNote = if (err is com.sonora.music.playback.LosslessLicenseUnavailable) {
+                    "Apple Web API does not issue Widevine keys for ALAC — saved AAC 256 kbps"
+                } else {
+                    "Lossless unavailable (${losslessErr ?: "fallback"}) — saved AAC 256 kbps"
+                }
                 runCatching {
                     saveFull(
                         track = track,
                         key = key,
                         dir = dir,
                         quality = AudioQuality.HIGH,
-                        extraNote = "Lossless unavailable (${losslessErr ?: "fallback"}) — saved AAC 256 kbps",
+                        extraNote = fallbackNote,
                     )
                 }.onFailure { error ->
                     dir.deleteRecursively()

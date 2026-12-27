@@ -243,6 +243,7 @@ private fun SearchResults(
                     onClick = { playback.playQueue(data.songs, index) },
                     downloadState = computeDownloadState(track, offline, active),
                     downloadProgress = computeDownloadProgress(track, active),
+                    downloadQualityTag = computeDownloadQualityTag(track, offline),
                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                     onRemoveDownload = { downloads.remove(track.stableKey) },
                     modifier = Modifier.padding(horizontal = 4.dp),

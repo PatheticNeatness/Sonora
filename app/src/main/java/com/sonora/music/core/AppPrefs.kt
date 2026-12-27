@@ -15,6 +15,7 @@ data class AppSettings(
     val preferredStorefront: String = "",
     val streamingQuality: AudioQuality = AudioQuality.HIGH,
     val downloadQuality: AudioQuality = AudioQuality.HIGH,
+    val showDownloadQualityBadge: Boolean = true,
     val nowPlayingArtworkBackground: Boolean = true,
     val nowPlayingAnimateBackground: Boolean = true,
     val appIcon: AppIconOption = AppIconOption.DEFAULT,
@@ -47,6 +48,7 @@ class AppPrefs(context: Context) {
             preferredStorefront = prefs.getString(KEY_STOREFRONT, "") ?: "",
             streamingQuality = readQuality(KEY_STREAMING_QUALITY, AudioQuality.HIGH),
             downloadQuality = readQuality(KEY_DOWNLOAD_QUALITY, AudioQuality.HIGH),
+            showDownloadQualityBadge = prefs.getBoolean(KEY_SHOW_DOWNLOAD_QUALITY_BADGE, true),
             nowPlayingArtworkBackground = prefs.getBoolean(KEY_NP_ARTWORK_BG, true),
             nowPlayingAnimateBackground = prefs.getBoolean(KEY_NP_ANIMATE_BG, true),
             appIcon = prefs.getString(KEY_APP_ICON, null)
@@ -104,6 +106,11 @@ class AppPrefs(context: Context) {
     fun setDownloadQuality(quality: AudioQuality) {
         prefs.edit().putString(KEY_DOWNLOAD_QUALITY, quality.name).apply()
         _settings.value = _settings.value.copy(downloadQuality = quality)
+    }
+
+    fun setShowDownloadQualityBadge(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_DOWNLOAD_QUALITY_BADGE, enabled).apply()
+        _settings.value = _settings.value.copy(showDownloadQualityBadge = enabled)
     }
 
     fun setNowPlayingArtworkBackground(enabled: Boolean) {
@@ -176,6 +183,7 @@ class AppPrefs(context: Context) {
         const val KEY_STOREFRONT = "storefront"
         const val KEY_STREAMING_QUALITY = "streaming_quality"
         const val KEY_DOWNLOAD_QUALITY = "download_quality"
+        const val KEY_SHOW_DOWNLOAD_QUALITY_BADGE = "show_download_quality_badge"
         const val KEY_NP_ARTWORK_BG = "np_artwork_bg"
         const val KEY_NP_ANIMATE_BG = "np_animate_bg"
         const val KEY_APP_ICON = "app_icon"

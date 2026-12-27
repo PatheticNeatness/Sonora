@@ -438,9 +438,9 @@ fun LibraryScreen(
                                         } else {
                                             "Remove all downloads ($downloadedLibrarySongsCount)"
                                         }
-                                        DropdownMenuItem(
-                                            text = { Text(removeLabel) },
-                                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                        RemoveDownloadMenuItem(
+                                            text = removeLabel,
+                                            showDividerAbove = !allLibrarySongsDownloaded,
                                             onClick = {
                                                 showSongsMenu = false
                                                 showRemoveAllSongDownloadsConfirm = true
@@ -701,6 +701,7 @@ private fun keyedLibraryContent(
                             onClick = { playback.playQueue(data.songs, index, origin = PlaybackOrigin.LibrarySongsOrigin) },
                             downloadState = dlState,
                             downloadProgress = computeDownloadProgress(track, active),
+                            downloadQualityTag = computeDownloadQualityTag(track, offline),
                             onDownload = { handleTrackDownload(track, downloads, offline, active) },
                             modifier = Modifier.weight(1f).padding(start = 4.dp),
                         )
@@ -728,16 +729,7 @@ private fun keyedLibraryContent(
                                         onAboutSong(track)
                                     },
                                 )
-                                if (isOffline) {
-                                    DropdownMenuItem(
-                                        text = { Text("Remove download") },
-                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                                        onClick = {
-                                            trackMenuOpen = false
-                                            onRemoveSongDownload(track)
-                                        },
-                                    )
-                                } else if (dlState == TrackDownloadState.NONE || dlState == TrackDownloadState.FAILED) {
+                                if (!isOffline && (dlState == TrackDownloadState.NONE || dlState == TrackDownloadState.FAILED)) {
                                     DropdownMenuItem(
                                         text = { Text(if (dlState == TrackDownloadState.FAILED) "Retry download" else "Download song & lyrics") },
                                         leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
@@ -755,6 +747,15 @@ private fun keyedLibraryContent(
                                         onAddSongToPlaylist(track)
                                     },
                                 )
+                                if (isOffline) {
+                                    RemoveDownloadMenuItem(
+                                        text = "Remove download",
+                                        onClick = {
+                                            trackMenuOpen = false
+                                            onRemoveSongDownload(track)
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -840,14 +841,6 @@ private fun LibraryPlaylistRow(
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("Remove all downloads") },
-                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                    onClick = {
-                        menuOpen = false
-                        onRemoveDownloads()
-                    },
-                )
-                DropdownMenuItem(
                     text = { Text("Edit playlist & cover") },
                     leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                     onClick = {
@@ -861,6 +854,13 @@ private fun LibraryPlaylistRow(
                     onClick = {
                         menuOpen = false
                         onDelete()
+                    },
+                )
+                RemoveDownloadMenuItem(
+                    text = "Remove all downloads",
+                    onClick = {
+                        menuOpen = false
+                        onRemoveDownloads()
                     },
                 )
             }
