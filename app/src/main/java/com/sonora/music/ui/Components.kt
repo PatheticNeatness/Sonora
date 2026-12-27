@@ -558,11 +558,12 @@ fun TrackRow(
                         )
                     }
                 }
+                val showQualityRow = showDownload && isOffline && showDownloadQuality && !downloadQualityTag.isNullOrBlank()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (showDownload && isOffline) {
+                    if (showDownload && isOffline && !showQualityRow) {
                         Icon(
                             imageVector = Icons.Rounded.ArrowCircleDown,
                             contentDescription = if (downloadState == TrackDownloadState.OFFLINE_FULL) {
@@ -577,20 +578,6 @@ fun TrackRow(
                             },
                             modifier = Modifier.size(13.dp),
                         )
-                        if (showDownloadQuality && !downloadQualityTag.isNullOrBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                            ) {
-                                Text(
-                                    text = downloadQualityTag,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                )
-                            }
-                        }
                     }
                     Text(
                         text = listOf(track.artist, track.album).filter { it.isNotBlank() }.distinct().joinToString(" · "),
@@ -599,6 +586,40 @@ fun TrackRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (showQualityRow) {
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowCircleDown,
+                            contentDescription = if (downloadState == TrackDownloadState.OFFLINE_FULL) {
+                                "Saved offline"
+                            } else {
+                                "Saved preview"
+                            },
+                            tint = if (downloadState == TrackDownloadState.OFFLINE_FULL) {
+                                subtitleColor.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.80f)
+                            },
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        ) {
+                            Text(
+                                text = downloadQualityTag.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                 }
             }
             if (isDownloading && rawProgress != null && rawProgress > 0.01f) {
