@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.sonora.music.api.AppleMusicApi
+import com.sonora.music.api.ApplePlaybackMedia
 import com.sonora.music.api.AppleResource
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
@@ -25,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -38,9 +40,11 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.URI
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -86,6 +90,12 @@ data class PreparedFullStream(
     /** Catalog Adam ID that matches the selected HLS asset (may differ from the track's ID). */
     val licenseAdamId: String = "",
     val licenseIsLibrary: Boolean = false,
+)
+
+data class ProgressiveAsset(
+    val url: String,
+    val fileExtension: String,
+    val quality: AudioQualityInfo = AudioQualityInfo(),
 )
 
 data class OfflinePrepared(
@@ -177,6 +187,240 @@ class AppleHlsResolver(
         val range: Pair<Long, Long>?,
         val name: String,
     )
+
+    private data class CachedWebPlayback(
+        val fetchedAt: Long,
+        val media: ApplePlaybackMedia,
+    )
+
+    private val webPlaybackCache = ConcurrentHashMap<String, CachedWebPlayback>()
+
+    // Long progressive downloads must not inherit the API client's 45-second callTimeout.
+    private val progressiveHttp: OkHttpClient by lazy {
+        http.newBuilder()
+            .callTimeout(10, TimeUnit.MINUTES)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private suspend fun loadWebPlayback(catalogId: String, isLibrary: Boolean): ApplePlaybackMedia {
+        val key = "$catalogId|$isLibrary"
+        val now = System.currentTimeMillis()
+        val cached = webPlaybackCache[key]
+        if (cached != null && now - cached.fetchedAt < 5 * 60 * 1000L) return cached.media
+        val media = api.webPlaybackMedia(catalogId, isLibrary)
+        if (media.widevineHlsUrls.isNotEmpty() || media.progressiveUrl != null) {
+            if (webPlaybackCache.size > 24) webPlaybackCache.clear()
+            webPlaybackCache[key] = CachedWebPlayback(now, media)
+        }
+        return media
+    }
+
+    /**
+     * Uploaded library files (personal iCloud Music Library uploads) are not served as HLS by
+     * Apple's webPlayback endpoint; they come back as a plain progressive MP3/M4A asset.
+     */
+    suspend fun progressiveAsset(track: Track): ProgressiveAsset? = withContext(Dispatchers.IO) {
+        val catalogId = track.streamableId ?: return@withContext null
+        if (track.playableCatalogId != null || sessionStore.current == null) return@withContext null
+        val media = runCatching {
+            loadWebPlayback(catalogId, track.isLibrary || catalogId.startsWith("i."))
+        }.getOrNull() ?: return@withContext null
+        val url = media.progressiveUrl?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val ext = media.progressiveFileExtension.lowercase()
+            .takeIf { it.matches(Regex("[a-z0-9]{2,5}")) } ?: "audio"
+        val codec = when (ext) {
+            "mp3" -> "MP3"
+            "m4a", "aac" -> "AAC"
+            "flac" -> "FLAC"
+            "wav" -> "WAV"
+            "alac" -> "ALAC"
+            "aiff" -> "AIFF"
+            "audio" -> ""
+            else -> ext.uppercase()
+        }
+        val lossless = codec == "FLAC" || codec == "WAV" || codec == "ALAC" || codec == "AIFF"
+        val quality = AudioQualityInfo(
+            codec = codec,
+            bitrateKbps = media.progressiveBitrateKbps,
+            sampleRateHz = media.progressiveSampleRateHz,
+            channels = 2,
+            isLossless = lossless,
+            isHiRes = lossless && media.progressiveSampleRateHz > 48_000,
+        )
+        ProgressiveAsset(
+            url = url,
+            fileExtension = ext,
+            quality = quality.takeIf { it.hasAnyInfo } ?: AudioQualityInfo(),
+        )
+    }
+
+    private fun probeProgressiveSize(url: String): Long? {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", AppleAuthManager.DESKTOP_UA)
+            .header("Range", "bytes=0-0")
+            .build()
+        return try {
+            progressiveHttp.newCall(request).execute().use { response ->
+                if (response.code != 206) return null
+                val range = response.header("Content-Range").orEmpty()
+                Regex("/(\\d+)\\s*$").find(range)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun downloadProgressiveParallel(
+        url: String,
+        temp: File,
+        total: Long,
+        onProgress: (Float, Long) -> Unit,
+    ) = coroutineScope {
+        val chunkSize = 512L * 1024
+        val chunkCount = ((total + chunkSize - 1) / chunkSize).toInt()
+        val workers = minOf(8, chunkCount)
+        val nextChunk = AtomicInteger(0)
+        RandomAccessFile(temp, "rw").use { it.setLength(total) }
+        val downloaded = AtomicLong(0L)
+        (0 until workers).map {
+            async(Dispatchers.IO) {
+                while (true) {
+                    val index = nextChunk.getAndIncrement()
+                    if (index >= chunkCount) break
+                    val start = index.toLong() * chunkSize
+                    val end = minOf(total - 1, start + chunkSize - 1)
+                    var cursor = start
+                    var attempt = 0
+                    while (cursor <= end) {
+                        try {
+                            val request = Request.Builder()
+                                .url(url)
+                                .header("User-Agent", AppleAuthManager.DESKTOP_UA)
+                                .header("Range", "bytes=$cursor-$end")
+                                .build()
+                            progressiveHttp.newCall(request).execute().use { response ->
+                                if (response.code != 206) {
+                                    throw IOException("Range download failed (HTTP ${response.code})")
+                                }
+                                val range = response.header("Content-Range").orEmpty()
+                                val rangeStart = Regex("bytes\\s+(\\d+)-")
+                                    .find(range)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                                if (rangeStart != null && rangeStart != cursor) {
+                                    throw IOException("Range download started at $rangeStart instead of $cursor")
+                                }
+                                val body = response.body ?: throw IOException("Range download returned no content")
+                                body.byteStream().use { input ->
+                                    RandomAccessFile(temp, "rw").use { output ->
+                                        output.seek(cursor)
+                                        val buffer = ByteArray(64 * 1024)
+                                        val deadline = System.nanoTime() + 20_000_000_000L
+                                        while (cursor <= end) {
+                                            if (System.nanoTime() > deadline) {
+                                                throw IOException("Range download stalled")
+                                            }
+                                            val remaining = end - cursor + 1
+                                            val read = input.read(
+                                                buffer,
+                                                0,
+                                                minOf(buffer.size.toLong(), remaining).toInt(),
+                                            )
+                                            if (read < 0) break
+                                            output.write(buffer, 0, read)
+                                            cursor += read
+                                            val done = downloaded.addAndGet(read.toLong())
+                                            onProgress((done.toFloat() / total).coerceIn(0f, 1f), done)
+                                        }
+                                    }
+                                }
+                            }
+                            if (cursor <= end) throw IOException("Range download ended early")
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (error: Throwable) {
+                            attempt++
+                            if (attempt >= 5) {
+                                throw error as? IOException
+                                    ?: IOException(error.message ?: "Range download failed", error)
+                            }
+                            // Bytes already written stay on disk; resume the remainder on a fresh connection.
+                            delay(300L * attempt)
+                        }
+                    }
+                }
+            }
+        }.awaitAll()
+    }
+
+    private fun downloadProgressiveSequential(
+        url: String,
+        temp: File,
+        onProgress: (Float, Long) -> Unit,
+    ) {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", AppleAuthManager.DESKTOP_UA)
+            .build()
+        progressiveHttp.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Audio download failed (HTTP ${response.code})")
+            val body = response.body ?: throw IOException("Audio download returned no content")
+            val total = body.contentLength()
+            var downloaded = 0L
+            body.byteStream().use { input ->
+                FileOutputStream(temp).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        val fraction = if (total > 0L) {
+                            (downloaded.toFloat() / total).coerceIn(0f, 1f)
+                        } else 0f
+                        onProgress(fraction, downloaded)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun downloadProgressive(
+        asset: ProgressiveAsset,
+        outDir: File,
+        onProgress: (Float, Long) -> Unit = { _, _ -> },
+    ): File = withContext(Dispatchers.IO) {
+        outDir.mkdirs()
+        val ext = asset.fileExtension.takeIf { it.matches(Regex("[a-z0-9]{2,5}")) } ?: "audio"
+        val target = File(outDir, "audio.$ext")
+        val temp = File(outDir, "audio.$ext.part")
+        try {
+            val total = probeProgressiveSize(asset.url)
+            if (total != null && total >= 512L * 1024) {
+                try {
+                    downloadProgressiveParallel(asset.url, temp, total, onProgress)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Throwable) {
+                    temp.delete()
+                    Log.w(TAG, "Parallel audio download failed; retrying sequentially", error)
+                    downloadProgressiveSequential(asset.url, temp, onProgress)
+                }
+            } else {
+                downloadProgressiveSequential(asset.url, temp, onProgress)
+            }
+            if (temp.length() <= 0L) throw IOException("Downloaded audio file is empty")
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            target
+        } catch (error: Throwable) {
+            temp.delete()
+            throw error
+        }
+    }
 
     suspend fun prepareOnline(
         track: Track,
@@ -1083,15 +1327,15 @@ class AppleHlsResolver(
             if (remoteSourcesLoaded) return
             remoteSourcesLoaded = true
             if (sessionStore.current == null) return
-            val (assetUrl, webPlaybackUrls) = coroutineScope {
+            val (assetUrl, webPlaybackMedia) = coroutineScope {
                 val assetDeferred = async {
                     if (libraryOnly) null
                     else runCatching { api.playAssetUrl(catalogId) }.getOrNull()
                 }
                 val webPlaybackDeferred = async {
                     runCatching {
-                        api.webPlaybackWidevineAssetUrls(catalogId, track.isLibrary || libraryOnly)
-                    }.getOrDefault(emptyList())
+                        loadWebPlayback(catalogId, track.isLibrary || libraryOnly)
+                    }.getOrDefault(ApplePlaybackMedia())
                 }
                 if (!libraryOnly) {
                     for (sf in storefronts) {
@@ -1116,7 +1360,7 @@ class AppleHlsResolver(
                 ?.takeIf { it.isNotBlank() }
             val extras = buildList {
                 refetched?.let { add(AssetCandidate(it, catalogId, isLibraryCandidate)) }
-                webPlaybackUrls.forEach { add(AssetCandidate(it, catalogId, isLibraryCandidate)) }
+                webPlaybackMedia.widevineHlsUrls.forEach { add(AssetCandidate(it, catalogId, isLibraryCandidate)) }
                 assetUrl?.let { add(AssetCandidate(it, catalogId, isLibraryCandidate)) }
             }
             if (extras.isNotEmpty()) {

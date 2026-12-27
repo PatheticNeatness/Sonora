@@ -107,6 +107,7 @@ class DownloadRepository(
             for (track in queue) {
                 runCatching { process(track) }
                     .onFailure { error ->
+                        Log.w(TAG, "Download failed for ${track.stableKey}: ${error.message}", error)
                         updateActive(track.stableKey) { current ->
                             (current ?: DownloadProgress(track.stableKey, track, DownloadStatus.RUNNING)).copy(
                                 status = DownloadStatus.FAILED,
@@ -140,6 +141,7 @@ class DownloadRepository(
         val audioBytes = files
             .filter {
                 it.name.endsWith(".m4s") || it.name.endsWith(".mp4") || it.name.endsWith(".m4a") ||
+                    it.name.endsWith(".mp3") || it.name.endsWith(".aac") ||
                     it.name.endsWith(".flac") || it.name.endsWith(".wav")
             }
             .sumOf { it.length() }
@@ -150,7 +152,8 @@ class DownloadRepository(
 
         val probeFile = listOf(
             entry.mainFile?.takeIf {
-                it.endsWith(".m4a") || it.endsWith(".mp4") || it.endsWith(".flac") || it.endsWith(".wav")
+                it.endsWith(".m4a") || it.endsWith(".mp4") || it.endsWith(".mp3") ||
+                    it.endsWith(".aac") || it.endsWith(".flac") || it.endsWith(".wav")
             }?.let { File(dir, it) },
             File(dir, "init.mp4"),
             files.firstOrNull { it.name.endsWith(".m4a") || it.name.endsWith(".mp4") },
@@ -355,15 +358,16 @@ class DownloadRepository(
         dir.mkdirs()
 
         var note: String? = null
-        val fullError: Throwable? = if (sessionStore.current != null && track.playableCatalogId != null) {
+        val fullError: Throwable? = if (sessionStore.current != null && track.streamableId != null) {
             val requestedQuality = prefs.settings.value.downloadQuality
             val caps = TranscodeCapabilities.current()
             val effectiveQuality = requestedQuality.effectiveForDevice(
                 caps.losslessPlayable,
                 hls.nativeFairPlaySignedIn,
             )
-            val nativeTranscode = hls.nativeFairPlaySignedIn && caps.preferredOutput != null
-            val transcodeLossless = hls.nativeFairPlaySignedIn && effectiveQuality.wantsLossless &&
+            val isCatalogTrack = track.playableCatalogId != null
+            val nativeTranscode = isCatalogTrack && hls.nativeFairPlaySignedIn && caps.preferredOutput != null
+            val transcodeLossless = isCatalogTrack && hls.nativeFairPlaySignedIn && effectiveQuality.wantsLossless &&
                 (nativeTranscode || (!caps.nativeAlacDecoder && caps.supportsLosslessTranscode))
             val primaryAttempt = runCatching {
                 if (transcodeLossless) {
@@ -468,6 +472,38 @@ class DownloadRepository(
         quality: AudioQuality,
         extraNote: String? = null,
     ) {
+        // Uploaded library files are only available as a progressive MP3/M4A asset, not HLS.
+        val progressive = hls.progressiveAsset(track)
+        if (progressive != null) {
+            updateActive(key) { it?.copy(progress = 0.05f, message = "Downloading audio") }
+            val file = hls.downloadProgressive(progressive, dir) { fraction, _ ->
+                updateActive(key) {
+                    it?.copy(
+                        progress = (0.05f + fraction * 0.80f).coerceIn(0.05f, 0.85f),
+                        message = "Downloading audio",
+                    )
+                }
+            }
+            updateActive(key) { it?.copy(progress = 0.93f, message = "Downloading lyrics & info") }
+            val hasLyrics = runCatching { lyrics.downloadForOffline(track, dir) }.getOrDefault(false)
+            runCatching { repo.fetchSongCredits(track, offlineDir = dir) }
+            val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            val entry = OfflineTrack(
+                track = track,
+                kind = OfflineKind.FULL,
+                dirName = dir.name,
+                mainFile = file.name,
+                mainPssh = null,
+                bytes = bytes,
+                note = listOfNotNull(extraNote, "Library upload — saved original audio")
+                    .joinToString(" · ")
+                    .takeIf { it.isNotBlank() },
+                quality = progressive.quality.takeIf { it.hasAnyInfo },
+                hasLyrics = hasLyrics,
+            )
+            addOrReplace(entry)
+            return
+        }
         val prepared = hls.downloadForOffline(track, dir, qualityOverride = quality) { fraction, _ ->
             updateActive(key) {
                 it?.copy(
@@ -476,8 +512,8 @@ class DownloadRepository(
                 )
             }
         }
-        val adamId = prepared.licenseAdamId.ifBlank { track.playableCatalogId }
-            ?: throw IOException("Not a catalog track")
+        val adamId = prepared.licenseAdamId.ifBlank { track.streamableId }
+            ?: throw IOException("Not a streamable track")
         val isLibrary = prepared.licenseIsLibrary
 
         updateActive(key) { it?.copy(progress = 0.86f, message = "Acquiring offline license") }

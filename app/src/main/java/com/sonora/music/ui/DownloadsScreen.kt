@@ -219,11 +219,7 @@ fun DownloadsScreen(
                             )
                             val qualityTag = entry.quality?.shortTag()?.takeIf { it.isNotBlank() }
                             val lyricsTag = if (entry.hasLyrics) strings.lyricsLabel else null
-                            val isLocalOffline = entry.mainKeySetId != null ||
-                                (entry.mainPssh == null &&
-                                    (entry.quality?.transcoded == true ||
-                                        entry.mainFile?.endsWith(".flac", ignoreCase = true) == true ||
-                                        entry.mainFile?.endsWith(".wav", ignoreCase = true) == true))
+                            val isLocalOffline = entry.mainKeySetId != null || entry.mainPssh.isNullOrBlank()
                             val fullLabel = if (isLocalOffline) strings.offlineAudio else strings.downloadedAudio
                             Text(
                                 text = if (entry.kind == OfflineKind.FULL) {

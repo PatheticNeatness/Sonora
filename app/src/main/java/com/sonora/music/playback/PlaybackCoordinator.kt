@@ -699,12 +699,8 @@ class PlaybackCoordinator(
                 val mainKeySet = offline.mainKeySetId?.let { decodeBase64(it) }
                 val adamId = offline.licenseAdamId?.takeIf { it.isNotBlank() } ?: track.streamableId
                 val licenseIsLibrary = offline.licenseIsLibrary ?: track.isLibrary
-                if (mainPssh == null &&
-                    (offline.quality?.transcoded == true ||
-                        file.extension.equals("flac", ignoreCase = true) ||
-                        file.extension.equals("wav", ignoreCase = true))
-                ) {
-                    // On-device transcoded (FLAC/WAV) download: plain local file, no DRM.
+                if (mainPssh.isNullOrBlank()) {
+                    // Plain local download (on-device FLAC/WAV transcode or uploaded progressive file).
                     return Resolved(
                         item = buildMediaItem(track, Uri.fromFile(file)),
                         sourceLabel = "Offline",
@@ -744,6 +740,17 @@ class PlaybackCoordinator(
         val catalogId = track.streamableId
         if (session != null && catalogId != null) {
             val requested = qualityOverride ?: prefs.settings.value.streamingQuality
+            if (track.playableCatalogId == null) {
+                val progressive = runCatching { hls.progressiveAsset(track) }.getOrNull()
+                if (progressive != null) {
+                    return Resolved(
+                        item = buildMediaItem(track, Uri.parse(progressive.url)),
+                        sourceLabel = "Streaming",
+                        usedFullOnline = true,
+                        quality = progressive.quality.takeIf { it.hasAnyInfo },
+                    )
+                }
+            }
             val caps = TranscodeCapabilities.current()
             var extraNote: String? = null
             var streamQualityOverride: AudioQuality? = qualityOverride

@@ -7,6 +7,7 @@ import com.sonora.music.core.SongCreditContributor
 import com.sonora.music.core.SongCreditGroup
 import com.sonora.music.core.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -23,6 +24,15 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+
+data class ApplePlaybackMedia(
+    val widevineHlsUrls: List<String> = emptyList(),
+    val progressiveUrl: String? = null,
+    val progressiveFileExtension: String = "",
+    val progressiveBitrateKbps: Int = 0,
+    val progressiveSampleRateHz: Int = 0,
+)
 
 /**
  * Thin client over the private web-player API at amp-api.music.apple.com.
@@ -513,11 +523,11 @@ class AppleMusicApi(
      * asset carries Widevine AES-CTR keys (URI="data:;base64,[kid]"), which lets older or
      * FairPlay-only catalog items play through the device Widevine CDM.
      */
-    suspend fun webPlaybackWidevineAssetUrls(catalogId: String, isLibrary: Boolean): List<String> =
+    suspend fun webPlaybackMedia(catalogId: String, isLibrary: Boolean): ApplePlaybackMedia =
         withContext(Dispatchers.IO) {
-            val session = sessionStore.current ?: return@withContext emptyList()
+            val session = sessionStore.current ?: return@withContext ApplePlaybackMedia()
             val mediaToken = session.mediaUserToken.takeIf { it.isNotBlank() }
-                ?: return@withContext emptyList()
+                ?: return@withContext ApplePlaybackMedia()
             val payload = if (isLibrary && catalogId.startsWith("i.")) {
                 buildJsonObject {
                     put("universalLibraryId", catalogId)
@@ -527,7 +537,8 @@ class AppleMusicApi(
                 buildJsonObject { put("salableAdamId", catalogId) }
             }.toString()
             var forceRefresh = false
-            var attempt = 0
+            var authRefreshAttempt = 0
+            var transientAttempt = 0
             while (true) {
                 val developerToken = authManager.scrapeDeveloperToken(forceRefresh)
                 val request = Request.Builder()
@@ -541,16 +552,49 @@ class AppleMusicApi(
                     .header("Content-Type", "application/json")
                     .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
-                val (code, successful, body) = client.newCall(request).execute().use { response ->
-                    Triple(response.code, response.isSuccessful, response.body.string())
+                val (code, successful, body) = try {
+                    client.newCall(request).execute().use { response ->
+                        Triple(response.code, response.isSuccessful, response.body.string())
+                    }
+                } catch (error: IOException) {
+                    if (transientAttempt < 2) {
+                        transientAttempt++
+                        delay(400L * transientAttempt)
+                        continue
+                    }
+                    Log.w(TAG, "webPlayback I/O error for $catalogId: ${error.message}")
+                    return@withContext ApplePlaybackMedia()
                 }
                 if (successful) {
-                    val assets = runCatching {
+                    val parsed = runCatching {
                         json.decodeFromString<AppleWebPlaybackResponse>(body)
-                    }.getOrNull()?.songList?.firstOrNull()?.assets.orEmpty()
-                    return@withContext assets
+                    }
+                    val decodeError = parsed.exceptionOrNull()
+                    if (decodeError != null) {
+                        if (transientAttempt < 2) {
+                            transientAttempt++
+                            delay(400L * transientAttempt)
+                            continue
+                        }
+                        Log.w(TAG, "webPlayback decode failed for $catalogId: ${decodeError.message}")
+                    }
+                    val assets = parsed.getOrNull()?.songList?.firstOrNull()?.assets.orEmpty()
+                        .filter { it.url.isNotBlank() }
+                    val progressiveExtensions = setOf("mp3", "m4a", "aac", "flac", "wav", "alac", "aiff")
+                    fun isProgressive(asset: AppleWebPlaybackAsset): Boolean {
+                        val ext = asset.metadata.fileExtension.lowercase()
+                        val path = asset.url.substringBefore('?').lowercase()
+                        if (path.endsWith(".m3u8")) return false
+                        if (ext in progressiveExtensions) return true
+                        if (ext == "m4p") return false
+                        return asset.flavor.isBlank()
+                    }
+                    val progressive = assets
+                        .filter(::isProgressive)
+                        .maxByOrNull { it.metadata.bitRate }
+                    val hlsUrls = assets
                         .filter { asset ->
-                            asset.url.isNotBlank() &&
+                            !isProgressive(asset) &&
                                 (asset.flavor.contains(":ctr", ignoreCase = true) ||
                                     asset.flavor.isBlank())
                         }
@@ -563,17 +607,29 @@ class AppleMusicApi(
                         }
                         .map { it.url }
                         .distinct()
+                    return@withContext ApplePlaybackMedia(
+                        widevineHlsUrls = hlsUrls,
+                        progressiveUrl = progressive?.url,
+                        progressiveFileExtension = progressive?.metadata?.fileExtension?.lowercase().orEmpty(),
+                        progressiveBitrateKbps = progressive?.metadata?.bitRate ?: 0,
+                        progressiveSampleRateHz = progressive?.metadata?.sampleRate ?: 0,
+                    )
                 }
-                if (code == 401 && attempt == 0) {
-                    attempt++
+                if (code == 401 && authRefreshAttempt == 0) {
+                    authRefreshAttempt++
                     forceRefresh = true
                     continue
                 }
+                if ((code == 429 || code >= 500) && transientAttempt < 2) {
+                    transientAttempt++
+                    delay(400L * transientAttempt)
+                    continue
+                }
                 Log.w(TAG, "webPlayback HTTP $code for catalogId=$catalogId")
-                return@withContext emptyList()
+                return@withContext ApplePlaybackMedia()
             }
             @Suppress("UNREACHABLE_CODE")
-            emptyList()
+            ApplePlaybackMedia()
         }
 
     suspend fun songLyricsTtml(storefront: String, catalogId: String): String? {

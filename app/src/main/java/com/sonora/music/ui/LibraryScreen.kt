@@ -1,5 +1,6 @@
 package com.sonora.music.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +60,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -622,6 +624,7 @@ private fun keyedLibraryContent(
 ) {
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val strings = LocalStrings.current
+    val context = LocalContext.current
     PullToRefreshBox(
         isRefreshing = syncing,
         onRefresh = { if (!syncing) onSync() },
@@ -710,7 +713,11 @@ private fun keyedLibraryContent(
                             downloadState = dlState,
                             downloadProgress = computeDownloadProgress(track, active),
                             downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
-                            onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                            onDownload = {
+                                handleTrackDownload(track, downloads, offline, active) {
+                                    Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                                }
+                            },
                             modifier = Modifier.weight(1f).padding(start = 4.dp),
                         )
                         Box {
@@ -754,7 +761,9 @@ private fun keyedLibraryContent(
                                             leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                                             onClick = {
                                                 trackMenuOpen = false
-                                                handleTrackDownload(track, downloads, offline, active)
+                                                handleTrackDownload(track, downloads, offline, active) {
+                                                    Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                                                }
                                             },
                                         )
                                     }

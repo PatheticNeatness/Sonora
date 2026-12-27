@@ -225,6 +225,14 @@ data class AppleWebPlaybackAsset(
     val flavor: String = "",
     @kotlinx.serialization.SerialName("URL")
     val url: String = "",
+    val metadata: AppleWebPlaybackAssetMetadata = AppleWebPlaybackAssetMetadata(),
+)
+
+@Serializable
+data class AppleWebPlaybackAssetMetadata(
+    val fileExtension: String = "",
+    val bitRate: Int = 0,
+    val sampleRate: Int = 0,
 )
 
 @Serializable

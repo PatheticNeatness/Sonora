@@ -1,5 +1,6 @@
 package com.sonora.music.ui
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -105,6 +106,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -223,6 +225,7 @@ private fun ReleaseScreen(
     onOpenNowPlaying: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val isAlbum = origin is PlaybackOrigin.AlbumOrigin
     val kindLabel = if (isAlbum) "album" else "playlist"
@@ -831,7 +834,11 @@ private fun ReleaseScreen(
                                     downloadState = dlState,
                                     downloadProgress = computeDownloadProgress(track, active),
                                     downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
-                                    onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                    onDownload = {
+                                        handleTrackDownload(track, downloads, offline, active) {
+                                            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                                        }
+                                    },
                                     modifier = Modifier.weight(1f).padding(start = 4.dp),
                                 )
                                 Box {
@@ -876,7 +883,9 @@ private fun ReleaseScreen(
                                                     leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                                                     onClick = {
                                                         trackMenuOpen = false
-                                                        handleTrackDownload(track, downloads, offline, active)
+                                                        handleTrackDownload(track, downloads, offline, active) {
+                                                            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                                                        }
                                                     },
                                                 )
                                             }
@@ -1152,11 +1161,23 @@ fun handleTrackDownload(
     downloads: DownloadRepository,
     offline: List<com.sonora.music.core.OfflineTrack>,
     active: Map<String, com.sonora.music.download.DownloadProgress>,
+    onFeedback: ((String) -> Unit)? = null,
 ) {
-    when (computeDownloadState(track, offline, active)) {
+    val state = computeDownloadState(track, offline, active)
+    when (state) {
         TrackDownloadState.NONE -> downloads.enqueue(track)
-        TrackDownloadState.FAILED -> downloads.retry(track)
-        TrackDownloadState.OFFLINE_PREVIEW -> downloads.enqueue(track)
+        TrackDownloadState.FAILED -> {
+            val reason = active[track.stableKey]?.message?.trim().orEmpty()
+            downloads.retry(track)
+            onFeedback?.invoke(
+                if (reason.isNotBlank()) "Download failed: $reason · Retrying…"
+                else "Retrying download…",
+            )
+        }
+        TrackDownloadState.OFFLINE_PREVIEW -> {
+            downloads.enqueue(track)
+            onFeedback?.invoke("Downloading full track…")
+        }
         else -> Unit
     }
 }
