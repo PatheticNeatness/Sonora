@@ -23,6 +23,8 @@ type File struct {
 	Path      string
 	Overwrite bool
 	Progress  func(written, total int64)
+	// Writer, when set, streams the response directly instead of committing a file.
+	Writer io.Writer
 }
 
 // Result describes a committed file without its temporary URL or headers.
@@ -113,6 +115,35 @@ func (p *progressWriter) Write(b []byte) (int, error) {
 
 // Stream copies a finite resolved song or upload. The supplied client must
 // route the session's in-process URLs. A truncated body is never committed.
+func streamInto(ctx context.Context, hc *http.Client, st *playback.Stream, out io.Writer, progress func(int64, int64)) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, st.URL, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header = st.Headers.Clone()
+	res, err := hc.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return 0, mediahttp.Failure(res)
+	}
+	total := max(st.Size, res.ContentLength, 0)
+	if st.Size > 0 && res.ContentLength >= 0 && st.Size != res.ContentLength {
+		return 0, io.ErrUnexpectedEOF
+	}
+	w := &progressWriter{w: out, total: total, progress: progress}
+	got, err := io.Copy(w, res.Body)
+	if err != nil {
+		return got, err
+	}
+	if total > 0 && got != total {
+		return got, io.ErrUnexpectedEOF
+	}
+	return got, ctx.Err()
+}
+
 func Stream(ctx context.Context, hc *http.Client, st *playback.Stream, dst File) (Result, error) {
 	if st == nil || st.URL == "" || st.Quality == "live" {
 		return Result{}, errors.New("download: finite audio stream required")
@@ -120,33 +151,16 @@ func Stream(ctx context.Context, hc *http.Client, st *playback.Stream, dst File)
 	if hc == nil {
 		return Result{}, errors.New("download: HTTP client required")
 	}
+	if dst.Writer != nil {
+		n, err := streamInto(ctx, hc, st, dst.Writer, dst.Progress)
+		if err != nil {
+			return Result{}, errtext.Media(err)
+		}
+		return Result{Path: dst.Path, Bytes: n, Selection: st.Selection()}, nil
+	}
 	n, err := dst.save(ctx, func(out *os.File) error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, st.URL, nil)
-		if err != nil {
-			return err
-		}
-		req.Header = st.Headers.Clone()
-		res, err := hc.Do(req)
-		if err != nil {
-			return err
-		}
-		defer res.Body.Close()
-		if res.StatusCode != http.StatusOK {
-			return mediahttp.Failure(res)
-		}
-		total := max(st.Size, res.ContentLength, 0)
-		if st.Size > 0 && res.ContentLength >= 0 && st.Size != res.ContentLength {
-			return io.ErrUnexpectedEOF
-		}
-		w := &progressWriter{w: out, total: total, progress: dst.Progress}
-		got, err := io.Copy(w, res.Body)
-		if err != nil {
-			return err
-		}
-		if total > 0 && got != total {
-			return io.ErrUnexpectedEOF
-		}
-		return ctx.Err()
+		_, err := streamInto(ctx, hc, st, out, dst.Progress)
+		return err
 	})
 	if err != nil {
 		return Result{}, errtext.Media(err)

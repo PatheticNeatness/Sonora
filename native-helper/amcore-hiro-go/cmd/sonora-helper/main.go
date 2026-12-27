@@ -45,11 +45,14 @@ func main() {
 		err = cmdSlots(args)
 	case "unbind":
 		err = cmdUnbind(args)
-	case "search", "download", "library", "replay", "run":
+	case "search", "download", "stream", "library", "replay", "run":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		if cmd == "run" {
+		switch cmd {
+		case "run":
 			err = cmdRun(ctx, args)
-		} else {
+		case "stream":
+			err = cmdStream(ctx, args)
+		default:
 			err = cmdSDK(ctx, cmd, args, os.Stdout)
 		}
 		stop()
@@ -81,6 +84,7 @@ func usage() {
 Music (JSON output):
   amcore search <term> [--storefront <cc>]
   amcore download <song-id> [--quality efficient|high|lossless|hires] [--out <file.m4a>] [--overwrite]
+  amcore stream <song-id> [--quality lossless|hires]  (decrypted fMP4 on stdout)
   amcore library songs [--limit 1..100] [--offset <n>]
   amcore replay
 
@@ -224,11 +228,33 @@ func cmdLogin(args []string) error {
 		return err
 	}
 	if res.Status == amcore.LoginStatusNeedsTwoStep {
-		fmt.Fprintln(os.Stderr, "Enter 6-digit Apple 2FA code:")
-		code, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		res, err = mgr.SubmitTwoFactor(context.Background(), res.LoginID, strings.TrimSpace(code))
-		if err != nil {
-			return err
+		fmt.Fprintln(os.Stderr, "2FA_PROMPT")
+		reader := bufio.NewReader(os.Stdin)
+		for {
+			line, readErr := reader.ReadString('\n')
+			code := strings.TrimSpace(line)
+			if code == "" {
+				if readErr != nil {
+					return errors.New("two-factor authentication cancelled")
+				}
+				continue
+			}
+			if strings.EqualFold(code, "resend") {
+				res, err = mgr.StartLogin(context.Background(), *user, *pass)
+				if err != nil {
+					return fmt.Errorf("resend verification code: %w", err)
+				}
+				if res.Status == amcore.LoginStatusNeedsTwoStep {
+					fmt.Fprintln(os.Stderr, "2FA_RESENT")
+					continue
+				}
+				break
+			}
+			res, err = mgr.SubmitTwoFactor(context.Background(), res.LoginID, code)
+			if err != nil {
+				return err
+			}
+			break
 		}
 	}
 	enc := json.NewEncoder(os.Stdout)

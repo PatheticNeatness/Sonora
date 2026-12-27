@@ -34,6 +34,7 @@ import okhttp3.OkHttpClient
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 
@@ -131,6 +132,35 @@ class LosslessTranscoder(
         )
     }
 
+    /** Streaming variant used for progressive native FairPlay playback. */
+    internal fun transcodeStreamingPlain(
+        sourceQuality: AudioQualityInfo,
+        input: InputStream,
+        outDir: File,
+        outBaseName: String,
+        preferredOutput: LosslessOutputFormat? = TranscodeCapabilities.current().preferredOutput,
+        expectedDurationMs: Long = 0L,
+        onProgress: (Float, String) -> Unit = { _, _ -> },
+        onPlayableReady: (TranscodedAudioResult) -> Unit = {},
+        isCancelled: () -> Boolean = { false },
+    ): TranscodedAudioResult {
+        return runEngine(
+            sourceQuality = sourceQuality,
+            outDir = outDir,
+            outBaseName = outBaseName,
+            preferredOutput = preferredOutput,
+            onProgress = onProgress,
+            isCancelled = isCancelled,
+            partCount = 1,
+            partTotalBytes = 0L,
+            expectedDurationMs = expectedDurationMs,
+            onPlayableReady = onPlayableReady,
+            processPart = { _, engine ->
+                engine.consumeStream(input, mediaCrypto = null)
+            },
+        )
+    }
+
     private fun runEngine(
         sourceQuality: AudioQualityInfo,
         outDir: File,
@@ -140,6 +170,8 @@ class LosslessTranscoder(
         isCancelled: () -> Boolean,
         partCount: Int,
         partTotalBytes: Long,
+        expectedDurationMs: Long = 0L,
+        onPlayableReady: ((TranscodedAudioResult) -> Unit)? = null,
         processPart: (Int, EngineSession) -> Unit,
     ): TranscodedAudioResult {
         if (preferredOutput == null) {
@@ -153,6 +185,9 @@ class LosslessTranscoder(
             isCancelled = isCancelled,
             partCount = partCount,
             partTotalBytes = partTotalBytes,
+            sourceQuality = sourceQuality,
+            expectedDurationMs = expectedDurationMs,
+            onPlayableReady = onPlayableReady,
         )
         try {
             engine.open()
@@ -178,6 +213,9 @@ class LosslessTranscoder(
         private val isCancelled: () -> Boolean,
         private val partCount: Int,
         private val partTotalBytes: Long,
+        private val sourceQuality: AudioQualityInfo,
+        private val expectedDurationMs: Long = 0L,
+        private val onPlayableReady: ((TranscodedAudioResult) -> Unit)? = null,
     ) {
         private var alacConfig: AlacConfig? = null
         private var alacDecoder: AlacDecoder? = null
@@ -190,6 +228,7 @@ class LosslessTranscoder(
         private var lastProgressAt = 0L
         private var currentPart = 0
         private var finished = false
+        private var playableReadyReported = false
 
         fun open() {
             outDir.mkdirs()
@@ -258,6 +297,32 @@ class LosslessTranscoder(
 
         fun consumePart(file: File, mediaCrypto: MediaCrypto?) {
             currentPart++
+            val reader = FileDataReader(file)
+            try {
+                consumeSource(reader, file.length(), mediaCrypto, seekable = true)
+            } finally {
+                runCatching { reader.close() }
+            }
+            Log.d(TAG, "Finished HLS part $currentPart/$partCount (${processedBytes} bytes processed)")
+        }
+
+        fun consumeStream(input: InputStream, mediaCrypto: MediaCrypto?) {
+            currentPart++
+            val reader = InputStreamDataReader(input)
+            try {
+                consumeSource(reader, Long.MAX_VALUE, mediaCrypto, seekable = false)
+            } finally {
+                runCatching { reader.close() }
+            }
+            Log.d(TAG, "Finished streamed part $currentPart/$partCount (${processedBytes} bytes processed)")
+        }
+
+        private fun consumeSource(
+            dataReader: DataReader,
+            length: Long,
+            mediaCrypto: MediaCrypto?,
+            seekable: Boolean,
+        ) {
             val queue = SampleQueue.createWithoutDrm(DefaultAllocator(true, 64 * 1024))
             val extractor = FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED)
             extractor.init(object : ExtractorOutput {
@@ -266,8 +331,6 @@ class LosslessTranscoder(
                 override fun seekMap(seekMap: SeekMap) = Unit
             })
             extractor.seek(0, 0)
-            val length = file.length()
-            var reader: FileDataReader? = null
             val positionHolder = PositionHolder()
             val formatHolder = FormatHolder()
             val buffer = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
@@ -337,8 +400,6 @@ class LosslessTranscoder(
             }
 
             try {
-                val dataReader = FileDataReader(file)
-                reader = dataReader
                 var input: ExtractorInput = DefaultExtractorInput(dataReader, 0, length)
                 while (!partEos) {
                     checkCancelled()
@@ -346,7 +407,11 @@ class LosslessTranscoder(
                     when (readResult) {
                         Extractor.RESULT_SEEK -> {
                             val position = positionHolder.position
-                            dataReader.seek(position)
+                            val fileReader = dataReader as? FileDataReader
+                            if (!seekable || fileReader == null) {
+                                throw LosslessTranscodeException("Streaming ALAC input requested an unsupported seek")
+                            }
+                            fileReader.seek(position)
                             input = DefaultExtractorInput(dataReader, position, length)
                         }
                         Extractor.RESULT_END_OF_INPUT -> {
@@ -369,13 +434,10 @@ class LosslessTranscoder(
                 passthrough?.finish()
             } finally {
                 runCatching { passthrough?.close() }
-                runCatching { reader?.close() }
                 runCatching { queue.release() }
                 runCatching { extractor.release() }
             }
-            Log.d(TAG, "Finished HLS part $currentPart/${partCount} (${processedBytes} bytes processed)")
         }
-
         private fun handleDecryptedFrame(frame: ByteArray, size: Int) {
             val decoder = alacDecoder ?: throw LosslessTranscodeException("ALAC decoder not initialized")
             val output = pcmOutput ?: throw LosslessTranscodeException("PCM output not initialized")
@@ -392,13 +454,37 @@ class LosslessTranscoder(
             if (frames <= 0) return
             output.writePcm(pcm.array(), 0, pcm.position(), frames)
             totalFrames += frames
+            val config = alacConfig
+            if (!playableReadyReported && onPlayableReady != null && config != null) {
+                val expectedFrames = if (expectedDurationMs > 0L) {
+                    expectedDurationMs * config.sampleRate / 1000L
+                } else 0L
+                val targetFrames = if (expectedFrames > 0L) {
+                    minOf(config.sampleRate.toLong() * 2L, expectedFrames / 4L)
+                } else {
+                    config.sampleRate.toLong() * 2L
+                }
+                val readyFrames = maxOf(config.frameLength * 4L, targetFrames)
+                if (totalFrames >= readyFrames && output.finalLength > 256L) {
+                    playableReadyReported = true
+                    onPlayableReady(buildResult(config, output, outputFormat!!, outFile!!))
+                }
+            }
         }
 
         private fun maybeReportProgress() {
             val now = System.nanoTime()
-            if (now - lastProgressAt < 120_000_000L && processedBytes < partTotalBytes) return
+            val config = alacConfig
+            val durationFraction = if (expectedDurationMs > 0L && config != null) {
+                val decodedMs = totalFrames * 1000.0 / config.sampleRate
+                (decodedMs / expectedDurationMs.toDouble()).toFloat()
+            } else {
+                null
+            }
+            if (now - lastProgressAt < 120_000_000L && (durationFraction ?: 0f) < 1f) return
             lastProgressAt = now
-            val fraction = (processedBytes.toDouble() / partTotalBytes.coerceAtLeast(1L)).toFloat().coerceIn(0f, 1f)
+            val fraction = (durationFraction ?: (processedBytes.toDouble() / partTotalBytes.coerceAtLeast(1L)).toFloat())
+                .coerceIn(0f, 1f)
             val format = outputFormat?.label ?: "FLAC"
             onProgress(fraction * 0.95f, "Transcoding ALAC → $format")
         }
@@ -417,10 +503,24 @@ class LosslessTranscoder(
             val output = pcmOutput ?: throw LosslessTranscodeException("No output file")
             val format = outputFormat ?: throw LosslessTranscodeException("No output format")
             val target = outFile ?: throw LosslessTranscodeException("No output path")
-            val durationMs = totalFrames * 1000L / config.sampleRate
+            val result = buildResult(config, output, format, target)
+            Log.i(
+                TAG,
+                "Transcoded ${result.durationMs} ms to ${format.label} (${output.finalLength} bytes, ~${result.quality.bitrateKbps} kbps)",
+            )
+            return result
+        }
+
+        private fun buildResult(
+            alacConfig: AlacConfig,
+            output: PcmOutput,
+            format: LosslessOutputFormat,
+            target: File,
+        ): TranscodedAudioResult {
+            val durationMs = totalFrames * 1000L / alacConfig.sampleRate
             val outBitDepth = when (format) {
-                LosslessOutputFormat.FLAC -> if (config.outputBytes == 2) 16 else 24
-                LosslessOutputFormat.WAV -> config.outputBytes * 8
+                LosslessOutputFormat.FLAC -> if (alacConfig.outputBytes == 2) 16 else 24
+                LosslessOutputFormat.WAV -> alacConfig.outputBytes * 8
             }
             val bitrateKbps = if (durationMs > 0) {
                 ((output.finalLength * 8L) / durationMs).toInt().coerceAtLeast(0)
@@ -428,21 +528,17 @@ class LosslessTranscoder(
             val quality = sourceQuality.copy(
                 codec = if (format == LosslessOutputFormat.FLAC) "FLAC" else "PCM",
                 bitrateKbps = bitrateKbps,
-                sampleRateHz = config.sampleRate,
+                sampleRateHz = alacConfig.sampleRate,
                 bitDepth = outBitDepth,
-                channels = config.outputChannels,
+                channels = alacConfig.outputChannels,
                 isLossless = true,
-                isHiRes = config.sampleRate > 48_000,
+                isHiRes = alacConfig.sampleRate > 48_000,
                 group = sourceQuality.group,
                 transcoded = true,
                 sourceCodec = sourceQuality.codec.ifBlank { "ALAC" },
-                sourceBitDepth = sourceQuality.bitDepth.takeIf { it > 0 } ?: config.bitDepth,
-                sourceSampleRateHz = sourceQuality.sampleRateHz.takeIf { it > 0 } ?: config.sampleRate,
+                sourceBitDepth = sourceQuality.bitDepth.takeIf { it > 0 } ?: alacConfig.bitDepth,
+                sourceSampleRateHz = sourceQuality.sampleRateHz.takeIf { it > 0 } ?: alacConfig.sampleRate,
                 sourceBitrateKbps = sourceQuality.bitrateKbps,
-            )
-            Log.i(
-                TAG,
-                "Transcoded $durationMs ms to ${format.label} (${output.finalLength} bytes, ~$bitrateKbps kbps)",
             )
             return TranscodedAudioResult(target, quality, durationMs)
         }
@@ -643,6 +739,18 @@ class LosslessTranscoder(
 
         override fun close() {
             raf.close()
+        }
+    }
+
+    private class InputStreamDataReader(private val input: InputStream) : DataReader, Closeable {
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            val read = input.read(buffer, offset, length)
+            return if (read == -1) C.RESULT_END_OF_INPUT else read
+        }
+
+        override fun close() {
+            input.close()
         }
     }
 

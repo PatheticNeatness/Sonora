@@ -5,12 +5,15 @@ import android.net.ConnectivityManager
 import android.util.Log
 import com.sonora.music.core.AudioQuality
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,9 +26,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedWriter
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStreamWriter
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class NativeFairPlayState(
     val available: Boolean = false,
@@ -45,6 +52,15 @@ data class NativeDownloadResult(
     val actualQuality: String,
 )
 
+data class NativeStreamMetadata(
+    val codec: String,
+    val actualQuality: String,
+    val sampleRateHz: Int,
+    val bitDepth: Int,
+    val bitrateKbps: Int,
+    val isHiRes: Boolean,
+)
+
 class NativeFairPlayException(message: String) : IOException(message)
 
 /**
@@ -60,6 +76,9 @@ class NativeFairPlay(private val context: Context) {
     private val helper: File? = findHelper()
     private val mutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val loginWriteLock = Any()
+    @Volatile
+    private var activeLoginWriter: BufferedWriter? = null
 
     private val _state = MutableStateFlow(
         NativeFairPlayState(available = helper != null, loading = helper != null),
@@ -104,6 +123,7 @@ class NativeFairPlay(private val context: Context) {
         username: String,
         password: String,
         onCodeNeeded: suspend () -> String?,
+        onCodeResent: suspend () -> Unit = {},
     ) = withContext(Dispatchers.IO) {
         if (helper == null) throw NativeFairPlayException("Native FairPlay helper is unavailable on this device")
         mutex.withLock {
@@ -118,6 +138,7 @@ class NativeFairPlay(private val context: Context) {
                         args = listOf("login", "--state", prefs.stateDir.absolutePath),
                         envExtra = env,
                         onCodeNeeded = onCodeNeeded,
+                        onCodeResent = onCodeResent,
                     )
                 } ?: throw NativeFairPlayException("Native sign-in timed out")
                 if (result.cancelled) throw NativeFairPlayException("Two-factor authentication was cancelled")
@@ -133,6 +154,18 @@ class NativeFairPlay(private val context: Context) {
             } finally {
                 if (_state.value.loading) _state.update { it.copy(loading = false) }
             }
+        }
+    }
+
+    /** Asks the running sign-in helper to request a fresh Apple two-factor verification code. */
+    suspend fun resendTwoFactorCode(): Boolean = withContext(Dispatchers.IO) {
+        val writer = activeLoginWriter ?: return@withContext false
+        synchronized(loginWriteLock) {
+            runCatching {
+                writer.write("resend")
+                writer.newLine()
+                writer.flush()
+            }.isSuccess
         }
     }
 
@@ -208,6 +241,131 @@ class NativeFairPlay(private val context: Context) {
         }
     }
 
+    /**
+     * Opens the native FairPlay ALAC response for [adamId] as a stream on stdout. [onProgress]
+     * reports download progress, [onMetadata] validates the stream before any bytes are consumed,
+     * and [consume] reads the decrypted fragmented MP4 incrementally until EOF.
+     */
+    suspend fun streamAlac(
+        adamId: String,
+        quality: AudioQuality,
+        onMetadata: suspend (NativeStreamMetadata) -> Unit = {},
+        onProgress: (Float) -> Unit = {},
+        consume: suspend (InputStream) -> Unit,
+    ): NativeStreamMetadata = withContext(Dispatchers.IO) {
+        if (helper == null) throw NativeFairPlayException("Native FairPlay helper is unavailable on this device")
+        run {
+            prefs.ensureStateDir()
+            val helperQuality = when (quality) {
+                AudioQuality.HI_RES_LOSSLESS -> "hires"
+                else -> "lossless"
+            }
+            val process = startHelper(
+                args = listOf(
+                    "stream",
+                    "--state", prefs.stateDir.absolutePath,
+                    "--quality", helperQuality,
+                    adamId,
+                ),
+                envExtra = emptyMap(),
+            )
+            val stderr = StringBuilder()
+            val metadata = CompletableDeferred<NativeStreamMetadata>()
+            val exitDeferred = CompletableDeferred<Int>()
+            val job = currentCoroutineContext()[Job]
+            val watcher = scope.launch {
+                while (job?.isActive == true) delay(50)
+                if (job?.isCancelled == true) destroyProcess(process)
+            }
+            try {
+                coroutineScope {
+                    val stderrReader = launch(Dispatchers.IO) {
+                        process.errorStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                stderr.appendLine(line)
+                                when {
+                                    line.startsWith(META_PREFIX) -> {
+                                        val parsed = runCatching {
+                                            parseStreamMetadata(line.removePrefix(META_PREFIX).trim())
+                                        }.getOrNull()
+                                        if (!metadata.isCompleted) {
+                                            if (parsed != null) {
+                                                metadata.complete(parsed)
+                                            } else {
+                                                metadata.completeExceptionally(
+                                                    NativeFairPlayException("Native FairPlay returned invalid stream metadata"),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    line.startsWith(PROGRESS_PREFIX) -> {
+                                        val pct = line.removePrefix(PROGRESS_PREFIX).trim().toIntOrNull()
+                                        if (pct != null) onProgress((pct / 100f).coerceIn(0f, 1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val exitMonitor = launch(Dispatchers.IO) {
+                        val exit = awaitExit(process)
+                        exitDeferred.complete(exit)
+                        if (!metadata.isCompleted) {
+                            metadata.completeExceptionally(
+                                NativeFairPlayException(describeHelperError(stderr.toString(), exit)),
+                            )
+                        }
+                    }
+                    val info = try {
+                        metadata.await()
+                    } catch (error: Throwable) {
+                        destroyProcess(process)
+                        runCatching { stderrReader.join() }
+                        throw error
+                    }
+                    currentCoroutineContext().ensureActive()
+                    try {
+                        onMetadata(info)
+                    } catch (error: Throwable) {
+                        destroyProcess(process)
+                        throw error
+                    }
+                    try {
+                        consume(process.inputStream)
+                    } catch (abort: Throwable) {
+                        val helperExit = if (currentCoroutineContext()[Job]?.isActive == true) {
+                            withTimeoutOrNull(300L) { exitDeferred.await() }
+                        } else {
+                            null
+                        }
+                        if (helperExit != null && helperExit != 0) {
+                            runCatching { stderrReader.join() }
+                            currentCoroutineContext().ensureActive()
+                            throw NativeFairPlayException(describeHelperError(stderr.toString(), helperExit))
+                        }
+                        destroyProcess(process)
+                        currentCoroutineContext().ensureActive()
+                        throw abort
+                    }
+                    val exit = withTimeoutOrNull(5_000L) { exitDeferred.await() } ?: run {
+                        destroyProcess(process)
+                        runCatching { process.exitValue() }.getOrDefault(-1)
+                    }
+                    stderrReader.join()
+                    exitMonitor.join()
+                    currentCoroutineContext().ensureActive()
+                    if (exit != 0) {
+                        throw NativeFairPlayException(describeHelperError(stderr.toString(), exit))
+                    }
+                    info
+                }
+            } finally {
+                watcher.cancel()
+                destroyProcess(process)
+            }
+        }
+    }
+
     private suspend fun refreshLocked() {
         val result = runHelper(args = listOf("accounts", "--state", prefs.stateDir.absolutePath))
         if (result.exitCode != 0) {
@@ -224,6 +382,21 @@ class NativeFairPlay(private val context: Context) {
                 region = account?.region,
             )
         }
+    }
+
+    private fun parseStreamMetadata(json: String): NativeStreamMetadata {
+        val obj = JSONObject(json)
+        val bitRate = obj.optInt("bitRate")
+        val sampleRate = obj.optInt("sampleRate")
+        val actualQuality = obj.optString("actualQuality")
+        return NativeStreamMetadata(
+            codec = obj.optString("codec"),
+            actualQuality = actualQuality,
+            sampleRateHz = sampleRate,
+            bitDepth = obj.optInt("bitDepth"),
+            bitrateKbps = if (bitRate > 10_000) bitRate / 1000 else bitRate,
+            isHiRes = actualQuality.equals("hires", ignoreCase = true) || sampleRate > 48_000,
+        )
     }
 
     private fun parseAccounts(stdout: String): ParsedAccount? {
@@ -290,32 +463,57 @@ class NativeFairPlay(private val context: Context) {
         args: List<String>,
         envExtra: Map<String, String>,
         onCodeNeeded: suspend () -> String?,
+        onCodeResent: suspend () -> Unit,
     ): InteractiveResult = withContext(Dispatchers.IO) {
         val process = startHelper(args, envExtra)
+        val writer = BufferedWriter(OutputStreamWriter(process.outputStream, Charsets.UTF_8))
+        activeLoginWriter = writer
+        val cancelled = AtomicBoolean(false)
+        val job = currentCoroutineContext()[Job]
+        val watcher = scope.launch {
+            while (job?.isActive == true) delay(50)
+            if (job?.isCancelled == true) destroyProcess(process)
+        }
+        var codePromptJob: Job? = null
         try {
             coroutineScope {
                 val stdout = async(Dispatchers.IO) {
                     process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 }
                 val stderr = StringBuilder()
-                var cancelled = false
                 val stderrReader = launch(Dispatchers.IO) {
                     process.errorStream.bufferedReader(Charsets.UTF_8).use { reader ->
                         while (true) {
                             val line = reader.readLine() ?: break
                             stderr.appendLine(line)
-                            if (line.contains("2FA code", ignoreCase = true) ||
-                                line.contains("verification code", ignoreCase = true)
-                            ) {
-                                val code = onCodeNeeded()
-                                if (code.isNullOrBlank()) {
-                                    cancelled = true
-                                    runCatching { process.outputStream.close() }
-                                } else {
-                                    val writer = process.outputStream.bufferedWriter(Charsets.UTF_8)
-                                    writer.write(code.trim())
-                                    writer.newLine()
-                                    writer.flush()
+                            when {
+                                line.startsWith("2FA_PROMPT") -> {
+                                    if (codePromptJob == null) {
+                                        codePromptJob = scope.launch {
+                                            val code = runCatching { onCodeNeeded() }.getOrNull()
+                                            if (code.isNullOrBlank()) {
+                                                cancelled.set(true)
+                                                synchronized(loginWriteLock) {
+                                                    runCatching { writer.close() }
+                                                }
+                                                runCatching { process.outputStream.close() }
+                                            } else {
+                                                synchronized(loginWriteLock) {
+                                                    runCatching {
+                                                        writer.write(code.trim())
+                                                        writer.newLine()
+                                                        writer.flush()
+                                                    }.onFailure {
+                                                        cancelled.set(true)
+                                                        destroyProcess(process)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                line.startsWith("2FA_RESENT") -> {
+                                    scope.launch { runCatching { onCodeResent() } }
                                 }
                             }
                         }
@@ -323,10 +521,19 @@ class NativeFairPlay(private val context: Context) {
                 }
                 val exit = awaitExit(process)
                 stderrReader.join()
+                codePromptJob?.cancel()
                 val out = stdout.await()
-                InteractiveResult(exitCode = exit, stdout = out, stderr = stderr.toString(), cancelled = cancelled)
+                InteractiveResult(
+                    exitCode = exit,
+                    stdout = out,
+                    stderr = stderr.toString(),
+                    cancelled = cancelled.get(),
+                )
             }
         } finally {
+            activeLoginWriter = null
+            codePromptJob?.cancel()
+            watcher.cancel()
             destroyProcess(process)
         }
     }
@@ -390,7 +597,13 @@ class NativeFairPlay(private val context: Context) {
     private fun describeHelperError(stderr: String, exitCode: Int): String {
         val text = stderr.lineSequence()
             .map { it.trim() }
-            .filter { it.isNotBlank() && it != "PROGRESS" && !it.startsWith(PROGRESS_PREFIX) }
+            .filter {
+                it.isNotBlank() && it != "PROGRESS" &&
+                    !it.startsWith(PROGRESS_PREFIX) &&
+                    !it.startsWith(META_PREFIX) &&
+                    !it.startsWith("2FA_PROMPT") &&
+                    !it.startsWith("2FA_RESENT")
+            }
             .filterNot { it.startsWith("warning:", ignoreCase = true) }
             .joinToString(" | ")
         val lowered = text.lowercase()
@@ -490,6 +703,7 @@ class NativeFairPlay(private val context: Context) {
         private const val TAG = "SonoraFairPlay"
         private const val HELPER_NAME = "libsonorahelper.so"
         private const val PROGRESS_PREFIX = "PROGRESS "
+        private const val META_PREFIX = "META "
         private const val LOGIN_TIMEOUT_MS = 5 * 60_000L
     }
 }

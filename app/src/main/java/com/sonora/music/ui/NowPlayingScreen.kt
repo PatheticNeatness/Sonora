@@ -700,11 +700,21 @@ fun NowPlayingScreen(
                                 shape = CircleShape,
                             ) {
                                 if (state.isLoading || state.isBuffering) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(30.dp),
-                                        strokeWidth = 3.dp,
-                                        color = if (useArtworkBg) Color(0xFF141218) else MaterialTheme.colorScheme.onPrimary,
-                                    )
+                                    val loadingProgress = state.loadingProgress?.takeIf { state.isLoading }
+                                    if (loadingProgress != null) {
+                                        CircularProgressIndicator(
+                                            progress = { loadingProgress.coerceIn(0f, 1f) },
+                                            modifier = Modifier.size(30.dp),
+                                            strokeWidth = 3.dp,
+                                            color = if (useArtworkBg) Color(0xFF141218) else MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    } else {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(30.dp),
+                                            strokeWidth = 3.dp,
+                                            color = if (useArtworkBg) Color(0xFF141218) else MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    }
                                 } else {
                                     Icon(
                                         imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,

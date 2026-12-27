@@ -49,7 +49,8 @@ class WavPcmOutput(
 
     init {
         if (bytesPerSample !in 1..4) throw IOException("Unsupported WAV sample width $bytesPerSample")
-        writeHeader(dataSize = 0)
+        // Start as a streaming WAV (unknown/max sizes) so a growing file can be read before finish().
+        writeHeader(dataSize = 0xFFFFFFFFL)
     }
 
     private fun writeHeader(dataSize: Long) {

@@ -11,6 +11,8 @@ import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.exoplayer.FormatHolder
@@ -24,6 +26,7 @@ import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.flac.FlacExtractor
+import androidx.media3.extractor.wav.WavExtractor
 import androidx.media3.common.util.UnstableApi as Media3UnstableApi
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -31,6 +34,8 @@ import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.fairplay.NativeFairPlay
+import com.sonora.music.playback.ProgressiveFileRegistry
+import com.sonora.music.playback.SonoraDataSourceFactory
 import com.sonora.music.transcode.FlacPcmOutput
 import com.sonora.music.transcode.LosslessOutputFormat
 import com.sonora.music.transcode.LosslessTranscoder
@@ -43,11 +48,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -190,6 +201,272 @@ class TranscodeInstrumentedTest {
         val decoded = decodeFile(result.file, requestFloat = false)
         assertEquals(22050, decoded.frames)
         assertFloatsEqual("e2e FLAC16 vs reference", pcm16ToFloats(ref), decoded.toFloats(), tolerance = 0f)
+    }
+
+    @Test
+    fun streamingPlaintextMp4TranscodesIncrementally() {
+        val bytes = assetBytes("t16.m4a")
+        val input = object : InputStream() {
+            private val delegate = ByteArrayInputStream(bytes)
+            private var fed = 0
+
+            override fun read(): Int {
+                if (fed >= bytes.size) return -1
+                fed++
+                return delegate.read()
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (len == 0) return 0
+                if (fed >= bytes.size) return -1
+                val n = delegate.read(b, off, minOf(len, 512))
+                if (n > 0) {
+                    fed += n
+                    Thread.sleep(1)
+                }
+                return n
+            }
+        }
+        val outDir = File(outputDir(), "stream16_flac").apply { deleteRecursively(); mkdirs() }
+        val partial = AtomicReference<com.sonora.music.transcode.TranscodedAudioResult?>()
+        val result = newTranscoder().transcodeStreamingPlain(
+            sourceQuality = AudioQualityInfo(
+                codec = "ALAC",
+                sampleRateHz = 44100,
+                bitDepth = 16,
+                channels = 2,
+                isLossless = true,
+            ),
+            input = input,
+            outDir = outDir,
+            outBaseName = "stream",
+            preferredOutput = LosslessOutputFormat.FLAC,
+            expectedDurationMs = 500L,
+            onPlayableReady = { partial.set(it) },
+        )
+        val early = partial.get()
+        assertTrue("onPlayableReady was not called", early != null)
+        assertTrue(
+            "expected partial duration ${early?.durationMs} to be shorter than final ${result.durationMs}",
+            (early?.durationMs ?: 0L) < result.durationMs,
+        )
+        assertEquals(result.file, early?.file)
+        assertEquals("flac", result.file.extension)
+        val decoded = decodeFile(result.file, requestFloat = false)
+        assertEquals(22050, decoded.frames)
+        assertEquals(44100, decoded.sampleRate)
+    }
+
+    @Test
+    fun progressiveDataSourceReadsAppendedBytesUntilComplete() {
+        val file = File(outputDir(), "growing_test.bin").apply { writeBytes("hello".toByteArray()) }
+        val state = ProgressiveFileRegistry.register(file)
+        val source: DataSource = SonoraDataSourceFactory(FileDataSource.Factory()).createDataSource()
+        val spec = DataSpec.Builder().setUri(Uri.fromFile(file)).build()
+        assertEquals(C.LENGTH_UNSET.toLong(), source.open(spec))
+        val feeder = Thread {
+            Thread.sleep(150)
+            FileOutputStream(file, true).use { it.write(" world".toByteArray()) }
+            Thread.sleep(150)
+            state.markComplete()
+        }
+        feeder.start()
+        val collected = ByteArrayOutputStream()
+        val buffer = ByteArray(16)
+        var timedOut = false
+        val deadline = System.currentTimeMillis() + 5000L
+        while (true) {
+            val read = source.read(buffer, 0, buffer.size)
+            if (read == C.RESULT_END_OF_INPUT) break
+            if (read > 0) collected.write(buffer, 0, read)
+            if (System.currentTimeMillis() > deadline) {
+                timedOut = true
+                break
+            }
+        }
+        source.close()
+        feeder.join(2000)
+        assertTrue("progressive data source did not reach EOF", !timedOut)
+        assertEquals("hello world", collected.toString("UTF-8"))
+    }
+
+    @Test
+    fun growingFlacIsParseableByMedia3Extractor() {
+        val bytes = assetBytes("t16.m4a")
+        val input = object : InputStream() {
+            private val delegate = ByteArrayInputStream(bytes)
+            private var fed = 0
+
+            override fun read(): Int {
+                if (fed >= bytes.size) return -1
+                fed++
+                return delegate.read()
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (len == 0) return 0
+                if (fed >= bytes.size) return -1
+                val n = delegate.read(b, off, minOf(len, 512))
+                if (n > 0) {
+                    fed += n
+                    Thread.sleep(1)
+                }
+                return n
+            }
+        }
+        val outDir = File(outputDir(), "growing_flac_extract").apply { deleteRecursively(); mkdirs() }
+        val extractorDone = CountDownLatch(1)
+        val extractorOpened = CountDownLatch(1)
+        val extractorError = AtomicReference<Throwable?>()
+        val result = newTranscoder().transcodeStreamingPlain(
+            sourceQuality = AudioQualityInfo(
+                codec = "ALAC",
+                sampleRateHz = 44100,
+                bitDepth = 16,
+                channels = 2,
+                isLossless = true,
+            ),
+            input = input,
+            outDir = outDir,
+            outBaseName = "growing",
+            preferredOutput = LosslessOutputFormat.FLAC,
+            expectedDurationMs = 500L,
+            onPlayableReady = { partial ->
+                ProgressiveFileRegistry.register(partial.file)
+                Thread {
+                    var dataSource: DataSource? = null
+                    var queue: SampleQueue? = null
+                    var extractor: FlacExtractor? = null
+                    try {
+                        queue = SampleQueue.createWithoutDrm(DefaultAllocator(true, 64 * 1024))
+                        extractor = FlacExtractor()
+                        val q = queue
+                        extractor.init(object : ExtractorOutput {
+                            override fun track(id: Int, type: Int): TrackOutput = q
+                            override fun endTracks() = Unit
+                            override fun seekMap(seekMap: SeekMap) = Unit
+                        })
+                        extractor.seek(0, 0)
+                        val ds = SonoraDataSourceFactory(FileDataSource.Factory()).createDataSource()
+                        dataSource = ds
+                        ds.open(DataSpec.Builder().setUri(Uri.fromFile(partial.file)).build())
+                        extractorOpened.countDown()
+                        val extractorInput = DefaultExtractorInput(ds, 0, C.LENGTH_UNSET.toLong())
+                        val positionHolder = PositionHolder()
+                        var guard = 0
+                        while (guard++ < 1_000_000) {
+                            val read = extractor.read(extractorInput, positionHolder)
+                            if (read == Extractor.RESULT_END_OF_INPUT) break
+                            if (read == Extractor.RESULT_SEEK) {
+                                throw IllegalStateException("growing FLAC unexpectedly requested a seek")
+                            }
+                        }
+                    } catch (error: Throwable) {
+                        extractorError.set(error)
+                    } finally {
+                        runCatching { dataSource?.close() }
+                        runCatching { extractor?.release() }
+                        runCatching { queue?.release() }
+                        extractorOpened.countDown()
+                        extractorDone.countDown()
+                    }
+                }.start()
+                assertTrue("extractor data source did not open", extractorOpened.await(5, TimeUnit.SECONDS))
+            },
+        )
+        ProgressiveFileRegistry.markComplete(result.file)
+        assertTrue("Media3 extractor did not finish reading growing FLAC", extractorDone.await(10, TimeUnit.SECONDS))
+        extractorError.get()?.let { throw AssertionError("Media3 extractor failed on growing FLAC", it) }
+    }
+
+    @Test
+    fun growingWavIsParseableByMedia3Extractor() {
+        val bytes = assetBytes("t16.m4a")
+        val input = object : InputStream() {
+            private val delegate = ByteArrayInputStream(bytes)
+            private var fed = 0
+
+            override fun read(): Int {
+                if (fed >= bytes.size) return -1
+                fed++
+                return delegate.read()
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (len == 0) return 0
+                if (fed >= bytes.size) return -1
+                val n = delegate.read(b, off, minOf(len, 512))
+                if (n > 0) {
+                    fed += n
+                    Thread.sleep(1)
+                }
+                return n
+            }
+        }
+        val outDir = File(outputDir(), "growing_wav_extract").apply { deleteRecursively(); mkdirs() }
+        val extractorDone = CountDownLatch(1)
+        val extractorOpened = CountDownLatch(1)
+        val extractorError = AtomicReference<Throwable?>()
+        val result = newTranscoder().transcodeStreamingPlain(
+            sourceQuality = AudioQualityInfo(
+                codec = "ALAC",
+                sampleRateHz = 44100,
+                bitDepth = 16,
+                channels = 2,
+                isLossless = true,
+            ),
+            input = input,
+            outDir = outDir,
+            outBaseName = "growing_wav",
+            preferredOutput = LosslessOutputFormat.WAV,
+            expectedDurationMs = 500L,
+            onPlayableReady = { partial ->
+                ProgressiveFileRegistry.register(partial.file)
+                Thread {
+                    var dataSource: DataSource? = null
+                    var queue: SampleQueue? = null
+                    var extractor: WavExtractor? = null
+                    try {
+                        queue = SampleQueue.createWithoutDrm(DefaultAllocator(true, 64 * 1024))
+                        extractor = WavExtractor()
+                        val q = queue
+                        extractor.init(object : ExtractorOutput {
+                            override fun track(id: Int, type: Int): TrackOutput = q
+                            override fun endTracks() = Unit
+                            override fun seekMap(seekMap: SeekMap) = Unit
+                        })
+                        extractor.seek(0, 0)
+                        val ds = SonoraDataSourceFactory(FileDataSource.Factory()).createDataSource()
+                        dataSource = ds
+                        ds.open(DataSpec.Builder().setUri(Uri.fromFile(partial.file)).build())
+                        extractorOpened.countDown()
+                        val extractorInput = DefaultExtractorInput(ds, 0, C.LENGTH_UNSET.toLong())
+                        val positionHolder = PositionHolder()
+                        var guard = 0
+                        while (guard++ < 1_000_000) {
+                            val read = extractor.read(extractorInput, positionHolder)
+                            if (read == Extractor.RESULT_END_OF_INPUT) break
+                            if (read == Extractor.RESULT_SEEK) {
+                                throw IllegalStateException("growing WAV unexpectedly requested a seek")
+                            }
+                        }
+                    } catch (error: Throwable) {
+                        extractorError.set(error)
+                    } finally {
+                        runCatching { dataSource?.close() }
+                        runCatching { extractor?.release() }
+                        runCatching { queue?.release() }
+                        extractorOpened.countDown()
+                        extractorDone.countDown()
+                    }
+                }.start()
+                assertTrue("extractor data source did not open", extractorOpened.await(5, TimeUnit.SECONDS))
+            },
+        )
+        ProgressiveFileRegistry.markComplete(result.file)
+        assertEquals("wav", result.file.extension)
+        assertTrue("Media3 extractor did not finish reading growing WAV", extractorDone.await(10, TimeUnit.SECONDS))
+        extractorError.get()?.let { throw AssertionError("Media3 extractor failed on growing WAV", it) }
     }
 
     @Test

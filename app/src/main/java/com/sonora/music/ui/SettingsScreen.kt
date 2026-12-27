@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -72,12 +74,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -142,6 +149,8 @@ fun SettingsScreen(
     var nativeCodePrompt by remember { mutableStateOf<CompletableDeferred<String?>?>(null) }
     var nativeCodeDialog by remember { mutableStateOf(false) }
     var nativeCode by remember { mutableStateOf("") }
+    var nativeCodeNotice by remember { mutableStateOf<String?>(null) }
+    var nativeResending by remember { mutableStateOf(false) }
 
     if (confirmSignOut) {
         AlertDialog(
@@ -252,7 +261,13 @@ fun SettingsScreen(
                         label = { Text("Apple ID") },
                         singleLine = true,
                         enabled = !nativeBusy,
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Next,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentType = ContentType.Username },
                     )
                     OutlinedTextField(
                         value = nativePassword,
@@ -261,7 +276,13 @@ fun SettingsScreen(
                         singleLine = true,
                         enabled = !nativeBusy,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentType = ContentType.Password },
                     )
                     nativeError?.let { error ->
                         Text(
@@ -296,10 +317,18 @@ fun SettingsScreen(
                                         val deferred = CompletableDeferred<String?>()
                                         withContext(Dispatchers.Main.immediate) {
                                             nativeCode = ""
+                                            nativeCodeNotice = null
+                                            nativeResending = false
                                             nativeCodePrompt = deferred
                                             nativeCodeDialog = true
                                         }
                                         deferred.await()
+                                    },
+                                    onCodeResent = {
+                                        withContext(Dispatchers.Main.immediate) {
+                                            nativeResending = false
+                                            nativeCodeNotice = "New verification code sent — check your trusted devices."
+                                        }
                                     },
                                 )
                                 showNativeLogin = false
@@ -310,6 +339,8 @@ fun SettingsScreen(
                                 nativeError = error.message ?: "Native sign-in failed"
                             } finally {
                                 nativeBusy = false
+                                nativeResending = false
+                                nativeCodeNotice = null
                                 val pending = nativeCodePrompt
                                 nativeCodePrompt = null
                                 nativeCodeDialog = false
@@ -333,11 +364,23 @@ fun SettingsScreen(
     }
 
     if (nativeCodeDialog) {
+        val submitCode = {
+            val pending = nativeCodePrompt
+            nativeCodePrompt = null
+            nativeCodeDialog = false
+            nativeResending = false
+            nativeCodeNotice = null
+            val code = nativeCode
+            nativeCode = ""
+            pending?.complete(code)
+        }
         AlertDialog(
             onDismissRequest = {
                 val pending = nativeCodePrompt
                 nativeCodePrompt = null
                 nativeCodeDialog = false
+                nativeResending = false
+                nativeCodeNotice = null
                 nativeCode = ""
                 if (pending != null && !pending.isCompleted) pending.complete(null)
             },
@@ -350,21 +393,53 @@ fun SettingsScreen(
                         onValueChange = { value -> nativeCode = value.filter { it.isDigit() }.take(6) },
                         label = { Text("6-digit code") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !nativeResending,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { if (nativeCode.length == 6) submitCode() },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentType = ContentType.SmsOtpCode },
                     )
+                    TextButton(
+                        enabled = !nativeResending,
+                        onClick = {
+                            if (!nativeResending) {
+                                nativeResending = true
+                                nativeCodeNotice = "Requesting a new code…"
+                                scope.launch {
+                                    val requested = nativeFairPlay.resendTwoFactorCode()
+                                    if (!requested) {
+                                        nativeResending = false
+                                        nativeCodeNotice = "Couldn't request a new code — cancel and sign in again."
+                                    }
+                                }
+                            }
+                        },
+                    ) {
+                        if (nativeResending) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(if (nativeResending) "Requesting new code…" else "Resend verification code")
+                    }
+                    nativeCodeNotice?.let { notice ->
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = nativeCode.length == 6,
-                    onClick = {
-                        val pending = nativeCodePrompt
-                        nativeCodePrompt = null
-                        nativeCodeDialog = false
-                        val code = nativeCode
-                        nativeCode = ""
-                        pending?.complete(code)
-                    },
+                    enabled = nativeCode.length == 6 && !nativeResending,
+                    onClick = { submitCode() },
                 ) { Text("Verify") }
             },
             dismissButton = {
@@ -372,6 +447,8 @@ fun SettingsScreen(
                     val pending = nativeCodePrompt
                     nativeCodePrompt = null
                     nativeCodeDialog = false
+                    nativeResending = false
+                    nativeCodeNotice = null
                     nativeCode = ""
                     pending?.complete(null)
                 }) { Text("Cancel") }

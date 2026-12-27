@@ -34,6 +34,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +71,7 @@ data class PlaybackUiState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val isLoading: Boolean = false,
+    val loadingProgress: Float? = null,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffle: Boolean = false,
@@ -108,6 +110,10 @@ class PlaybackCoordinator(
     private var loadedFullOnlineKey: String? = null
     private var loadedFullOnlineLossless: Boolean = false
     private var loadedOfflineKey: String? = null
+    private var activeLoadJob: Job? = null
+    private var progressiveJob: Job? = null
+    private var progressiveFailedTrackKey: String? = null
+    private var progressiveFailure: String? = null
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -145,7 +151,11 @@ class PlaybackCoordinator(
             Log.w(TAG, "Player error ${error.errorCodeName}: ${error.message}", error)
             val now = _state.value.nowPlaying
             val activeMediaId = controller?.currentMediaItem?.mediaId
-            if (activeMediaId != null && now != null && activeMediaId != now.track.stableKey) {
+            if (now != null && (
+                    (activeMediaId != null && activeMediaId != now.track.stableKey) ||
+                        (_state.value.isLoading && activeMediaId == null)
+                    )
+            ) {
                 // A stale error from the previous track arrived while the next one was resolving.
                 Log.d(TAG, "Ignoring stale player error for $activeMediaId (now ${now.track.stableKey})")
                 return
@@ -239,7 +249,7 @@ class PlaybackCoordinator(
         _state.update {
             it.copy(queue = tracks, index = index, origin = origin, error = null, notice = null, positionMs = 0L)
         }
-        scope.launch { playIndex(index) }
+        loadIndex(index)
     }
 
     fun playTrack(
@@ -255,7 +265,7 @@ class PlaybackCoordinator(
 
     fun playFromQueue(index: Int) {
         if (index !in _state.value.queue.indices) return
-        scope.launch { playIndex(index) }
+        loadIndex(index)
     }
 
     fun togglePlayPause() {
@@ -265,7 +275,7 @@ class PlaybackCoordinator(
         if (current.isLoading) return
         if (current.nowPlaying == null) {
             if (current.queue.isNotEmpty()) {
-                scope.launch { playIndex(current.index.coerceAtLeast(0)) }
+                loadIndex(current.index.coerceAtLeast(0))
             }
             return
         }
@@ -292,7 +302,7 @@ class PlaybackCoordinator(
         } else {
             return
         }
-        scope.launch { playIndex(nextIndex) }
+        loadIndex(nextIndex)
     }
 
     fun previous() {
@@ -309,7 +319,7 @@ class PlaybackCoordinator(
             current.repeatMode == Player.REPEAT_MODE_ALL -> current.queue.lastIndex
             else -> return
         }
-        scope.launch { playIndex(prevIndex) }
+        loadIndex(prevIndex)
     }
 
     fun seekTo(positionMs: Long) {
@@ -345,11 +355,19 @@ class PlaybackCoordinator(
 
     private suspend fun awaitController(): MediaController = connected.await()
 
-    private suspend fun playIndex(index: Int) {
+    private fun loadIndex(index: Int) {
         val snapshot = _state.value
         if (index !in snapshot.queue.indices) return
         val track = snapshot.queue[index]
-        val myGeneration = ++generation
+        val token = ++generation
+        activeLoadJob?.cancel()
+        activeLoadJob = null
+        stopProgressiveJob()
+        val c = controller
+        if (c != null) {
+            runCatching { c.stop() }
+            runCatching { c.clearMediaItems() }
+        }
         loadedFullOnlineKey = null
         loadedFullOnlineLossless = false
         loadedOfflineKey = null
@@ -358,6 +376,38 @@ class PlaybackCoordinator(
                 index = index,
                 isLoading = true,
                 isBuffering = true,
+                isPlaying = false,
+                loadingProgress = null,
+                error = null,
+                notice = null,
+                positionMs = 0L,
+                durationMs = track.durationMs,
+                nowPlaying = NowPlaying(track, "Preparing…"),
+            )
+        }
+        activeLoadJob = scope.launch { playIndex(index, token) }
+    }
+
+    private fun stopProgressiveJob() {
+        progressiveJob?.cancel()
+        progressiveJob = null
+        progressiveFailedTrackKey = null
+        progressiveFailure = null
+    }
+
+    private suspend fun playIndex(index: Int, myGeneration: Long) {
+        val snapshot = _state.value
+        if (index !in snapshot.queue.indices) return
+        val track = snapshot.queue[index]
+        loadedFullOnlineKey = null
+        loadedFullOnlineLossless = false
+        loadedOfflineKey = null
+        _state.update {
+            it.copy(
+                index = index,
+                isLoading = true,
+                isBuffering = true,
+                loadingProgress = null,
                 error = null,
                 notice = null,
                 positionMs = 0L,
@@ -367,6 +417,8 @@ class PlaybackCoordinator(
         }
         val resolved = try {
             resolve(track)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
         } catch (error: Throwable) {
             if (myGeneration == generation) {
                 _state.update {
@@ -374,6 +426,7 @@ class PlaybackCoordinator(
                         isLoading = false,
                         isBuffering = false,
                         isPlaying = false,
+                        loadingProgress = null,
                         nowPlaying = NowPlaying(track, "Unavailable"),
                         error = friendlyError(error),
                     )
@@ -391,6 +444,7 @@ class PlaybackCoordinator(
                         isLoading = false,
                         isBuffering = false,
                         isPlaying = false,
+                        loadingProgress = null,
                         error = "Playback service unavailable: ${rootMessage(error)}",
                     )
                 }
@@ -407,6 +461,7 @@ class PlaybackCoordinator(
         _state.update {
             it.copy(
                 isLoading = false,
+                loadingProgress = null,
                 nowPlaying = NowPlaying(
                     track = track,
                     sourceLabel = resolved.sourceLabel,
@@ -421,7 +476,8 @@ class PlaybackCoordinator(
 
     private suspend fun fallbackFromLosslessToHigh(track: Track, detail: String) {
         val myGeneration = ++generation
-        _state.update { it.copy(isLoading = true, isBuffering = true, error = null) }
+        stopProgressiveJob()
+        _state.update { it.copy(isLoading = true, isBuffering = true, loadingProgress = null, error = null) }
         val resolved = try {
             resolve(track, ignoreOffline = true, qualityOverride = AudioQuality.HIGH)
         } catch (error: Throwable) {
@@ -482,7 +538,8 @@ class PlaybackCoordinator(
 
     private suspend fun fallbackAfterOfflineError(track: Track, detail: String) {
         val myGeneration = ++generation
-        _state.update { it.copy(isLoading = true, isBuffering = true, error = null) }
+        stopProgressiveJob()
+        _state.update { it.copy(isLoading = true, isBuffering = true, loadingProgress = null, error = null) }
         val resolved = try {
             resolve(track, ignoreOffline = true)
         } catch (error: Throwable) {
@@ -540,7 +597,8 @@ class PlaybackCoordinator(
     private suspend fun fallbackToPreview(track: Track, detail: String) {
         val previewUrl = track.previewUrl ?: return
         val myGeneration = ++generation
-        _state.update { it.copy(isLoading = true, isBuffering = true, error = null) }
+        stopProgressiveJob()
+        _state.update { it.copy(isLoading = true, isBuffering = true, loadingProgress = null, error = null) }
         val item = buildMediaItem(track, Uri.parse(previewUrl))
         val c = try {
             awaitController()
@@ -575,6 +633,15 @@ class PlaybackCoordinator(
     private suspend fun handleEnded() {
         val current = _state.value
         if (current.queue.isEmpty()) return
+        if (progressiveFailedTrackKey != null &&
+            current.nowPlaying?.track?.stableKey == progressiveFailedTrackKey
+        ) {
+            val message = progressiveFailure ?: "Native FairPlay stream ended early"
+            progressiveFailedTrackKey = null
+            progressiveFailure = null
+            _state.update { it.copy(isPlaying = false, isBuffering = false, error = message) }
+            return
+        }
         if (current.repeatMode == Player.REPEAT_MODE_ONE) {
             val c = controller
             if (c != null) {
@@ -589,9 +656,9 @@ class PlaybackCoordinator(
             return
         }
         if (current.index < current.queue.lastIndex) {
-            playIndex(current.index + 1)
+            loadIndex(current.index + 1)
         } else if (current.repeatMode == Player.REPEAT_MODE_ALL) {
-            playIndex(0)
+            loadIndex(0)
         } else {
             _state.update { it.copy(isPlaying = false) }
         }
@@ -692,22 +759,54 @@ class PlaybackCoordinator(
                     val genAtStart = generation
                     val updateProgress: (Float, String) -> Unit = { fraction, stage ->
                         if (generation == genAtStart) {
-                            val percent = (fraction * 100f).toInt().coerceIn(0, 100)
+                            val clamped = fraction.coerceIn(0f, 1f)
+                            val percent = (clamped * 100f).toInt().coerceIn(0, 100)
                             _state.update { current ->
                                 val now = current.nowPlaying
-                                if (now != null && now.track.stableKey == track.stableKey) {
-                                    current.copy(nowPlaying = now.copy(sourceLabel = "$stage $percent%"))
+                                if (current.isLoading && now != null && now.track.stableKey == track.stableKey) {
+                                    current.copy(
+                                        loadingProgress = clamped,
+                                        nowPlaying = now.copy(sourceLabel = "$stage $percent%"),
+                                    )
                                 } else current
                             }
                         }
                     }
+                    val ready = CompletableDeferred<TranscodedAudio?>()
+                    stopProgressiveJob()
+                    val streamJob = scope.launch {
+                        try {
+                            val finalAudio = hls.transcodeOnline(
+                                track = track,
+                                quality = requested,
+                                onProgress = updateProgress,
+                                isCancelled = { generation != genAtStart },
+                                onPlayableReady = { audio ->
+                                    if (generation == genAtStart && !ready.isCompleted) ready.complete(audio)
+                                },
+                            )
+                            if (!ready.isCompleted) ready.complete(finalAudio)
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            if (!ready.isCompleted) ready.completeExceptionally(cancel)
+                        } catch (error: Throwable) {
+                            if (!ready.isCompleted) {
+                                ready.completeExceptionally(error)
+                            } else if (generation == genAtStart) {
+                                val detail = shortReason(error)
+                                progressiveFailedTrackKey = track.stableKey
+                                progressiveFailure = "Native FairPlay stream ended early ($detail)"
+                                _state.update { current ->
+                                    val now = current.nowPlaying
+                                    if (now != null && now.track.stableKey == track.stableKey) {
+                                        current.copy(notice = progressiveFailure)
+                                    } else current
+                                }
+                            }
+                        }
+                    }
+                    progressiveJob = streamJob
                     val transcoded = try {
-                        hls.transcodeOnline(
-                            track = track,
-                            quality = requested,
-                            onProgress = updateProgress,
-                            isCancelled = { generation != genAtStart },
-                        )
+                        ready.await()
                     } catch (cancel: kotlinx.coroutines.CancellationException) {
                         throw cancel
                     } catch (error: Throwable) {

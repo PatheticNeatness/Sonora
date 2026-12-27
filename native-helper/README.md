@@ -15,11 +15,18 @@ The corresponding source tree is bundled in `native-helper/amcore-hiro-go/` (see
 - `cmd/sonora-helper/main.go`
   - Reads `SONORA_APPLE_USERNAME` / `SONORA_APPLE_PASSWORD` from the environment so
     the password never appears in the process command line.
-  - Prints the 2FA prompt with a trailing newline so the app can detect it while
-    reading stderr line by line and write the code to stdin.
+  - Interactive login prints `2FA_PROMPT` on stderr, then reads lines from stdin: a
+    verification code is submitted to Apple; `resend` starts a fresh login attempt
+    to request a new code and prints `2FA_RESENT` on stderr.
 - `cmd/sonora-helper/sdk.go`
-  - Emits `PROGRESS <0-100>` lines on stderr while downloading so Sonora can show
-    download progress.
+  - Emits `PROGRESS <0-100>` lines on stderr while downloading or streaming so
+    Sonora can show progress.
+  - Adds the `stream <id> --quality ... --state ...` command: resolves the native
+    FairPlay ALAC track, prints `META <json>` on stderr, and writes the decrypted
+    fMP4 stream to stdout for progressive on-device transcoding/playback.
+- `download/file.go`
+  - Adds an optional `Writer io.Writer` target to `download.File` so `download.Stream`
+    can send decrypted output to a pipe instead of only a file path.
 - `cmd/sonora-helper/` is a copy of upstream `cmd/amcore/` plus the additions above.
 
 No other upstream files were modified.

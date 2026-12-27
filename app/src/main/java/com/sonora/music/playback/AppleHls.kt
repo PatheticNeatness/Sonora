@@ -13,6 +13,7 @@ import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.Track
 import com.sonora.music.fairplay.NativeFairPlay
+import com.sonora.music.fairplay.NativeFairPlayException
 import com.sonora.music.transcode.EncryptedPart
 import com.sonora.music.transcode.LosslessOutputFormat
 import com.sonora.music.transcode.LosslessTranscoder
@@ -20,6 +21,8 @@ import com.sonora.music.transcode.TranscodeCapabilities
 import com.sonora.music.transcode.WidevineDecryptionSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -31,6 +34,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.URI
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 
 data class HlsVariant(
     val group: String,
@@ -122,6 +126,7 @@ class AppleHlsResolver(
     val nativeFairPlaySignedIn: Boolean get() = nativeFairPlay.isSignedIn
     @Volatile
     private var rejectedAlacSessionHash: Int? = null
+    private val nativeOnlineLocks = ConcurrentHashMap<String, Mutex>()
     private data class VariantResult(
         val playlistUrl: String,
         val playlistBody: String,
@@ -288,8 +293,10 @@ class AppleHlsResolver(
         quality: AudioQuality,
         onProgress: (Float, String) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+        onPlayableReady: ((TranscodedAudio) -> Unit)? = null,
     ): TranscodedAudio? = withContext(Dispatchers.IO) {
         var nativeError: Throwable? = null
+        var nativeReady = false
         if (nativeFairPlay.isSignedIn && TranscodeCapabilities.current().preferredOutput != null) {
             try {
                 return@withContext transcodeNativeOnline(
@@ -297,10 +304,17 @@ class AppleHlsResolver(
                     quality = quality,
                     onProgress = onProgress,
                     isCancelled = isCancelled,
+                    onPlayableReady = onPlayableReady?.let { callback ->
+                        { audio ->
+                            nativeReady = true
+                            callback(audio)
+                        }
+                    },
                 )
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Throwable) {
+                if (nativeReady) throw nativeLosslessFailure(error)
                 nativeError = error
                 Log.w(
                     TAG,
@@ -380,39 +394,105 @@ class AppleHlsResolver(
         quality: AudioQuality,
         onProgress: (Float, String) -> Unit,
         isCancelled: () -> Boolean,
+        onPlayableReady: ((TranscodedAudio) -> Unit)? = null,
     ): TranscodedAudio {
+        // Serialize concurrent streams for the same cache file so a cancelled stream finishes its
+        // cleanup/deletion before a retry starts writing the same output path.
+        val lock = nativeOnlineLocks.computeIfAbsent(transcodeCacheKey(track, quality)) { Mutex() }
+        return lock.withLock {
+            transcodeNativeOnlineLocked(track, quality, onProgress, isCancelled, onPlayableReady)
+        }
+    }
+
+    private suspend fun transcodeNativeOnlineLocked(
+        track: Track,
+        quality: AudioQuality,
+        onProgress: (Float, String) -> Unit,
+        isCancelled: () -> Boolean,
+        onPlayableReady: ((TranscodedAudio) -> Unit)? = null,
+    ): TranscodedAudio = withContext(Dispatchers.IO) {
+        val adamId = track.playableCatalogId ?: throw IOException("Not a catalog track")
+        val caps = TranscodeCapabilities.current()
+        val preferred = caps.preferredOutput
+            ?: throw LosslessLicenseUnavailable("No lossless output format is supported on this device")
         val cacheDir = transcodedCacheDir()
         val key = transcodeCacheKey(track, quality)
-        val workDir = File(
-            context.cacheDir,
-            "transcode_work/native_${key}_${System.currentTimeMillis()}",
-        ).apply {
-            deleteRecursively()
-            mkdirs()
-        }
+        clearTranscodeCacheKey(key)
+        val transcoder = LosslessTranscoder(sessionStore, authManager, http)
+        var progressiveFile: File? = null
+        var registered = false
+        var sourceQuality: AudioQualityInfo? = null
+        var finalResult: com.sonora.music.transcode.TranscodedAudioResult? = null
         try {
-            val staging = File(workDir, "out").apply { mkdirs() }
-            val result = transcodeNative(
-                track = track,
+            onProgress(0f, "Streaming native ALAC")
+            nativeFairPlay.streamAlac(
+                adamId = adamId,
                 quality = quality,
-                outDir = staging,
-                outBaseName = "audio",
-                progressFrom = 0f,
-                progressTo = 1f,
-                onProgress = onProgress,
-                isCancelled = isCancelled,
+                onMetadata = { meta ->
+                    val lossless = meta.codec.contains("alac", ignoreCase = true) ||
+                        meta.actualQuality.equals("lossless", ignoreCase = true) ||
+                        meta.actualQuality.equals("hires", ignoreCase = true)
+                    if (!lossless) {
+                        throw NativeFairPlayException(
+                            "Apple did not deliver ALAC for this track (${meta.codec.ifBlank { meta.actualQuality.ifBlank { "unknown" } }})",
+                        )
+                    }
+                    sourceQuality = AudioQualityInfo(
+                        codec = "ALAC",
+                        bitrateKbps = meta.bitrateKbps,
+                        sampleRateHz = meta.sampleRateHz,
+                        bitDepth = meta.bitDepth,
+                        channels = 2,
+                        isLossless = true,
+                        isHiRes = meta.isHiRes,
+                        group = "native-fairplay",
+                    )
+                },
+                onProgress = { fraction ->
+                    if (!isCancelled()) {
+                        onProgress(fraction.coerceIn(0f, 1f) * 0.35f, "Downloading native ALAC")
+                    }
+                },
+                consume = { input ->
+                    val sq = sourceQuality ?: throw NativeFairPlayException("Missing native ALAC stream metadata")
+                    finalResult = transcoder.transcodeStreamingPlain(
+                        sourceQuality = sq,
+                        input = input,
+                        outDir = cacheDir,
+                        outBaseName = key,
+                        preferredOutput = preferred,
+                        expectedDurationMs = track.durationMs,
+                        onProgress = { fraction, stage ->
+                            if (!isCancelled()) {
+                                onProgress(0.35f + 0.65f * fraction.coerceIn(0f, 1f), stage)
+                            }
+                        },
+                        onPlayableReady = { partial ->
+                            if (onPlayableReady != null) {
+                                ProgressiveFileRegistry.register(partial.file)
+                                registered = true
+                                progressiveFile = partial.file
+                                onPlayableReady(TranscodedAudio(partial.file, partial.quality, null))
+                            }
+                        },
+                        isCancelled = isCancelled,
+                    )
+                },
             )
-            clearTranscodeCacheKey(key)
-            val finalFile = File(cacheDir, "$key.${result.file.extension}")
-            if (!result.file.renameTo(finalFile)) {
-                result.file.copyTo(finalFile, overwrite = true)
-            }
-            val meta = TranscodeCacheMeta(finalFile.name, result.quality, result.fallbackNote)
+            val result = finalResult ?: throw IOException("Native FairPlay stream produced no audio")
+            if (isCancelled()) throw CancellationException("Cancelled")
+            if (registered) ProgressiveFileRegistry.markComplete(result.file)
+            val meta = TranscodeCacheMeta(result.file.name, result.quality, null)
             runCatching { File(cacheDir, "$key.json").writeText(json.encodeToString(meta)) }
             pruneTranscodeCache(cacheDir)
-            return TranscodedAudio(finalFile, result.quality, result.fallbackNote)
-        } finally {
-            runCatching { workDir.deleteRecursively() }
+            return@withContext TranscodedAudio(result.file, result.quality, null)
+        } catch (error: Throwable) {
+            val file = progressiveFile
+            if (file != null) {
+                if (registered) ProgressiveFileRegistry.markFailed(file, error.message)
+                else runCatching { file.delete() }
+            }
+            throw error
         }
     }
 

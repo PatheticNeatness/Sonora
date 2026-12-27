@@ -16,8 +16,8 @@ android {
         applicationId = "com.sonora.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 19
-        versionName = "1.7.0"
+        versionCode = 20
+        versionName = "1.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val githubRepo = (findProperty("sonora.githubRepo") as String?) ?: "PatheticNeatness/Sonora"
         buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
@@ -57,6 +57,32 @@ android {
             keepDebugSymbols += "**/libsonorahelper.so"
         }
     }
+}
+
+val appVersionName = android.defaultConfig.versionName ?: "0"
+val copyDebugApk = tasks.register("copyDebugApkToProjectRoot") {
+    mustRunAfter("assembleDebug")
+    outputs.upToDateWhen { false }
+    doLast {
+        val src = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk").get().asFile
+        if (src.exists()) {
+            src.copyTo(File(rootProject.projectDir, "Sonora-v$appVersionName-debug.apk"), overwrite = true)
+        }
+    }
+}
+val copyReleaseApk = tasks.register("copyReleaseApkToProjectRoot") {
+    mustRunAfter("assembleRelease")
+    outputs.upToDateWhen { false }
+    doLast {
+        val src = layout.buildDirectory.file("outputs/apk/release/app-release.apk").get().asFile
+        if (src.exists()) {
+            src.copyTo(File(rootProject.projectDir, "Sonora-v$appVersionName-release.apk"), overwrite = true)
+        }
+    }
+}
+afterEvaluate {
+    tasks.named("assembleDebug") { finalizedBy(copyDebugApk) }
+    tasks.named("assembleRelease") { finalizedBy(copyReleaseApk) }
 }
 
 dependencies {

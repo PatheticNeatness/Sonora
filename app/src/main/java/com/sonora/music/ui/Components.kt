@@ -782,7 +782,13 @@ fun MiniPlayerBar(
                     )
                     val qualityTag = now.quality?.shortTag()?.takeIf { it.isNotBlank() }
                     Text(
-                        text = if (qualityTag != null) "${now.track.artist} · $qualityTag" else now.track.artist,
+                        text = if (state.isLoading) {
+                            now.sourceLabel
+                        } else if (qualityTag != null) {
+                            "${now.track.artist} · $qualityTag"
+                        } else {
+                            now.track.artist
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -804,7 +810,21 @@ fun MiniPlayerBar(
                 }
             }
             val duration = state.durationMs
-            if (duration > 0) {
+            if (state.isLoading) {
+                val loadingProgress = state.loadingProgress?.coerceIn(0f, 1f)
+                if (loadingProgress != null) {
+                    LinearProgressIndicator(
+                        progress = { loadingProgress },
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        trackColor = Color.Transparent,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        trackColor = Color.Transparent,
+                    )
+                }
+            } else if (duration > 0) {
                 LinearProgressIndicator(
                     progress = { (state.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(2.dp),

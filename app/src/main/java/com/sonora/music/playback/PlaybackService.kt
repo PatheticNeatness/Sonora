@@ -44,7 +44,7 @@ class PlaybackService : MediaSessionService() {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(AppleAuthManager.DESKTOP_UA)
             .setAllowCrossProtocolRedirects(true)
-        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val dataSourceFactory = SonoraDataSourceFactory(DefaultDataSource.Factory(this, httpFactory))
         val baseFactory = DefaultMediaSourceFactory(dataSourceFactory).apply {
             setDrmSessionManagerProvider(
                 DrmSessionManagerProvider { mediaItem ->

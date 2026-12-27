@@ -72,6 +72,8 @@ func parseSDK(name string, args []string) (sdkCommand, error) {
 		fs.StringVar(&c.quality, "quality", "", "preferred audio quality")
 		fs.StringVar(&c.file.Path, "out", "", "output path")
 		fs.BoolVar(&c.file.Overwrite, "overwrite", false, "replace an existing file")
+	case "stream":
+		fs.StringVar(&c.quality, "quality", "lossless", "preferred audio quality")
 	case "replay":
 	default:
 		return c, errUsage
@@ -90,15 +92,18 @@ func parseSDK(name string, args []string) (sdkCommand, error) {
 		if arg != "songs" || c.page.Limit < 1 || c.page.Limit > 100 || c.page.Offset < 0 {
 			return c, errUsage
 		}
-	case "download":
+	case "download", "stream":
 		if !ampapi.IsCatalogID(arg) && !libraryID.MatchString(arg) {
 			return c, amsdk.ErrSongID
 		}
 		if c.quality != "" && !slices.Contains(playback.Qualities, c.quality) {
 			return c, errors.New("expected efficient, high, lossless or hires; use run for a native codec")
 		}
-		if c.file.Path == "" {
+		if name == "download" && c.file.Path == "" {
 			c.file.Path = arg + ".m4a"
+		}
+		if name == "stream" && c.quality == "" {
+			c.quality = "lossless"
 		}
 	}
 	return c, nil
@@ -182,6 +187,72 @@ func (c sdkCommand) download(ctx context.Context, s *amsdk.Session) (download.Re
 		return download.Result{}, err
 	}
 	return s.Download(ctx, req, c.file)
+}
+
+// cmdStream resolves a native/fairplay stream and writes the decrypted fMP4
+// bytes directly to stdout so Sonora can transcode and play incrementally.
+func cmdStream(ctx context.Context, args []string) error {
+	c, err := parseSDK("stream", args)
+	if err != nil {
+		return err
+	}
+	client, err := amsdk.Open(c.config)
+	if err != nil {
+		return sdkError(err)
+	}
+	s, err := client.Session(ctx)
+	if err != nil {
+		_ = client.Close()
+		return sdkError(err)
+	}
+	defer func() {
+		_ = s.Close()
+		_ = client.Close()
+	}()
+	song := amsdk.SongFromID(c.arg)
+	req, err := song.Request(c.quality, playback.QualityPolicy{})
+	if err != nil {
+		return sdkError(err)
+	}
+	st, err := s.Resolve(ctx, req)
+	if err != nil {
+		return sdkError(err)
+	}
+	meta := struct {
+		Codec         string `json:"codec"`
+		ActualQuality string `json:"actualQuality"`
+		SampleRate    int    `json:"sampleRate"`
+		BitDepth      int    `json:"bitDepth"`
+		BitRate       int    `json:"bitRate"`
+	}{st.Codec, st.Quality, st.SampleRate, st.BitDepth, st.BitRate}
+	payload, _ := json.Marshal(meta)
+	fmt.Fprintf(os.Stderr, "META %s\n", payload)
+	lastPct := -1
+	dst := download.File{
+		Writer: os.Stdout,
+		Progress: func(written, total int64) {
+			if total <= 0 {
+				return
+			}
+			pct := int(written * 100 / total)
+			if pct < 0 {
+				pct = 0
+			} else if pct > 100 {
+				pct = 100
+			}
+			if pct != lastPct {
+				lastPct = pct
+				fmt.Fprintf(os.Stderr, "PROGRESS %d\n", pct)
+			}
+		},
+	}
+	if _, err := download.Stream(ctx, s.HTTPClient(), st, dst); err != nil {
+		return sdkError(err)
+	}
+	if lastPct != 100 {
+		fmt.Fprintln(os.Stderr, "PROGRESS 100")
+	}
+	return nil
 }
 
 func writeSongs(enc *json.Encoder, songs []amsdk.Song, err error) error {
