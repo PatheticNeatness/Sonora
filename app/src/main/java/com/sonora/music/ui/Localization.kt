@@ -534,7 +534,7 @@ data class SonoraStrings(
     }
 
     fun pinToTopLabel(pinned: Boolean): String = when (languageCode) {
-        "ru" -> if (pinned) "Открепить" else "Закрепить сверху"
+        "ru" -> if (pinned) "Открепить" else "Закрепить"
         "fr" -> if (pinned) "Désépingler" else "Épingler en haut"
         "ko" -> if (pinned) "상단 고정 해제" else "상단에 고정"
         else -> if (pinned) "Unpin from top" else "Pin to top"
