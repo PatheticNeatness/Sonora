@@ -1,6 +1,7 @@
 package com.sonora.music.download
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
@@ -147,6 +148,32 @@ class DownloadRepository(
     fun offlineFile(entry: OfflineTrack): File? {
         val name = entry.mainFile ?: return null
         return File(File(offlineRoot, entry.dirName), name).takeIf { it.exists() }
+    }
+
+    /** Rewrites legacy ISO-23001-7 key lines (raw KID data URI) into Media3-compatible keys. */
+    suspend fun ensureOfflinePlaylist(entry: OfflineTrack) = withContext(Dispatchers.IO) {
+        val dir = File(offlineRoot, entry.dirName)
+        if (!dir.exists()) return@withContext
+        listOfNotNull(entry.mainFile, entry.introFile).forEach { name ->
+            if (!name.endsWith(".m3u8", ignoreCase = true)) return@forEach
+            val file = File(dir, name)
+            if (!file.isFile) return@forEach
+            val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
+            val normalized = AppleHlsResolver.normalizeLegacyKeys(text)
+            if (normalized != text) {
+                val temp = File(file.parentFile, file.name + ".tmp")
+                runCatching {
+                    temp.writeText(normalized)
+                    if (!temp.renameTo(file)) {
+                        temp.copyTo(file, overwrite = true)
+                        temp.delete()
+                    }
+                }.onFailure {
+                    runCatching { temp.delete() }
+                    Log.w(TAG, "Could not normalize playlist ${file.name} for ${entry.track.stableKey}: ${it.message}")
+                }
+            }
+        }
     }
 
     fun offlineDirFor(trackKey: String): File? {
@@ -524,6 +551,7 @@ class DownloadRepository(
                 quality = progressive.quality.takeIf { it.hasAnyInfo },
                 hasLyrics = hasLyrics,
                 artworkUri = artworkUri,
+                artworkQuality = if (artworkUri != null) OFFLINE_ARTWORK_SIZE else null,
             )
             addOrReplace(entry)
             return
@@ -598,6 +626,7 @@ class DownloadRepository(
             licenseAdamId = prepared.licenseAdamId.takeIf { it.isNotBlank() },
             licenseIsLibrary = prepared.licenseIsLibrary,
             artworkUri = artworkUri,
+            artworkQuality = if (artworkUri != null) OFFLINE_ARTWORK_SIZE else null,
         )
         addOrReplace(entry)
     }
@@ -642,6 +671,7 @@ class DownloadRepository(
             quality = result.quality.takeIf { it.hasAnyInfo },
             hasLyrics = hasLyrics,
             artworkUri = artworkUri,
+            artworkQuality = if (artworkUri != null) OFFLINE_ARTWORK_SIZE else null,
         )
         addOrReplace(entry)
     }
@@ -704,12 +734,13 @@ class DownloadRepository(
             note = note?.let { "Preview clip — $it" } ?: "Preview clip",
             hasLyrics = hasLyrics,
             artworkUri = artworkUri,
+            artworkQuality = if (artworkUri != null) OFFLINE_ARTWORK_SIZE else null,
         )
         addOrReplace(entry)
     }
 
     private suspend fun acquireOfflineLicense(adamId: String, pssh: String, isLibrary: Boolean): String {
-        val psshBytes = AppleHlsResolver.decodePsshBytes(pssh)
+        val psshBytes = AppleHlsResolver.widevineInitData(pssh)
             ?: throw IOException("Invalid PSSH in playlist")
         val callback = AppleWidevineDrmCallback(sessionStore, authManager, adamId, pssh, isLibrary, http)
         val schemeData = DrmInitData.SchemeData(C.WIDEVINE_UUID, MimeTypes.VIDEO_MP4, psshBytes)
@@ -793,56 +824,80 @@ class DownloadRepository(
         val entry = readyFor(trackKey) ?: throw IOException("This song is not saved offline")
         val dir = File(offlineRoot, entry.dirName)
         if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not open the offline folder")
-        val (bytes, extension) = fetchArtworkBytes(artworkUrl, 600)
-        val target = saveArtworkBytes(dir, bytes, extension)
+        val (bytes, extension) = fetchArtworkBytes(artworkUrl, OFFLINE_ARTWORK_SIZE)
+        val target = saveArtworkBytes(dir, bytes, extension, "cover_$OFFLINE_ARTWORK_SIZE")
         val localUri = Uri.fromFile(target).toString()
         val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        addOrReplace(entry.copy(artworkUri = localUri, bytes = totalBytes))
+        addOrReplace(entry.copy(artworkUri = localUri, artworkQuality = OFFLINE_ARTWORK_SIZE, bytes = totalBytes))
         localUri
     }
 
-    /** Backfills local covers for older downloads that only stored a remote artwork URL. */
+    /**
+     * Backfills missing local covers and upgrades older 600px covers to a resolution that stays
+     * sharp in the fullscreen player.
+     */
     private suspend fun migrateExistingArtwork() {
         val pending = _downloads.value.filter { entry ->
-            entry.artworkUri.isNullOrBlank() &&
-                !entry.track.artworkUrl.isNullOrBlank() &&
-                entry.track.artworkUrl?.let {
-                    !it.startsWith("file:", ignoreCase = true) && !it.startsWith("content:", ignoreCase = true)
-                } == true
+            entry.artworkQuality != OFFLINE_ARTWORK_SIZE && isRemoteArtworkUrl(entry.track.artworkUrl)
         }
         if (pending.isEmpty()) return
-        for (batch in pending.chunked(8)) {
+        for (batch in pending.chunked(6)) {
             if (!NetworkState.isOnline(appContext)) break
             val updates = coroutineScope {
                 batch.map { entry ->
                     async(Dispatchers.IO) {
-                        val dir = File(offlineRoot, entry.dirName)
-                        if (!dir.exists()) return@async null
-                        val localUri = cacheOfflineArtwork(entry.track, dir) ?: return@async null
+                        val localUri = migrateArtworkEntry(entry) ?: return@async null
                         entry.track.stableKey to localUri
                     }
                 }.awaitAll().filterNotNull().toMap()
             }
             if (updates.isEmpty()) continue
             synchronized(lock) {
-                var changed = false
                 val next = _downloads.value.map { entry ->
-                    val localUri = updates[entry.track.stableKey]
-                    if (localUri != null && entry.artworkUri.isNullOrBlank()) {
-                        changed = true
-                        val dir = File(offlineRoot, entry.dirName)
-                        val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                        entry.copy(artworkUri = localUri, bytes = totalBytes)
-                    } else {
-                        entry
-                    }
+                    val localUri = updates[entry.track.stableKey] ?: return@map entry
+                    val dir = File(offlineRoot, entry.dirName)
+                    val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                    entry.copy(
+                        artworkUri = localUri,
+                        artworkQuality = OFFLINE_ARTWORK_SIZE,
+                        bytes = totalBytes,
+                    )
                 }
-                if (changed) {
-                    _downloads.value = next
-                    persistLocked()
-                }
+                _downloads.value = next
+                persistLocked()
             }
         }
+    }
+
+    private fun isRemoteArtworkUrl(url: String?): Boolean {
+        val value = url?.trim().orEmpty()
+        if (value.isBlank()) return false
+        if (value.startsWith("file:", ignoreCase = true) || value.startsWith("content:", ignoreCase = true)) return false
+        return true
+    }
+
+    private fun localArtworkFile(uri: String?): File? {
+        if (uri.isNullOrBlank()) return null
+        val parsed = runCatching { Uri.parse(uri) }.getOrNull() ?: return null
+        if (!parsed.scheme.equals("file", ignoreCase = true)) return null
+        return parsed.path?.let { File(it) }
+    }
+
+    private suspend fun migrateArtworkEntry(entry: OfflineTrack): String? {
+        val dir = File(offlineRoot, entry.dirName)
+        if (!dir.exists()) return null
+        val existing = entry.artworkUri
+        if (!existing.isNullOrBlank()) {
+            if (existing.startsWith("content:", ignoreCase = true)) return existing
+            val local = localArtworkFile(existing)
+            if (local != null && local.isFile) {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                runCatching { BitmapFactory.decodeFile(local.absolutePath, opts) }
+                val maxDim = maxOf(opts.outWidth, opts.outHeight)
+                if (maxDim >= 1000) return existing
+            }
+        }
+        return cacheOfflineArtwork(entry.track, dir)
     }
 
     private suspend fun cacheOfflineArtwork(track: Track, dir: File): String? {
@@ -852,8 +907,8 @@ class DownloadRepository(
             return raw
         }
         return try {
-            val (bytes, extension) = fetchArtworkBytes(raw, 600)
-            val target = saveArtworkBytes(dir, bytes, extension)
+            val (bytes, extension) = fetchArtworkBytes(raw, OFFLINE_ARTWORK_SIZE)
+            val target = saveArtworkBytes(dir, bytes, extension, "cover_$OFFLINE_ARTWORK_SIZE")
             Uri.fromFile(target).toString()
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
@@ -889,13 +944,19 @@ class DownloadRepository(
         }
     }
 
-    private fun saveArtworkBytes(dir: File, bytes: ByteArray, extension: String): File {
+    private fun saveArtworkBytes(
+        dir: File,
+        bytes: ByteArray,
+        extension: String,
+        stem: String = "cover",
+    ): File {
         dir.mkdirs()
-        val target = File(dir, "cover.$extension")
-        val temp = File(dir, "cover.$extension.tmp")
+        val target = File(dir, "$stem.$extension")
+        val temp = File(dir, "$stem.$extension.tmp")
         temp.writeBytes(bytes)
         dir.listFiles()?.forEach { file ->
-            if (file.isFile && file.name.startsWith("cover.") && file != target && file != temp) {
+            val coverFile = file.name.startsWith("cover.") || file.name.startsWith("cover_")
+            if (file.isFile && coverFile && file != target && file != temp) {
                 runCatching { file.delete() }
             }
         }
@@ -956,5 +1017,6 @@ class DownloadRepository(
 
     companion object {
         private const val TAG = "SonoraDownload"
+        const val OFFLINE_ARTWORK_SIZE = 1200
     }
 }

@@ -42,6 +42,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.URI
+import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -448,11 +449,10 @@ class AppleHlsResolver(
         val kids = widevineKeyUris(rewritten).mapNotNull { widevineKeyId(it) }
         val patched = patchInitSegment(rewritten, kids, File(workDir, "init.mp4"))
         val split = splitAtSecondKeyBlock(patched)
-        val mainFile = File(workDir, "main.m3u8").apply { writeText(split.main) }
-        val introFile = split.intro?.let { File(workDir, "intro.m3u8").apply { writeText(it) } }
-
         val mainPssh = widevinePssh(split.main) ?: variant.pssh
         val introPssh = split.intro?.let { widevinePssh(it) }
+        val mainFile = File(workDir, "main.m3u8").apply { writeText(normalizeLegacyKeys(split.main)) }
+        val introFile = split.intro?.let { File(workDir, "intro.m3u8").apply { writeText(normalizeLegacyKeys(it)) } }
         PreparedFullStream(
             mainUri = Uri.fromFile(mainFile),
             introUri = introFile?.let { Uri.fromFile(it) },
@@ -1280,8 +1280,8 @@ class AppleHlsResolver(
         }
 
         // Intro and main are separate playlists, so their segment files must never share names.
-        val mainFile = localize(split.main, "main.m3u8", "main")
-        val introFile = split.intro?.let { localize(it, "intro.m3u8", "intro") }
+        val mainFile = localize(normalizeLegacyKeys(split.main), "main.m3u8", "main")
+        val introFile = split.intro?.let { localize(normalizeLegacyKeys(it), "intro.m3u8", "intro") }
         val mainPssh = widevinePssh(split.main) ?: variant.pssh
         val introPssh = split.intro?.let { widevinePssh(it) }
 
@@ -1820,8 +1820,90 @@ class AppleHlsResolver(
             return decodeBase64Loose(base64)
         }
 
+        private val WIDEVINE_SYSTEM_ID = byteArrayOf(
+            0xed.toByte(), 0xef.toByte(), 0x8b.toByte(), 0xa9.toByte(),
+            0x79, 0xd6.toByte(), 0x4a, 0xce.toByte(),
+            0xa3.toByte(), 0xc8.toByte(), 0x27, 0xdc.toByte(),
+            0xd5.toByte(), 0x1d, 0x21, 0xed.toByte(),
+        )
+
+        /** Wraps a raw 16-byte content KID into a version-0 Widevine PSSH box. */
+        fun widevinePsshBoxFromKid(kid: ByteArray): ByteArray? {
+            if (kid.size != 16) return null
+            val psshDataSize = 2 + kid.size
+            val boxSize = 32 + psshDataSize
+            return ByteBuffer.allocate(boxSize).apply {
+                putInt(boxSize)
+                put("pssh".toByteArray(Charsets.US_ASCII))
+                putInt(0)
+                put(WIDEVINE_SYSTEM_ID)
+                putInt(psshDataSize)
+                put(0x12.toByte())
+                put(0x10.toByte())
+                put(kid)
+            }.array()
+        }
+
+        /** Bytes passed to MediaDrm SchemeData: wraps Apple's legacy KID-only data URI.
+         *  The original URI is kept untouched for Apple's license request "uri" field. */
+        fun widevineInitData(psshUri: String): ByteArray? {
+            val bytes = decodePsshBytes(psshUri) ?: return null
+            return if (bytes.size == 16) widevinePsshBoxFromKid(bytes) else bytes
+        }
+
+        /**
+         * Apple's legacy webPlayback AAC playlists use `METHOD=ISO-23001-7` with a raw KID in
+         * `URI="data:;base64,..."`, which Media3's HlsPlaylistParser cannot parse. Rewrite those
+         * lines to SAMPLE-AES-CTR + a real Widevine PSSH box generated from the same KID.
+         * Equivalent Media3-compatible lines are left unchanged, so this is idempotent.
+         */
+        fun normalizeLegacyKeys(content: String): String {
+            if (!content.contains("METHOD=ISO-23001-7", ignoreCase = true)) return content
+            val separator = if (content.contains("\r\n")) "\r\n" else "\n"
+            val endsWithNewline = content.endsWith("\n")
+            var lines = content.split("\r\n", "\n")
+            if (endsWithNewline && lines.isNotEmpty() && lines.last().isEmpty()) lines = lines.dropLast(1)
+            val out = StringBuilder(content.length + 128)
+            lines.forEachIndexed { index, line ->
+                if (index > 0) out.append(separator)
+                out.append(normalizeLegacyKeyLine(line))
+            }
+            if (endsWithNewline) out.append(separator)
+            return out.toString()
+        }
+
+        private fun normalizeLegacyKeyLine(line: String): String {
+            if (!line.startsWith("#EXT-X-KEY:")) return line
+            val attrs = parseAttributeList(line.substringAfter("#EXT-X-KEY:"))
+            if (!attrs["METHOD"].equals("ISO-23001-7", ignoreCase = true)) return line
+            val uri = attrs["URI"]?.takeIf { it.isNotBlank() } ?: return line
+            val payload = if (uri.contains("base64,", ignoreCase = true)) {
+                uri.substringAfter("base64,", uri)
+            } else {
+                uri
+            }
+            val decoded = decodeBase64Loose(payload) ?: return line
+            val psshBox = when {
+                decoded.size == 16 -> widevinePsshBoxFromKid(decoded)
+                isPsshBox(decoded) -> decoded
+                else -> null
+            } ?: return line
+            val psshUri = "data:text/plain;base64," + Base64.getEncoder().encodeToString(psshBox)
+            val iv = attrs["IV"]?.takeIf { it.isNotBlank() }
+            return buildString {
+                append("#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"").append(psshUri)
+                append("\",KEYFORMAT=\"").append(WIDEVINE_KEY_FORMAT).append("\",KEYFORMATVERSIONS=\"1\"")
+                if (iv != null) append(",IV=\"").append(iv).append("\"")
+            }
+        }
+
+        private fun isPsshBox(bytes: ByteArray): Boolean =
+            bytes.size >= 32 && bytes[4] == 'p'.code.toByte() && bytes[5] == 's'.code.toByte() &&
+                bytes[6] == 's'.code.toByte() && bytes[7] == 'h'.code.toByte()
+
         fun widevineKeyId(psshUri: String): ByteArray? {
             val box = decodePsshBytes(psshUri) ?: return null
+            if (box.size == 16) return box
             if (box.size < 28) return null
             var i = 28
             while (i + 18 <= box.size) {

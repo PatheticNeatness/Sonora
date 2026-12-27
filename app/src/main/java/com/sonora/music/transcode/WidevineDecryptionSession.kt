@@ -49,7 +49,7 @@ class WidevineDecryptionSession private constructor(
             authManager: AppleAuthManager,
             http: OkHttpClient,
         ): WidevineDecryptionSession {
-            val psshBytes = AppleHlsResolver.decodePsshBytes(pssh)
+            val psshBytes = AppleHlsResolver.widevineInitData(pssh)
                 ?: throw IOException("Invalid Widevine PSSH in playlist")
             val drm = WidevineMediaDrm(C.WIDEVINE_UUID)
             val callback = AppleWidevineDrmCallback(sessionStore, authManager, adamId, pssh, isLibrary, http)

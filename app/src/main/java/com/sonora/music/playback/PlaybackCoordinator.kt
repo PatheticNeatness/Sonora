@@ -726,6 +726,7 @@ class PlaybackCoordinator(
         var savedPreviewFile: java.io.File? = null
         val offline = if (ignoreOffline) null else downloads.readyFor(track.stableKey)
         if (offline != null) {
+            downloads.ensureOfflinePlaylist(offline)
             val file = downloads.offlineFile(offline)
             if (file != null) {
                 if (offline.kind == OfflineKind.PREVIEW) {

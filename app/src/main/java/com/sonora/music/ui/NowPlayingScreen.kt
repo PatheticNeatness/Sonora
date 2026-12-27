@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
@@ -166,7 +168,9 @@ fun NowPlayingScreen(
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 110.dp.toPx() }
     val dismissFlingVelocityPx = with(density) { 700.dp.toPx() }
+    val minimumVisiblePx = with(density) { 96.dp.toPx() }
     var dismissDragOffset by remember { mutableFloatStateOf(0f) }
+    var pointerDown by remember { mutableStateOf(false) }
     var playerHeightPx by remember { mutableFloatStateOf(1f) }
     val dragShape = remember { RoundedCornerShape(28.dp) }
     val currentOnBack by rememberUpdatedState(onBack)
@@ -204,7 +208,7 @@ fun NowPlayingScreen(
                 source: NestedScrollSource,
             ): Offset {
                 if (showLyrics || available.y <= 0f) return Offset.Zero
-                val maxOffset = playerHeightPx.coerceAtLeast(1f)
+                val maxOffset = (playerHeightPx - minimumVisiblePx).coerceAtLeast(1f)
                 val next = (dismissDragOffset + available.y).coerceAtMost(maxOffset)
                 val consumedDy = next - dismissDragOffset
                 dismissDragOffset = next
@@ -228,6 +232,35 @@ fun NowPlayingScreen(
                     }
                 }
                 return available
+            }
+        }
+    }
+
+    LaunchedEffect(showLyrics) {
+        if (showLyrics) dismissDragOffset = 0f
+    }
+
+    // Safety net for canceled or interrupted drags: never leave the player translated offscreen
+    // while it is still logically open and blocking touches underneath.
+    LaunchedEffect(pointerDown) {
+        if (!pointerDown && dismissDragOffset > 0f) {
+            delay(140)
+            val pending = dismissDragOffset
+            if (pending > 0f) {
+                if (pending >= dismissThresholdPx) {
+                    currentOnBack()
+                } else {
+                    animate(
+                        initialValue = pending,
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) { value, _ ->
+                        dismissDragOffset = value
+                    }
+                }
             }
         }
     }
@@ -360,6 +393,15 @@ fun NowPlayingScreen(
             .fillMaxSize()
             .onSizeChanged { playerHeightPx = it.height.coerceAtLeast(1).toFloat() }
             .nestedScroll(dismissNestedScroll)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pressed = event.changes.any { it.pressed }
+                        if (pointerDown != pressed) pointerDown = pressed
+                    }
+                }
+            }
             .graphicsLayer {
                 val dragProgress = (dismissDragOffset / playerHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                 translationY = dismissDragOffset

@@ -206,12 +206,16 @@ private fun PillNavButton(
  * underneath. While covered it is also hidden from accessibility traversal.
  */
 @Composable
-private fun ScreenLayer(covered: Boolean = false, content: @Composable () -> Unit) {
+private fun ScreenLayer(
+    covered: Boolean = false,
+    interactive: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)
-            .pointerInput(Unit) { detectTapGestures { } },
+            .then(if (interactive) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier),
     ) {
         content()
     }
@@ -518,7 +522,9 @@ fun SonoraRoot() {
                 enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn(),
                 exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(),
             ) {
-                ScreenLayer {
+                // Once Now Playing starts its exit transition, stop swallowing touches and
+                // hide its semantics so a rapid minimize never traps input behind the layer.
+                ScreenLayer(covered = !nowPlayingOpen, interactive = nowPlayingOpen) {
                     key(nowPlayingPresentation) {
                         NowPlayingScreen(
                             playback = container.playback,

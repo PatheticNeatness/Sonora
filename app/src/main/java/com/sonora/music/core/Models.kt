@@ -426,6 +426,8 @@ data class OfflineTrack(
     val licenseIsLibrary: Boolean? = null,
     /** Cached local artwork URI (file://...) stored alongside the downloaded audio. */
     val artworkUri: String? = null,
+    /** Target pixel size used when the cached cover was fetched; null for older 600px covers. */
+    val artworkQuality: Int? = null,
 ) {
     /** Artwork shown for this offline entry: local cached/custom cover when present, else remote. */
     val displayArtworkUrl: String?

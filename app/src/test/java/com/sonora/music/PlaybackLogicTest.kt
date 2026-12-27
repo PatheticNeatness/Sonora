@@ -127,6 +127,52 @@ class PlaybackLogicTest {
     }
 
     @Test
+    fun legacyIso230017KeyIsNormalizedForMedia3AndKeepsRawKidForAppleLicense() {
+        val kidB64 = "AAAAAAxa75oAHcBGjoHYPg=="
+        val kidHex = "000000000c5aef9a001dc0468e81d83e"
+        val legacy = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:10
+            #EXT-X-VERSION:7
+            #EXT-X-KEY:METHOD=ISO-23001-7,URI="data:;base64,$kidB64"
+            #EXT-X-MAP:URI="init.mp4"
+            #EXTINF:9.98,
+            main_0000.m4s
+            #EXT-X-ENDLIST
+        """.trimIndent() + "\n"
+
+        assertEquals("data:;base64,$kidB64", AppleHlsResolver.widevinePssh(legacy))
+        assertArrayEquals(
+            hex(kidHex),
+            AppleHlsResolver.widevineKeyId("data:;base64,$kidB64"),
+        )
+
+        val normalized = AppleHlsResolver.normalizeLegacyKeys(legacy)
+        assertFalse(normalized.contains("ISO-23001-7"))
+        assertTrue(normalized.contains("METHOD=SAMPLE-AES-CTR"))
+        assertTrue(normalized.contains("KEYFORMAT=\"${AppleHlsResolver.WIDEVINE_KEY_FORMAT}\""))
+        assertTrue(normalized.contains("#EXT-X-MAP:URI=\"init.mp4\""))
+        val psshUri = AppleHlsResolver.widevineKeyUris(normalized).single()
+        assertTrue(psshUri.startsWith("data:text/plain;base64,"))
+        val box = AppleHlsResolver.widevineInitData(psshUri)
+        assertNotNull(box)
+        assertEquals(50, box!!.size)
+        assertEquals("pssh", String(box, 4, 4, Charsets.US_ASCII))
+        assertArrayEquals(hex(kidHex), AppleHlsResolver.widevineKeyId(psshUri))
+        assertEquals(normalized, AppleHlsResolver.normalizeLegacyKeys(normalized))
+
+        // Legacy KID-only license URI is wrapped into a Widevine PSSH box for MediaDrm.
+        val wrapped = AppleHlsResolver.widevineInitData("data:;base64,$kidB64")
+        assertNotNull(wrapped)
+        assertEquals(50, wrapped!!.size)
+        assertArrayEquals(hex(kidHex), AppleHlsResolver.widevineKeyId("data:text/plain;base64," + java.util.Base64.getEncoder().encodeToString(wrapped)))
+        assertArrayEquals(
+            AppleHlsResolver.decodePsshBytes(contentPssh),
+            AppleHlsResolver.widevineInitData(contentPssh),
+        )
+    }
+
+    @Test
     fun singleKeyPlaylistUsesItsOnlyKey() {
         val single = buildString {
             appendLine("#EXTM3U")
