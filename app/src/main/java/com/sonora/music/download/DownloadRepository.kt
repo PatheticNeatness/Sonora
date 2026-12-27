@@ -825,7 +825,10 @@ class DownloadRepository(
         val dir = File(offlineRoot, entry.dirName)
         if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not open the offline folder")
         val (bytes, extension) = fetchArtworkBytes(artworkUrl, OFFLINE_ARTWORK_SIZE)
-        val target = saveArtworkBytes(dir, bytes, extension, "cover_$OFFLINE_ARTWORK_SIZE")
+        // Use a timestamped stem so Coil, Artwork, and ArtworkBackdrop's paletteCache immediately
+        // recognize the replaced cover as a new URI while saveArtworkBytes cleans up the old file.
+        val stem = "cover_${OFFLINE_ARTWORK_SIZE}_${System.currentTimeMillis()}"
+        val target = saveArtworkBytes(dir, bytes, extension, stem)
         val localUri = Uri.fromFile(target).toString()
         val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         addOrReplace(entry.copy(artworkUri = localUri, artworkQuality = OFFLINE_ARTWORK_SIZE, bytes = totalBytes))
@@ -884,8 +887,9 @@ class DownloadRepository(
     }
 
     private suspend fun migrateArtworkEntry(entry: OfflineTrack): String? {
+        val key = entry.track.stableKey
         val dir = File(offlineRoot, entry.dirName)
-        if (!dir.exists()) return null
+        if (!dir.exists() || readyFor(key) == null) return null
         val existing = entry.artworkUri
         if (!existing.isNullOrBlank()) {
             if (existing.startsWith("content:", ignoreCase = true)) return existing
@@ -897,7 +901,25 @@ class DownloadRepository(
                 if (maxDim >= 1000) return existing
             }
         }
-        return cacheOfflineArtwork(entry.track, dir)
+        val raw = entry.track.artworkUrl?.trim().orEmpty()
+        if (raw.isBlank() || !isRemoteArtworkUrl(raw)) return null
+        val (bytes, extension) = try {
+            fetchArtworkBytes(raw, OFFLINE_ARTWORK_SIZE)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (error: Throwable) {
+            Log.w(TAG, "Could not migrate artwork for $key: ${error.message}")
+            return null
+        }
+        // Hold [lock] across the existence check and write so deleting the download mid-fetch
+        // can never resurrect an orphaned folder on disk.
+        return synchronized(lock) {
+            val current = _downloads.value.firstOrNull { it.track.stableKey == key } ?: return@synchronized null
+            val currentDir = File(offlineRoot, current.dirName)
+            if (!currentDir.exists()) return@synchronized null
+            val target = saveArtworkBytes(currentDir, bytes, extension, "cover_$OFFLINE_ARTWORK_SIZE")
+            Uri.fromFile(target).toString()
+        }
     }
 
     private suspend fun cacheOfflineArtwork(track: Track, dir: File): String? {

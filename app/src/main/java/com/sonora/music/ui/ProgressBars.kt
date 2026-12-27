@@ -41,20 +41,22 @@ fun ProgressBarVisual(
     modifier: Modifier = Modifier,
 ) {
     val safeFraction = fraction.coerceIn(0f, 1f)
-    val waveAmplitude by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-        label = "progressWaveAmplitude",
-    )
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         when (style) {
-            PlayerProgressBarStyle.WAVY -> LinearWavyProgressIndicator(
-                progress = { safeFraction },
-                modifier = Modifier.fillMaxWidth(),
-                color = activeColor,
-                trackColor = trackColor,
-                amplitude = { waveAmplitude },
-            )
+            PlayerProgressBarStyle.WAVY -> {
+                val waveAmplitude by animateFloatAsState(
+                    targetValue = if (isPlaying) 1f else 0f,
+                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                    label = "progressWaveAmplitude",
+                )
+                LinearWavyProgressIndicator(
+                    progress = { safeFraction },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = activeColor,
+                    trackColor = trackColor,
+                    amplitude = { waveAmplitude },
+                )
+            }
             PlayerProgressBarStyle.LINEAR -> LinearProgressIndicator(
                 progress = { safeFraction },
                 modifier = Modifier.fillMaxWidth(),

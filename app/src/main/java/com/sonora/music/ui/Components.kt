@@ -104,6 +104,7 @@ import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
 import com.sonora.music.core.formatDuration
+import com.sonora.music.data.artworkIdentity
 import com.sonora.music.download.DownloadProgress
 import com.sonora.music.download.DownloadStatus
 import com.sonora.music.playback.NowPlaying
@@ -281,11 +282,11 @@ fun Artwork(
             modifier = Modifier.size(iconSize),
         )
         val resolved = artworkAt(url, sizePx)
+        val identity = remember(url) { artworkIdentity(url) }
         var useFallback by remember(resolved) { mutableStateOf(false) }
-        var retainedPainter by remember { mutableStateOf<Painter?>(null) }
-        LaunchedEffect(resolved) {
-            if (resolved.isNullOrBlank()) retainedPainter = null
-        }
+        // Key retainedPainter by stable artwork identity so recycled LazyColumn rows or track
+        // skips never show a previous song's cover while the new cover is loading.
+        var retainedPainter by remember(identity) { mutableStateOf<Painter?>(null) }
         if (!resolved.isNullOrBlank()) {
             val model = if (useFallback) artworkFallbackUrl(resolved) else resolved
             val painter = rememberAsyncImagePainter(
@@ -299,19 +300,22 @@ fun Artwork(
                 },
             )
             val imageState by painter.state.collectAsState()
+            val isLoaded = imageState is AsyncImagePainter.State.Success
             LaunchedEffect(imageState) {
                 val success = imageState as? AsyncImagePainter.State.Success
                 if (success != null) retainedPainter = success.painter
             }
-            // Keep showing the last successfully loaded cover while a refreshed/fallback URL
-            // resolves so periodic verification never blanks artwork to the gray placeholder.
-            retainedPainter?.let { retained ->
-                Image(
-                    painter = retained,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
-                )
+            // Only paint the retained cover while the refreshed/fallback URL is still resolving,
+            // avoiding double overdraw once the current painter has loaded.
+            if (!isLoaded) {
+                retainedPainter?.let { retained ->
+                    Image(
+                        painter = retained,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
             }
             Image(
                 painter = painter,

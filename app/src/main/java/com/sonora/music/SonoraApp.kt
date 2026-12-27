@@ -55,9 +55,11 @@ class SonoraApp : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
+        // Store decoded/fetched artwork under persistent filesDir instead of cacheDir so
+        // successfully downloaded high-res fullscreen covers are not evicted by OS cache cleanup.
         val diskCache = DiskCache.Builder()
-            .directory(File(context.cacheDir, "image_cache").absolutePath.toPath())
-            .maxSizeBytes(256L * 1024L * 1024L)
+            .directory(File(context.filesDir, "image_cache").absolutePath.toPath())
+            .maxSizeBytes(512L * 1024L * 1024L)
             .build()
         return ImageLoader.Builder(context)
             .diskCache(diskCache)

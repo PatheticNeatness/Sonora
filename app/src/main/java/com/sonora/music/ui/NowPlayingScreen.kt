@@ -140,6 +140,7 @@ import com.sonora.music.lyrics.LyricsRepository
 import com.sonora.music.lyrics.SongLyrics
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -170,10 +171,40 @@ fun NowPlayingScreen(
     val dismissFlingVelocityPx = with(density) { 700.dp.toPx() }
     val minimumVisiblePx = with(density) { 96.dp.toPx() }
     var dismissDragOffset by remember { mutableFloatStateOf(0f) }
-    var pointerDown by remember { mutableStateOf(false) }
     var playerHeightPx by remember { mutableFloatStateOf(1f) }
     val dragShape = remember { RoundedCornerShape(28.dp) }
     val currentOnBack by rememberUpdatedState(onBack)
+    val dismissState = remember {
+        object {
+            var settleJob: Job? = null
+            var dismissed = false
+        }
+    }
+    fun cancelDismissSettle() {
+        dismissState.settleJob?.cancel()
+        dismissState.settleJob = null
+    }
+    fun triggerDismissSettle(velocityY: Float = 0f) {
+        if (dismissState.dismissed) return
+        cancelDismissSettle()
+        if (dismissDragOffset >= dismissThresholdPx || velocityY >= dismissFlingVelocityPx) {
+            dismissState.dismissed = true
+            currentOnBack()
+            return
+        }
+        dismissState.settleJob = scope.launch {
+            animate(
+                initialValue = dismissDragOffset,
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            ) { value, _ ->
+                dismissDragOffset = value
+            }
+        }
+    }
     var showMenu by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showAboutSong by remember { mutableStateOf(false) }
@@ -194,6 +225,7 @@ fun NowPlayingScreen(
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (showLyrics || dismissDragOffset <= 0f) return Offset.Zero
                 if (available.y < 0f) {
+                    cancelDismissSettle()
                     val next = (dismissDragOffset + available.y).coerceAtLeast(0f)
                     val consumed = next - dismissDragOffset
                     dismissDragOffset = next
@@ -208,6 +240,7 @@ fun NowPlayingScreen(
                 source: NestedScrollSource,
             ): Offset {
                 if (showLyrics || available.y <= 0f) return Offset.Zero
+                cancelDismissSettle()
                 val maxOffset = (playerHeightPx - minimumVisiblePx).coerceAtLeast(1f)
                 val next = (dismissDragOffset + available.y).coerceAtMost(maxOffset)
                 val consumedDy = next - dismissDragOffset
@@ -217,57 +250,25 @@ fun NowPlayingScreen(
 
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (showLyrics || dismissDragOffset <= 0f) return Velocity.Zero
-                if (dismissDragOffset >= dismissThresholdPx || available.y >= dismissFlingVelocityPx) {
-                    currentOnBack()
-                } else {
-                    animate(
-                        initialValue = dismissDragOffset,
-                        targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    ) { value, _ ->
-                        dismissDragOffset = value
-                    }
-                }
+                triggerDismissSettle(available.y)
                 return available
             }
         }
     }
 
     LaunchedEffect(showLyrics) {
-        if (showLyrics) dismissDragOffset = 0f
-    }
-
-    // Safety net for canceled or interrupted drags: never leave the player translated offscreen
-    // while it is still logically open and blocking touches underneath.
-    LaunchedEffect(pointerDown) {
-        if (!pointerDown && dismissDragOffset > 0f) {
-            delay(140)
-            val pending = dismissDragOffset
-            if (pending > 0f) {
-                if (pending >= dismissThresholdPx) {
-                    currentOnBack()
-                } else {
-                    animate(
-                        initialValue = pending,
-                        targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    ) { value, _ ->
-                        dismissDragOffset = value
-                    }
-                }
-            }
+        if (showLyrics) {
+            cancelDismissSettle()
+            dismissDragOffset = 0f
         }
     }
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val useArtworkBg = artworkBackground && now != null
-    val palette = if (useArtworkBg) rememberArtworkPalette(now.track.artworkUrl) else ArtworkColorPalette.Default
+    val displayTrack = remember(now?.track, offline) {
+        now?.track?.let { offlineDisplayTrack(it, offline) }
+    }
+    val useArtworkBg = artworkBackground && displayTrack != null
+    val palette = if (useArtworkBg) rememberArtworkPalette(displayTrack?.artworkUrl) else ArtworkColorPalette.Default
 
     // Auto-clear transient action feedback banner.
     LaunchedEffect(actionFeedback) {
@@ -394,11 +395,29 @@ fun NowPlayingScreen(
             .onSizeChanged { playerHeightPx = it.height.coerceAtLeast(1).toFloat() }
             .nestedScroll(dismissNestedScroll)
             .pointerInput(Unit) {
+                var wasPressed = false
+                var safetyJob: Job? = null
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val pressed = event.changes.any { it.pressed }
-                        if (pointerDown != pressed) pointerDown = pressed
+                        if (pressed) {
+                            safetyJob?.cancel()
+                            safetyJob = null
+                        } else if (wasPressed && dismissDragOffset > 0f &&
+                            dismissState.settleJob?.isActive != true && !dismissState.dismissed
+                        ) {
+                            // Safety net if a drag was canceled before onPreFling fired.
+                            safetyJob = scope.launch {
+                                delay(140)
+                                if (dismissDragOffset > 0f &&
+                                    dismissState.settleJob?.isActive != true && !dismissState.dismissed
+                                ) {
+                                    triggerDismissSettle(0f)
+                                }
+                            }
+                        }
+                        wasPressed = pressed
                     }
                 }
             }
@@ -673,7 +692,7 @@ fun NowPlayingScreen(
                 ) { lyricsMode ->
                     if (lyricsMode) {
                         LyricsPanel(
-                            track = now.track,
+                            track = displayTrack ?: now.track,
                             quality = now.quality,
                             lyrics = lyricsData,
                             loading = lyricsLoading,
@@ -753,11 +772,11 @@ fun NowPlayingScreen(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
                                 ) {
                                     Artwork(
-                                        url = now.track.artworkUrl,
+                                        url = (displayTrack ?: now.track).artworkUrl,
                                         contentDescription = now.track.title,
                                         modifier = Modifier.fillMaxWidth().aspectRatio(1f),
                                         shape = RoundedCornerShape(36.dp),
-                                        sizePx = 1000,
+                                        sizePx = DownloadRepository.OFFLINE_ARTWORK_SIZE,
                                         iconSize = 80.dp,
                                     )
                                 }

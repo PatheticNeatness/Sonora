@@ -63,6 +63,8 @@ import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.SearchData
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -250,7 +252,16 @@ private fun SearchResults(
 ) {
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val strings = LocalStrings.current
-    val playbackState by playback.state.collectAsStateWithLifecycle()
+    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
+    val activeTrackState by remember(playback) {
+        playback.state
+            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
+    )
+    val activeTrackKey = activeTrackState.first
+    val isTrackPlaying = activeTrackState.second
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 8.dp, bottom = bottomOverlayPadding + 16.dp),
@@ -258,16 +269,20 @@ private fun SearchResults(
     ) {
         if (data.songs.isNotEmpty()) {
             item { SectionHeader(title = strings.songs) }
-            itemsIndexed(data.songs.take(8), key = { index, t -> "song-${t.stableKey}-$index" }) { index, track ->
-                val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+            itemsIndexed(
+                data.songs.take(8),
+                key = { index, t -> "song-${t.stableKey}-$index" },
+                contentType = { _, _ -> "track" },
+            ) { index, track ->
+                val isCurrent = activeTrackKey == track.stableKey
                 TrackRow(
-                    track = offlineDisplayTrack(track, offline),
+                    track = offlineDisplayTrack(track, offlineByKey),
                     isCurrent = isCurrent,
-                    isPlaying = isCurrent && playbackState.isPlaying,
+                    isPlaying = isCurrent && isTrackPlaying,
                     onClick = { playback.playQueue(data.songs, index) },
-                    downloadState = computeDownloadState(track, offline, active),
+                    downloadState = computeDownloadState(track, offlineByKey, active),
                     downloadProgress = computeDownloadProgress(track, active),
-                    downloadQualityTag = computeDownloadQualityTag(track, offline),
+                    downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                     onRemoveDownload = { downloads.remove(track.stableKey) },
                     onArtworkLookup = { onArtworkLookup(track) },

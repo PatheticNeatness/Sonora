@@ -161,6 +161,7 @@ fun OfflineArtworkLookupDialog(
                                     url = candidate.url,
                                     contentDescription = candidate.title,
                                     modifier = Modifier.size(58.dp),
+                                    sizePx = 200,
                                     shape = RoundedCornerShape(12.dp),
                                     iconSize = 22.dp,
                                 )
@@ -191,11 +192,29 @@ fun OfflineArtworkLookupDialog(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    if (saving) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = strings.save,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
                     TextButton(
                         onClick = onDismiss,
                         enabled = !saving,
-                        modifier = Modifier.align(Alignment.CenterEnd),
                     ) {
                         Text(strings.close)
                     }

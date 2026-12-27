@@ -66,6 +66,8 @@ import com.sonora.music.data.HomeData
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,8 +96,17 @@ fun HomeScreen(
     var showMenu by remember { mutableStateOf(false) }
     var artworkLookupTrack by remember { mutableStateOf<com.sonora.music.core.Track?>(null) }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
+    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
     val active by downloads.active.collectAsStateWithLifecycle()
-    val playbackState by playback.state.collectAsStateWithLifecycle()
+    val activeTrackState by remember(playback) {
+        playback.state
+            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
+    )
+    val activeTrackKey = activeTrackState.first
+    val isTrackPlaying = activeTrackState.second
     val signedIn = session != null
     val hasPersonalizedHome = signedIn && !data?.shelves.isNullOrEmpty()
 
@@ -349,8 +360,8 @@ fun HomeScreen(
                     if (topSongs.isNotEmpty()) {
                         item {
                             HeroSongCard(
-                                track = offlineDisplayTrack(topSongs.first(), offline),
-                                downloadState = computeDownloadState(topSongs.first(), offline, active),
+                                track = offlineDisplayTrack(topSongs.first(), offlineByKey),
+                                downloadState = computeDownloadState(topSongs.first(), offlineByKey, active),
                                 downloadProgress = computeDownloadProgress(topSongs.first(), active),
                                 onPlay = { playback.playQueue(topSongs, 0) },
                                 onDownload = { handleTrackDownload(topSongs.first(), downloads, offline, active) },
@@ -360,20 +371,25 @@ fun HomeScreen(
                         item {
                             SectionHeader(title = strings.topSongs, onSeeAll = { onOpenCharts("songs") })
                         }
+                        val chartRows = topSongs.drop(1).take(6)
                         itemsIndexed(
-                            topSongs.drop(1).take(6),
-                            key = { _, track -> "top-${track.stableKey}" },
+                            chartRows,
+                            key = { index, track ->
+                                val first = chartRows.indexOfFirst { it.stableKey == track.stableKey }
+                                if (first == index) "top-${track.stableKey}" else "top-${track.stableKey}-$index"
+                            },
+                            contentType = { _, _ -> "track" },
                         ) { index, track ->
-                            val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+                            val isCurrent = activeTrackKey == track.stableKey
                             TrackRow(
-                                track = offlineDisplayTrack(track, offline),
+                                track = offlineDisplayTrack(track, offlineByKey),
                                 trailingNumber = index + 2,
                                 isCurrent = isCurrent,
-                                isPlaying = isCurrent && playbackState.isPlaying,
+                                isPlaying = isCurrent && isTrackPlaying,
                                 onClick = { playback.playQueue(topSongs, index + 1) },
-                                downloadState = computeDownloadState(track, offline, active),
+                                downloadState = computeDownloadState(track, offlineByKey, active),
                                 downloadProgress = computeDownloadProgress(track, active),
-                                downloadQualityTag = computeDownloadQualityTag(track, offline),
+                                downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                                 onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                 onRemoveDownload = { downloads.remove(track.stableKey) },
                                 onArtworkLookup = { artworkLookupTrack = track },
@@ -416,16 +432,17 @@ fun HomeScreen(
                                 val first = recentTracks.indexOfFirst { it.stableKey == track.stableKey }
                                 if (first == index) "recent-${track.stableKey}" else "recent-${track.stableKey}-$index"
                             },
+                            contentType = { _, _ -> "track" },
                         ) { _, track ->
-                            val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+                            val isCurrent = activeTrackKey == track.stableKey
                             TrackRow(
-                                track = offlineDisplayTrack(track, offline),
+                                track = offlineDisplayTrack(track, offlineByKey),
                                 isCurrent = isCurrent,
-                                isPlaying = isCurrent && playbackState.isPlaying,
+                                isPlaying = isCurrent && isTrackPlaying,
                                 onClick = { playback.playTrack(track, home.recentlyPlayed) },
-                                downloadState = computeDownloadState(track, offline, active),
+                                downloadState = computeDownloadState(track, offlineByKey, active),
                                 downloadProgress = computeDownloadProgress(track, active),
-                                downloadQualityTag = computeDownloadQualityTag(track, offline),
+                                downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                                 onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                 onRemoveDownload = { downloads.remove(track.stableKey) },
                                 onArtworkLookup = { artworkLookupTrack = track },
