@@ -6,24 +6,38 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Silky diagonal coral -> rose -> violet -> sky-cyan gradient -->
+    <!-- Full-bleed Material 3 Expressive coral -> rose -> violet -> sky-cyan gradient -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="10"
+                android:startX="12"
                 android:startY="10"
-                android:endX="98"
+                android:endX="96"
                 android:endY="98">
                 <item android:offset="0.0" android:color="#FF6354" />
-                <item android:offset="0.35" android:color="#E147AA" />
-                <item android:offset="0.70" android:color="#7D52F8" />
+                <item android:offset="0.34" android:color="#E147AA" />
+                <item android:offset="0.68" android:color="#7D52F8" />
                 <item android:offset="1.0" android:color="#29B8FA" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Soft ambient corner glows for depth -->
+    <!-- Subtle warm coral glow top-left -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="20"
+                android:centerY="18"
+                android:gradientRadius="64">
+                <item android:offset="0.0" android:color="#99FF7052" />
+                <item android:offset="1.0" android:color="#00FF7052" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle violet glow bottom-left -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -31,20 +45,21 @@
                 android:centerX="16"
                 android:centerY="92"
                 android:gradientRadius="62">
-                <item android:offset="0.0" android:color="#B88744F8" />
+                <item android:offset="0.0" android:color="#B08744F8" />
                 <item android:offset="1.0" android:color="#008744F8" />
             </gradient>
         </aapt:attr>
     </path>
 
+    <!-- Subtle sky-cyan glow bottom-right -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="radial"
-                android:centerX="94"
+                android:centerX="92"
                 android:centerY="90"
                 android:gradientRadius="58">
-                <item android:offset="0.0" android:color="#CC26C4FF" />
+                <item android:offset="0.0" android:color="#C426C4FF" />
                 <item android:offset="1.0" android:color="#0026C4FF" />
             </gradient>
         </aapt:attr>

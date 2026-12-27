@@ -32,6 +32,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LibraryAdd
@@ -43,12 +45,14 @@ import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -343,39 +347,54 @@ private fun ReleaseScreen(
                             onSync = { if (!syncing) refreshTick++ },
                             contentDescription = "Sync playlist",
                         )
-                    }
-                    if (editablePlaylist != null) {
                         Box {
                             IconButton(onClick = { showMenu = true }) {
                                 Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist options")
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                val tracks = detail?.tracks.orEmpty()
                                 DropdownMenuItem(
-                                    text = { Text("Edit playlist & cover") },
-                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                    text = { Text("Download entire ${if (origin is PlaybackOrigin.AlbumOrigin) "album" else "playlist"}") },
+                                    leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                    enabled = tracks.isNotEmpty(),
                                     onClick = {
                                         showMenu = false
-                                        showEditDialog = true
+                                        val queued = downloads.enqueueAll(tracks)
+                                        actionNotice = if (queued > 0) {
+                                            "Queued $queued song${if (queued == 1) "" else "s"} (with lyrics) for download"
+                                        } else {
+                                            "All songs are already downloaded or in progress"
+                                        }
                                     },
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Change cover photo") },
-                                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
-                                    onClick = {
-                                        showMenu = false
-                                        quickCoverPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                        )
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Remove playlist") },
-                                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                                    onClick = {
-                                        showMenu = false
-                                        showDeleteConfirm = true
-                                    },
-                                )
+                                if (editablePlaylist != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit playlist & cover") },
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                        onClick = {
+                                            showMenu = false
+                                            showEditDialog = true
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Change cover photo") },
+                                        leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                        onClick = {
+                                            showMenu = false
+                                            quickCoverPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            )
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Remove playlist") },
+                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                        onClick = {
+                                            showMenu = false
+                                            showDeleteConfirm = true
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -421,8 +440,21 @@ private fun ReleaseScreen(
                             }
                         }
                         item {
+                            val uniqueTracks = release.tracks.distinctBy { it.stableKey }
+                            val downloadedCount = uniqueTracks.count { t ->
+                                val st = computeDownloadState(t, offline, active)
+                                st == TrackDownloadState.OFFLINE_FULL || st == TrackDownloadState.OFFLINE_PREVIEW
+                            }
+                            val inProgressCount = uniqueTracks.count { t ->
+                                val st = computeDownloadState(t, offline, active)
+                                st == TrackDownloadState.QUEUED || st == TrackDownloadState.DOWNLOADING
+                            }
                             ReleaseHeader(
                                 detail = release,
+                                isAlbum = origin is PlaybackOrigin.AlbumOrigin,
+                                totalUniqueTracks = uniqueTracks.size,
+                                downloadedCount = downloadedCount,
+                                inProgressCount = inProgressCount,
                                 canEditCover = editablePlaylist != null,
                                 onEditCover = {
                                     quickCoverPicker.launch(
@@ -432,6 +464,14 @@ private fun ReleaseScreen(
                                 onPlay = { if (release.tracks.isNotEmpty()) playback.playQueue(release.tracks, 0, origin = origin) },
                                 onShuffle = {
                                     if (release.tracks.isNotEmpty()) playback.playQueue(release.tracks.shuffled(), 0, origin = origin)
+                                },
+                                onDownloadAll = {
+                                    val queued = downloads.enqueueAll(release.tracks)
+                                    actionNotice = if (queued > 0) {
+                                        "Queued $queued song${if (queued == 1) "" else "s"} (with lyrics) for download"
+                                    } else {
+                                        "All songs are already downloaded or in progress"
+                                    }
                                 },
                             )
                         }
@@ -558,10 +598,15 @@ private fun ReleaseScreen(
 @Composable
 private fun ReleaseHeader(
     detail: ReleaseDetail,
+    isAlbum: Boolean = false,
+    totalUniqueTracks: Int = detail.tracks.size,
+    downloadedCount: Int = 0,
+    inProgressCount: Int = 0,
     canEditCover: Boolean = false,
     onEditCover: () -> Unit = {},
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
+    onDownloadAll: () -> Unit = {},
 ) {
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -610,6 +655,45 @@ private fun ReleaseHeader(
                 Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.size(6.dp))
                 Text("Shuffle")
+            }
+        }
+        if (totalUniqueTracks > 0) {
+            val allDownloaded = downloadedCount >= totalUniqueTracks
+            val remaining = (totalUniqueTracks - downloadedCount - inProgressCount).coerceAtLeast(0)
+            val kindLabel = if (isAlbum) "album" else "playlist"
+            OutlinedButton(
+                onClick = onDownloadAll,
+                enabled = !allDownloaded && remaining > 0,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                when {
+                    allDownloaded -> {
+                        Icon(Icons.Rounded.DownloadDone, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Downloaded ($downloadedCount/$totalUniqueTracks)")
+                    }
+                    inProgressCount > 0 && remaining == 0 -> {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.size(8.dp))
+                        Text("Downloading $kindLabel ($downloadedCount/$totalUniqueTracks)…")
+                    }
+                    downloadedCount > 0 || inProgressCount > 0 -> {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Download remaining ($remaining song${if (remaining == 1) "" else "s"})")
+                    }
+                    else -> {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Download entire $kindLabel")
+                    }
+                }
+            }
+            if (inProgressCount > 0) {
+                LinearProgressIndicator(
+                    progress = { (downloadedCount.toFloat() / totalUniqueTracks.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

@@ -121,6 +121,23 @@ class DownloadRepository(
         queue.trySend(track)
     }
 
+    /** Enqueues all tracks in [tracks] that are not already downloaded or in progress. Returns newly queued count. */
+    fun enqueueAll(tracks: List<Track>): Int {
+        var added = 0
+        val seen = HashSet<String>()
+        for (track in tracks) {
+            val key = track.stableKey
+            if (key.isBlank() || !seen.add(key)) continue
+            if (readyFor(key) != null) continue
+            val existing = _active.value[key]
+            if (existing != null && existing.status != DownloadStatus.FAILED) continue
+            _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
+            queue.trySend(track)
+            added++
+        }
+        return added
+    }
+
     fun retry(track: Track) {
         val key = track.stableKey
         if (_active.value[key]?.status == DownloadStatus.FAILED) {

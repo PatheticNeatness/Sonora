@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
@@ -342,6 +343,23 @@ fun LibraryScreen(
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenAlbum = onOpenAlbum,
                     onCreatePlaylist = { showCreatePlaylist = true },
+                    onDownloadPlaylist = { playlist ->
+                        actionNotice = "Preparing \"${playlist.title}\" for download…"
+                        scope.launch {
+                            runCatching { repo.loadPlaylist(playlist.id, library = true, force = false) }
+                                .onSuccess { detail ->
+                                    val queued = downloads.enqueueAll(detail.tracks)
+                                    actionNotice = when {
+                                        detail.tracks.isEmpty() -> "No tracks in \"${playlist.title}\""
+                                        queued > 0 -> "Queued $queued song${if (queued == 1) "" else "s"} from \"${playlist.title}\""
+                                        else -> "All songs in \"${playlist.title}\" are already downloaded"
+                                    }
+                                }
+                                .onFailure { err ->
+                                    actionNotice = err.message ?: "Could not load playlist tracks for download."
+                                }
+                        }
+                    },
                     onEditPlaylist = { editingPlaylist = it },
                     onDeletePlaylist = { deletingPlaylist = it },
                     onRestoreHidden = {
@@ -372,6 +390,7 @@ private fun keyedLibraryContent(
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
     onCreatePlaylist: () -> Unit,
+    onDownloadPlaylist: (Playlist) -> Unit,
     onEditPlaylist: (Playlist) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
     onRestoreHidden: () -> Unit,
@@ -420,6 +439,7 @@ private fun keyedLibraryContent(
                     LibraryPlaylistRow(
                         playlist = playlist,
                         onClick = { onOpenPlaylist(playlist) },
+                        onDownload = { onDownloadPlaylist(playlist) },
                         onEdit = { onEditPlaylist(playlist) },
                         onDelete = { onDeletePlaylist(playlist) },
                     )
@@ -506,6 +526,7 @@ private fun keyedLibraryContent(
 private fun LibraryPlaylistRow(
     playlist: Playlist,
     onClick: () -> Unit,
+    onDownload: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -538,6 +559,14 @@ private fun LibraryPlaylistRow(
                 Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist options")
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("Download entire playlist") },
+                    leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onDownload()
+                    },
+                )
                 DropdownMenuItem(
                     text = { Text("Edit playlist & cover") },
                     leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
