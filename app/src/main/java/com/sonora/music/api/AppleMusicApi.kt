@@ -218,8 +218,10 @@ class AppleMusicApi(
         maxPages: Int,
     ): LibraryCollectionPage {
         val strategies = listOf(
+            Triple(listOf("sort" to "-dateAdded", "extend" to "extendedAssetUrls,dateAdded,lastModifiedDate"), true, "sort+dates"),
             Triple(listOf("sort" to "-dateAdded", "extend" to "extendedAssetUrls,dateAdded"), true, "sort+dateAdded"),
             Triple(listOf("sort" to "-dateAdded", "extend" to "extendedAssetUrls"), true, "sort"),
+            Triple(listOf("extend" to "extendedAssetUrls,dateAdded,lastModifiedDate"), false, "dates"),
             Triple(listOf("extend" to "extendedAssetUrls,dateAdded"), false, "dateAdded"),
             Triple(listOf("extend" to "extendedAssetUrls"), false, "basic"),
         )

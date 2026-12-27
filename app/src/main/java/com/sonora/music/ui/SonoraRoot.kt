@@ -295,24 +295,25 @@ fun SonoraRoot() {
 
         // Layer tabs, detail, Settings, Now Playing and sign-in instead of replacing them, so the
         // Home/Search scroll position, search results and loaded detail pages survive navigation.
+        val tabs = listOf(
+            TabSpec("Home", Icons.Rounded.Home),
+            TabSpec("Search", Icons.Rounded.Search),
+            TabSpec("Library", Icons.Rounded.LibraryMusic),
+            TabSpec("Downloads", Icons.Rounded.Download),
+        )
+        val safeTab = tab.coerceIn(0, tabs.lastIndex)
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val bottomOverlayClearance = navBarBottom + if (playbackState.nowPlaying != null) 172.dp else 96.dp
+
         Box(modifier = Modifier.fillMaxSize().nestedScroll(chromeScrollConnection)) {
-            val tabsCovered = route != Route.Tabs || showSettings || nowPlayingOpen || showLogin
-            ScreenLayer(covered = tabsCovered) {
-                val tabs = listOf(
-                    TabSpec("Home", Icons.Rounded.Home),
-                    TabSpec("Search", Icons.Rounded.Search),
-                    TabSpec("Library", Icons.Rounded.LibraryMusic),
-                    TabSpec("Downloads", Icons.Rounded.Download),
-                )
-                val safeTab = tab.coerceIn(0, tabs.lastIndex)
-                val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                val bottomOverlayClearance = navBarBottom + if (playbackState.nowPlaying != null) 172.dp else 96.dp
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        CompositionLocalProvider(LocalBottomOverlayPadding provides bottomOverlayClearance) {
+            CompositionLocalProvider(LocalBottomOverlayPadding provides bottomOverlayClearance) {
+                val tabsCovered = route != Route.Tabs || showSettings || nowPlayingOpen || showLogin
+                ScreenLayer(covered = tabsCovered) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background,
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                             when (safeTab) {
                                 0 -> HomeScreen(
                                     repo = container.repo,
@@ -360,97 +361,100 @@ fun SonoraRoot() {
                                 )
                             }
                         }
+                    }
+                }
 
-                        AnimatedVisibility(
-                            visible = chromeVisible.value,
-                            modifier = Modifier.align(Alignment.BottomCenter),
-                            enter = slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
-                                fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
-                                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .navigationBarsPadding()
-                                    .padding(bottom = 14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                MiniPlayerBar(
-                                    state = playbackState,
-                                    onOpen = {
-                                        if (playbackState.nowPlaying != null) showNowPlaying = true
-                                    },
-                                    onTogglePlay = { container.playback.togglePlayPause() },
-                                    onNext = { container.playback.next() },
-                                )
-                                SonoraPillNav(
-                                    tabs = tabs,
-                                    selectedIndex = safeTab,
-                                    onSelect = { tab = it },
-                                )
-                            }
-                        }
+                val detailCovered = showSettings || nowPlayingOpen || showLogin
+                when (val current = route) {
+                    Route.Tabs -> Unit
+                    is Route.PlaylistRoute -> ScreenLayer(covered = detailCovered) {
+                        PlaylistDetailScreen(
+                            playlist = current.playlist,
+                            repo = container.repo,
+                            playback = container.playback,
+                            downloads = container.downloads,
+                            prefs = container.prefs,
+                            signedIn = session != null,
+                            focusTrackKey = current.focusTrackKey,
+                            onRequireSignIn = { showLogin = true },
+                            onPlaylistMutated = { libraryRevision++ },
+                            onBack = { route = Route.Tabs },
+                            onOpenNowPlaying = { showNowPlaying = true },
+                        )
+                    }
+                    is Route.AlbumRoute -> ScreenLayer(covered = detailCovered) {
+                        AlbumDetailScreen(
+                            album = current.album,
+                            repo = container.repo,
+                            playback = container.playback,
+                            downloads = container.downloads,
+                            prefs = container.prefs,
+                            signedIn = session != null,
+                            focusTrackKey = current.focusTrackKey,
+                            onRequireSignIn = { showLogin = true },
+                            onBack = { route = Route.Tabs },
+                            onOpenNowPlaying = { showNowPlaying = true },
+                        )
+                    }
+                    is Route.ArtistRoute -> ScreenLayer(covered = detailCovered) {
+                        ArtistScreen(
+                            artistId = current.id,
+                            initialName = current.name,
+                            repo = container.repo,
+                            playback = container.playback,
+                            downloads = container.downloads,
+                            onBack = { route = Route.Tabs },
+                            onOpenNowPlaying = { showNowPlaying = true },
+                            onOpenAlbum = { route = Route.AlbumRoute(it) },
+                        )
+                    }
+                    is Route.ChartsRoute -> ScreenLayer(covered = detailCovered) {
+                        ChartsScreen(
+                            type = current.type,
+                            repo = container.repo,
+                            playback = container.playback,
+                            downloads = container.downloads,
+                            focusTrackKey = current.focusTrackKey,
+                            onBack = { route = Route.Tabs },
+                            onOpenNowPlaying = { showNowPlaying = true },
+                            onOpenPlaylist = { route = Route.PlaylistRoute(it) },
+                            onOpenAlbum = { route = Route.AlbumRoute(it) },
+                        )
                     }
                 }
             }
 
-            val detailCovered = showSettings || nowPlayingOpen || showLogin
-            when (val current = route) {
-                Route.Tabs -> Unit
-                is Route.PlaylistRoute -> ScreenLayer(covered = detailCovered) {
-                    PlaylistDetailScreen(
-                        playlist = current.playlist,
-                        repo = container.repo,
-                        playback = container.playback,
-                        downloads = container.downloads,
-                        prefs = container.prefs,
-                        signedIn = session != null,
-                        focusTrackKey = current.focusTrackKey,
-                        onRequireSignIn = { showLogin = true },
-                        onPlaylistMutated = { libraryRevision++ },
-                        onBack = { route = Route.Tabs },
-                        onOpenNowPlaying = { showNowPlaying = true },
+            AnimatedVisibility(
+                visible = chromeVisible.value && !showSettings && !nowPlayingOpen && !showLogin,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(bottom = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MiniPlayerBar(
+                        state = playbackState,
+                        onOpen = {
+                            if (playbackState.nowPlaying != null) showNowPlaying = true
+                        },
+                        onTogglePlay = { container.playback.togglePlayPause() },
+                        onNext = { container.playback.next() },
                     )
-                }
-                is Route.AlbumRoute -> ScreenLayer(covered = detailCovered) {
-                    AlbumDetailScreen(
-                        album = current.album,
-                        repo = container.repo,
-                        playback = container.playback,
-                        downloads = container.downloads,
-                        prefs = container.prefs,
-                        signedIn = session != null,
-                        focusTrackKey = current.focusTrackKey,
-                        onRequireSignIn = { showLogin = true },
-                        onBack = { route = Route.Tabs },
-                        onOpenNowPlaying = { showNowPlaying = true },
-                    )
-                }
-                is Route.ArtistRoute -> ScreenLayer(covered = detailCovered) {
-                    ArtistScreen(
-                        artistId = current.id,
-                        initialName = current.name,
-                        repo = container.repo,
-                        playback = container.playback,
-                        downloads = container.downloads,
-                        onBack = { route = Route.Tabs },
-                        onOpenNowPlaying = { showNowPlaying = true },
-                        onOpenAlbum = { route = Route.AlbumRoute(it) },
-                    )
-                }
-                is Route.ChartsRoute -> ScreenLayer(covered = detailCovered) {
-                    ChartsScreen(
-                        type = current.type,
-                        repo = container.repo,
-                        playback = container.playback,
-                        downloads = container.downloads,
-                        focusTrackKey = current.focusTrackKey,
-                        onBack = { route = Route.Tabs },
-                        onOpenNowPlaying = { showNowPlaying = true },
-                        onOpenPlaylist = { route = Route.PlaylistRoute(it) },
-                        onOpenAlbum = { route = Route.AlbumRoute(it) },
+                    SonoraPillNav(
+                        tabs = tabs,
+                        selectedIndex = safeTab,
+                        onSelect = { selected ->
+                            tab = selected
+                            route = Route.Tabs
+                        },
                     )
                 }
             }

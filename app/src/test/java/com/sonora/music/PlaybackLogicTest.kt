@@ -518,11 +518,13 @@ class PlaybackLogicTest {
         assertEquals(listOf("1", "2", "3"), tracks.sortedByOption(SongSortOption.DATE_ADDED_ASC).map { it.id })
 
         val datedPlaylists = listOf(
-            Playlist(id = "p1", title = "First", dateAdded = "2024-01-01T00:00:00Z"),
-            Playlist(id = "p2", title = "Latest", dateAdded = "2025-12-01T00:00:00Z"),
+            Playlist(id = "p1", title = "First", dateAdded = "2024-01-01T00:00:00Z", lastModifiedDate = "2026-06-15T10:00:00Z"),
+            Playlist(id = "p2", title = "Latest", dateAdded = "2025-12-01T00:00:00Z", lastModifiedDate = "2025-12-02T08:00:00Z"),
         )
         assertEquals(listOf("p2", "p1"), datedPlaylists.sortedByOption(PlaylistSortOption.DATE_ADDED_DESC).map { it.id })
         assertEquals(listOf("p1", "p2"), datedPlaylists.sortedByOption(PlaylistSortOption.DATE_ADDED_ASC).map { it.id })
+        assertEquals(listOf("p1", "p2"), datedPlaylists.sortedByOption(PlaylistSortOption.LAST_MODIFIED_DESC).map { it.id })
+        assertEquals(listOf("p2", "p1"), datedPlaylists.sortedByOption(PlaylistSortOption.LAST_MODIFIED_ASC).map { it.id })
 
         // Server-ordered Recently Added tracks (addedOrder 0 = newest) stay synchronized even without dateAdded strings.
         val serverOrderedTracks = listOf(
@@ -539,6 +541,22 @@ class PlaybackLogicTest {
         assertEquals(497419L to 1124L, AppleHlsResolver.parseByteRangeSpec("497419@1124"))
         assertEquals(494339L to null, AppleHlsResolver.parseByteRangeSpec("494339"))
         assertEquals(494339L to 0L, AppleHlsResolver.parseByteRange("494339"))
+    }
+
+    @Test
+    fun masterParsingExtractsAlacFromExtXMediaAudioRenditions() {
+        val mediaOnlyMaster = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio-alac-stereo-48000-24",NAME="Lossless",URI="P_alac_media.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=268099,CODECS="mp4a.40.2",AUDIO="audio-stereo-256"
+            P_256.m3u8
+        """.trimIndent()
+        val variants = AppleHlsResolver.preferredVariants(mediaOnlyMaster, AudioQuality.LOSSLESS, allowAlac = true)
+        assertEquals(2, variants.size)
+        assertTrue(variants.first().isLossless)
+        assertEquals("P_alac_media.m3u8", variants.first().uri)
+        assertEquals(48_000, variants.first().sampleRateHz)
+        assertEquals(24, variants.first().bitDepth)
     }
 
     @Test

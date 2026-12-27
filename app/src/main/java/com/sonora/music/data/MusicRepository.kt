@@ -265,7 +265,7 @@ class MusicRepository(
 
     private fun getOrLoadLibraryEntry(key: String): CacheEntry<LibraryData>? {
         synchronized(cacheLock) { libraryCache[key]?.let { return it } }
-        val loaded = diskCache?.read("library_v2_$key", LibraryData.serializer()) ?: return null
+        val loaded = diskCache?.read("library_v3_$key", LibraryData.serializer()) ?: return null
         val entry = CacheEntry(loaded.value, loaded.savedAt)
         synchronized(cacheLock) { libraryCache[key] = entry }
         return entry
@@ -427,7 +427,7 @@ class MusicRepository(
         }
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
-        diskCache?.write("library_v2_$key", data, LibraryData.serializer(), now)
+        diskCache?.write("library_v3_$key", data, LibraryData.serializer(), now)
         return data
     }
 
@@ -829,6 +829,7 @@ fun AppleResource.toPlaylist(storefront: String, forceLibrary: Boolean = false, 
         storefront = storefront,
         isLibrary = isLibrary,
         dateAdded = attr.dateAdded.ifBlank { attr.lastModifiedDate },
+        lastModifiedDate = attr.lastModifiedDate.ifBlank { attr.dateAdded },
         addedOrder = addedOrder,
     )
 }

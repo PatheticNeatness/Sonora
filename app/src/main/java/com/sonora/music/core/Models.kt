@@ -61,6 +61,7 @@ data class Playlist(
     val storefront: String = "us",
     val isLibrary: Boolean = false,
     val dateAdded: String = "",
+    val lastModifiedDate: String = "",
     val addedOrder: Int = -1,
 )
 
@@ -97,6 +98,8 @@ enum class SongSortOption(val label: String) {
 
 enum class PlaylistSortOption(val label: String) {
     RECENTLY_ADDED("Default Order"),
+    LAST_MODIFIED_DESC("Last Modified (Newest)"),
+    LAST_MODIFIED_ASC("Last Modified (Oldest)"),
     DATE_ADDED_DESC("Date Added (Newest)"),
     DATE_ADDED_ASC("Date Added (Oldest)"),
     TITLE_ASC("Title (A–Z)"),
@@ -153,6 +156,43 @@ fun List<Track>.sortedByOption(option: SongSortOption): List<Track> = when (opti
 
 fun List<Playlist>.sortedByOption(option: PlaylistSortOption): List<Playlist> = when (option) {
     PlaylistSortOption.RECENTLY_ADDED -> this
+    PlaylistSortOption.LAST_MODIFIED_DESC -> {
+        val hasMod = any { it.lastModifiedDate.isNotBlank() || it.dateAdded.isNotBlank() }
+        if (hasMod) {
+            withIndex()
+                .sortedWith(
+                    compareByDescending<IndexedValue<Playlist>> {
+                        (it.value.lastModifiedDate.ifBlank { it.value.dateAdded }).isNotBlank()
+                    }
+                        .thenByDescending { it.value.lastModifiedDate.ifBlank { it.value.dateAdded } }
+                        .thenBy { if (it.value.addedOrder >= 0) it.value.addedOrder else Int.MAX_VALUE }
+                        .thenByDescending { it.index },
+                )
+                .map { it.value }
+        } else if (any { it.addedOrder >= 0 }) {
+            sortedWith(compareBy<Playlist> { if (it.addedOrder >= 0) it.addedOrder else Int.MAX_VALUE })
+        } else {
+            asReversed()
+        }
+    }
+    PlaylistSortOption.LAST_MODIFIED_ASC -> {
+        val hasMod = any { it.lastModifiedDate.isNotBlank() || it.dateAdded.isNotBlank() }
+        if (hasMod) {
+            withIndex()
+                .sortedWith(
+                    compareBy<IndexedValue<Playlist>> {
+                        it.value.lastModifiedDate.ifBlank { it.value.dateAdded }.ifBlank { "9999" }
+                    }
+                        .thenByDescending { it.value.addedOrder }
+                        .thenBy { it.index },
+                )
+                .map { it.value }
+        } else if (any { it.addedOrder >= 0 }) {
+            sortedWith(compareByDescending<Playlist> { it.addedOrder })
+        } else {
+            this
+        }
+    }
     PlaylistSortOption.DATE_ADDED_DESC -> when {
         any { it.dateAdded.isNotBlank() } -> withIndex()
             .sortedWith(

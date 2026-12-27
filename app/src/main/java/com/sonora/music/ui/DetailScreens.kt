@@ -410,9 +410,7 @@ private fun ReleaseScreen(
         )
     }
 
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val hasMiniPlayer = playbackState.nowPlaying != null
-    val listBottomPadding = navBottom + if (hasMiniPlayer) 96.dp else 28.dp
+    val listBottomPadding = LocalBottomOverlayPadding.current + 16.dp
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -729,22 +727,6 @@ private fun ReleaseScreen(
                     }
                 }
             }
-            if (hasMiniPlayer) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(bottom = 8.dp),
-                ) {
-                    MiniPlayerBar(
-                        state = playbackState,
-                        onOpen = onOpenNowPlaying,
-                        onTogglePlay = { playback.togglePlayPause() },
-                        onNext = { playback.next() },
-                    )
-                }
-            }
         }
     }
 }
@@ -945,9 +927,7 @@ fun ChartsScreen(
         refreshTick++
     }
 
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val hasMiniPlayer = playbackState.nowPlaying != null
-    val listBottomPadding = navBottom + if (hasMiniPlayer) 96.dp else 28.dp
+    val listBottomPadding = LocalBottomOverlayPadding.current + 16.dp
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -1045,22 +1025,6 @@ fun ChartsScreen(
                     }
                 }
             }
-            if (hasMiniPlayer) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(bottom = 8.dp),
-                ) {
-                    MiniPlayerBar(
-                        state = playbackState,
-                        onOpen = onOpenNowPlaying,
-                        onTogglePlay = { playback.togglePlayPause() },
-                        onNext = { playback.next() },
-                    )
-                }
-            }
         }
     }
 }
@@ -1134,9 +1098,7 @@ fun ArtistScreen(
         syncing = false
     }
 
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val hasMiniPlayer = playbackState.nowPlaying != null
-    val listBottomPadding = navBottom + if (hasMiniPlayer) 96.dp else 28.dp
+    val listBottomPadding = LocalBottomOverlayPadding.current + 16.dp
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -1242,22 +1204,6 @@ fun ArtistScreen(
                             }
                         }
                     }
-                }
-            }
-            if (hasMiniPlayer) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(bottom = 8.dp),
-                ) {
-                    MiniPlayerBar(
-                        state = playbackState,
-                        onOpen = onOpenNowPlaying,
-                        onTogglePlay = { playback.togglePlayPause() },
-                        onNext = { playback.next() },
-                    )
                 }
             }
         }

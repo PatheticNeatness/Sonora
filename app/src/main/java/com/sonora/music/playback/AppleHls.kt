@@ -183,7 +183,7 @@ class AppleHlsResolver(
         val variant = resolveVariant(track, quality)
             ?: throw FullPlaybackUnavailable("No Widevine HLS asset")
         if (!variant.quality.isLossless) {
-            throw IOException("Apple did not return a Widevine lossless stream")
+            throw IOException(variant.fallbackNote ?: "Apple did not return a Widevine lossless stream")
         }
         val workDir = File(
             context.cacheDir,
@@ -488,24 +488,34 @@ class AppleHlsResolver(
             }.getOrNull()?.takeIf { it.isNotBlank() }
         } else null
         val candidates = listOfNotNull(
-            assetUrl,
             track.enhancedHls?.takeIf { it.isNotBlank() },
             refetched,
+            assetUrl,
         ).distinct()
         val caps = TranscodeCapabilities.current()
         val losslessAvailable = caps.losslessPlayable
         val effectiveQuality = quality.effectiveForDevice(losslessAvailable)
         val allowAlac = effectiveQuality.wantsLossless && losslessAvailable
+
+        var aacFallback: VariantResult? = null
+        var sawAnyAlacVariant = false
+        var skippedLosslessNoWidevine = false
+
         for (masterUrl in candidates) {
             val master = runCatching { fetchText(masterUrl) }.getOrNull() ?: continue
             val variants = preferredVariants(master, quality = effectiveQuality, allowAlac = allowAlac)
             if (variants.isEmpty()) {
-                val media = master
-                val pssh = widevinePssh(media) ?: continue
-                return VariantResult(masterUrl, media, pssh, AudioQualityInfo(codec = "AAC"))
+                val pssh = widevinePssh(master) ?: continue
+                val direct = VariantResult(masterUrl, master, pssh, AudioQualityInfo(codec = "AAC"))
+                if (!allowAlac) return direct
+                if (aacFallback == null) aacFallback = direct
+                continue
             }
-            var skippedLosslessNoWidevine = false
-            for (variant in variants.take(10)) {
+            for (variant in variants.take(12)) {
+                if (variant.isLossless) sawAnyAlacVariant = true
+                // When we already captured a usable AAC fallback and still want ALAC, skip remaining AAC variants
+                // in this manifest so we can check other candidate manifests for a Widevine ALAC stream first.
+                if (allowAlac && !variant.isLossless && aacFallback != null) continue
                 val playlistUrl = resolveUrl(masterUrl, variant.uri)
                 val media = runCatching { fetchText(playlistUrl) }.getOrNull() ?: continue
                 val pssh = widevinePssh(media)
@@ -513,17 +523,29 @@ class AppleHlsResolver(
                     if (variant.isLossless) skippedLosslessNoWidevine = true
                     continue
                 }
-                val note = when {
-                    effectiveQuality.wantsLossless && !variant.isLossless && skippedLosslessNoWidevine ->
-                        "Lossless stream has no Widevine key — using ${variant.toQualityInfo().shortTag()}"
-                    quality.wantsLossless && !effectiveQuality.wantsLossless && !variant.isLossless ->
+                if (variant.isLossless || !allowAlac) {
+                    val note = if (quality.wantsLossless && !effectiveQuality.wantsLossless && !variant.isLossless) {
                         "Lossless playback unavailable on this device — using ${variant.toQualityInfo().shortTag()}"
-                    else -> null
+                    } else null
+                    return VariantResult(playlistUrl, media, pssh, variant.toQualityInfo(), note)
                 }
-                return VariantResult(playlistUrl, media, pssh, variant.toQualityInfo(), note)
+                if (aacFallback == null) {
+                    aacFallback = VariantResult(playlistUrl, media, pssh, variant.toQualityInfo(), null)
+                }
             }
         }
-        return null
+        return aacFallback?.let { fb ->
+            val note = when {
+                allowAlac && skippedLosslessNoWidevine ->
+                    "ALAC stream is FairPlay-only (no Widevine key) — using ${fb.quality.shortTag()}"
+                allowAlac && !sawAnyAlacVariant ->
+                    "Apple offered no ALAC variant for this track — using ${fb.quality.shortTag()}"
+                allowAlac ->
+                    "No Widevine lossless stream available — using ${fb.quality.shortTag()}"
+                else -> fb.fallbackNote
+            }
+            fb.copy(fallbackNote = note)
+        }
     }
 
     private fun patchInitSegment(playlist: String, kids: List<ByteArray>, outFile: File): String {
@@ -625,6 +647,7 @@ class AppleHlsResolver(
             "data:text/plain;base64,AAAAOHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAABgSEAAAAAAAAAAAczEvZTEgICBI88aJmwY="
 
         private val STREAM_INF = Regex("""#EXT-X-STREAM-INF:([^\n]*)\r?\n([^\r\n#]+)""")
+        private val MEDIA_AUDIO = Regex("""#EXT-X-MEDIA:([^\r\n]+)""")
         private val ATTR = Regex("""([A-Z0-9-]+)=("[^"]*"|[^,]*)""")
         private val ALAC_GROUP = Regex("""audio-alac-stereo-(\d+)-(\d+)""", RegexOption.IGNORE_CASE)
 
@@ -633,7 +656,7 @@ class AppleHlsResolver(
             quality: AudioQuality = AudioQuality.HIGH,
             allowAlac: Boolean = quality.wantsLossless,
         ): List<HlsVariant> {
-            val parsed = STREAM_INF.findAll(master).mapNotNull { match ->
+            val fromStreamInf = STREAM_INF.findAll(master).mapNotNull { match ->
                 val attrs = parseAttributeList(match.groupValues[1])
                 val uri = match.groupValues[2].trim()
                 if (uri.isBlank()) return@mapNotNull null
@@ -642,39 +665,24 @@ class AppleHlsResolver(
                 val bandwidth = avgBandwidth ?: peakBandwidth
                 val codecs = attrs["CODECS"].orEmpty()
                 val rawGroup = attrs["AUDIO"].orEmpty()
-                val isAlac = codecs.equals("alac", ignoreCase = true) ||
-                    rawGroup.startsWith("audio-alac-stereo", ignoreCase = true)
-                if (isAlac) {
-                    if (!allowAlac) return@mapNotNull null
-                    val alacMatch = ALAC_GROUP.find(rawGroup)
-                    val sampleRate = alacMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 44_100
-                    val bitDepth = alacMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 16
-                    HlsVariant(
-                        group = rawGroup.ifBlank { "audio-alac-stereo-$sampleRate-$bitDepth" },
-                        uri = uri,
-                        bandwidthKbps = bandwidth / 1000,
-                        codecs = codecs.ifBlank { "alac" },
-                        sampleRateHz = sampleRate,
-                        bitDepth = bitDepth,
-                        isLossless = true,
-                        isHiRes = sampleRate > 48_000,
-                    )
-                } else {
-                    val group = rawGroup.takeIf { it.isNotBlank() } ?: when {
-                        bandwidth >= 200_000 -> "audio-stereo-256"
-                        bandwidth >= 100_000 -> "audio-stereo-128"
-                        else -> "audio-HE-stereo-64"
-                    }
-                    if (group !in AUDIO_GROUPS) return@mapNotNull null
-                    HlsVariant(
-                        group = group,
-                        uri = uri,
-                        bandwidthKbps = bandwidth / 1000,
-                        codecs = codecs,
-                        sampleRateHz = 44_100,
-                    )
-                }
+                buildHlsVariant(rawGroup, uri, bandwidth, codecs, allowAlac)
             }.toList()
+
+            val seenUris = fromStreamInf.mapTo(HashSet()) { it.uri }
+            val fromMediaAudio = MEDIA_AUDIO.findAll(master).mapNotNull { match ->
+                val attrs = parseAttributeList(match.groupValues[1])
+                if (!attrs["TYPE"].equals("AUDIO", ignoreCase = true)) return@mapNotNull null
+                val uri = attrs["URI"]?.trim().orEmpty()
+                if (uri.isBlank() || uri in seenUris) return@mapNotNull null
+                val rawGroup = attrs["GROUP-ID"].orEmpty()
+                val codecs = attrs["CODECS"].orEmpty()
+                val bandwidth = attrs["AVERAGE-BANDWIDTH"]?.toIntOrNull()
+                    ?: attrs["BANDWIDTH"]?.toIntOrNull()
+                    ?: 0
+                buildHlsVariant(rawGroup, uri, bandwidth, codecs, allowAlac)
+            }.toList()
+
+            val parsed = fromStreamInf + fromMediaAudio
 
             val alacVariants = parsed.filter { it.isLossless }
             val aacVariants = parsed.filterNot { it.isLossless }
@@ -718,6 +726,47 @@ class AppleHlsResolver(
                 else -> emptyList()
             }
             return orderedAlac + orderedAac
+        }
+
+        private fun buildHlsVariant(
+            rawGroup: String,
+            uri: String,
+            bandwidth: Int,
+            codecs: String,
+            allowAlac: Boolean,
+        ): HlsVariant? {
+            val isAlac = codecs.equals("alac", ignoreCase = true) ||
+                rawGroup.startsWith("audio-alac-stereo", ignoreCase = true) ||
+                rawGroup.contains("alac", ignoreCase = true)
+            if (isAlac) {
+                if (!allowAlac) return null
+                val alacMatch = ALAC_GROUP.find(rawGroup)
+                val sampleRate = alacMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 44_100
+                val bitDepth = alacMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 16
+                return HlsVariant(
+                    group = rawGroup.ifBlank { "audio-alac-stereo-$sampleRate-$bitDepth" },
+                    uri = uri,
+                    bandwidthKbps = bandwidth / 1000,
+                    codecs = codecs.ifBlank { "alac" },
+                    sampleRateHz = sampleRate,
+                    bitDepth = bitDepth,
+                    isLossless = true,
+                    isHiRes = sampleRate > 48_000,
+                )
+            }
+            val group = rawGroup.takeIf { it.isNotBlank() } ?: when {
+                bandwidth >= 200_000 -> "audio-stereo-256"
+                bandwidth >= 100_000 -> "audio-stereo-128"
+                else -> "audio-HE-stereo-64"
+            }
+            if (group !in AUDIO_GROUPS) return null
+            return HlsVariant(
+                group = group,
+                uri = uri,
+                bandwidthKbps = bandwidth / 1000,
+                codecs = codecs,
+                sampleRateHz = 44_100,
+            )
         }
 
         private fun groupIndex(order: List<String>, group: String): Int =
