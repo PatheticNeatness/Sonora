@@ -1,25 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Whisper-soft drop shadow directly on the full-bleed gradient -->
+    <!-- Whisper-soft drop shadow beneath the colorful minimalist note -->
     <group
         android:translateX="2.0"
-        android:translateY="2.0">
+        android:translateY="1.8">
         <path
-            android:fillColor="#22000000"
+            android:fillColor="#14000000"
             android:pathData="M42.2,44.4 C42.2,39.2 46.0,35.6 51.6,34.8 L60.6,33.4 C65.8,32.6 69.6,36.2 69.6,41.4 L69.6,61.5 C69.6,65.2 66.6,68.1 63.0,68.1 C59.4,68.1 56.4,65.2 56.4,61.5 C56.4,57.9 59.4,54.9 63.0,54.9 C63.5,54.9 63.9,55.0 64.2,55.1 L64.2,42.2 C64.2,40.0 62.5,38.7 60.2,39.0 L51.4,40.4 C49.1,40.8 47.6,42.5 47.6,44.8 L47.6,65.0 C47.6,68.7 44.6,71.6 41.0,71.6 C37.4,71.6 34.4,68.7 34.4,65.0 C34.4,61.4 37.4,58.4 41.0,58.4 C41.5,58.4 41.9,58.5 42.2,58.6 Z" />
     </group>
 
-    <!-- Ultra-minimalist Material 3 Expressive continuous arched double-circle note -->
+    <!-- Ultra-minimalist continuous arched double-circle note in coral -> rose -> violet -> sky-cyan gradient -->
     <group
         android:translateX="2.0"
         android:translateY="0.8">
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M42.2,44.4 C42.2,39.2 46.0,35.6 51.6,34.8 L60.6,33.4 C65.8,32.6 69.6,36.2 69.6,41.4 L69.6,61.5 C69.6,65.2 66.6,68.1 63.0,68.1 C59.4,68.1 56.4,65.2 56.4,61.5 C56.4,57.9 59.4,54.9 63.0,54.9 C63.5,54.9 63.9,55.0 64.2,55.1 L64.2,42.2 C64.2,40.0 62.5,38.7 60.2,39.0 L51.4,40.4 C49.1,40.8 47.6,42.5 47.6,44.8 L47.6,65.0 C47.6,68.7 44.6,71.6 41.0,71.6 C37.4,71.6 34.4,68.7 34.4,65.0 C34.4,61.4 37.4,58.4 41.0,58.4 C41.5,58.4 41.9,58.5 42.2,58.6 Z" />
+        <path android:pathData="M42.2,44.4 C42.2,39.2 46.0,35.6 51.6,34.8 L60.6,33.4 C65.8,32.6 69.6,36.2 69.6,41.4 L69.6,61.5 C69.6,65.2 66.6,68.1 63.0,68.1 C59.4,68.1 56.4,65.2 56.4,61.5 C56.4,57.9 59.4,54.9 63.0,54.9 C63.5,54.9 63.9,55.0 64.2,55.1 L64.2,42.2 C64.2,40.0 62.5,38.7 60.2,39.0 L51.4,40.4 C49.1,40.8 47.6,42.5 47.6,44.8 L47.6,65.0 C47.6,68.7 44.6,71.6 41.0,71.6 C37.4,71.6 34.4,68.7 34.4,65.0 C34.4,61.4 37.4,58.4 41.0,58.4 C41.5,58.4 41.9,58.5 42.2,58.6 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="35"
+                    android:startY="34"
+                    android:endX="70"
+                    android:endY="71">
+                    <item android:offset="0.0" android:color="#FF6354" />
+                    <item android:offset="0.36" android:color="#E147AA" />
+                    <item android:offset="0.70" android:color="#7D52F8" />
+                    <item android:offset="1.0" android:color="#29B8FA" />
+                </gradient>
+            </aapt:attr>
+        </path>
     </group>
 </vector>
