@@ -29,6 +29,10 @@ data class Track(
     val playableCatalogId: String?
         get() = (catalogId ?: id).takeIf { it.isNotBlank() && !it.startsWith("i.") }
 
+    /** Streamable Apple ID: the catalog Adam ID, or the library ID for library-only/cloud items. */
+    val streamableId: String?
+        get() = playableCatalogId ?: libraryId?.takeIf { it.isNotBlank() && it.startsWith("i.") }
+
     /** Stable identity for library/download lookups. */
     val stableKey: String
         get() = playableCatalogId ?: libraryId ?: id

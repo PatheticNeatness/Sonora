@@ -682,7 +682,7 @@ class PlaybackCoordinator(
                     // A saved preview shouldn't permanently block full streaming. When signed in
                     // and online, try the full stream first and keep this preview as the fallback.
                     val canTryFull = sessionStore.current != null &&
-                        track.playableCatalogId != null &&
+                        track.streamableId != null &&
                         isNetworkAvailable()
                     if (!canTryFull) {
                         return Resolved(
@@ -697,7 +697,7 @@ class PlaybackCoordinator(
                 } else {
                 val mainPssh = offline.mainPssh
                 val mainKeySet = offline.mainKeySetId?.let { decodeBase64(it) }
-                val adamId = offline.licenseAdamId?.takeIf { it.isNotBlank() } ?: track.playableCatalogId
+                val adamId = offline.licenseAdamId?.takeIf { it.isNotBlank() } ?: track.streamableId
                 val licenseIsLibrary = offline.licenseIsLibrary ?: track.isLibrary
                 if (mainPssh == null &&
                     (offline.quality?.transcoded == true ||
@@ -741,7 +741,7 @@ class PlaybackCoordinator(
         }
 
         val session = sessionStore.current
-        val catalogId = track.playableCatalogId
+        val catalogId = track.streamableId
         if (session != null && catalogId != null) {
             val requested = qualityOverride ?: prefs.settings.value.streamingQuality
             val caps = TranscodeCapabilities.current()

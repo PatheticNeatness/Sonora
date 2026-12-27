@@ -247,6 +247,9 @@ fun DownloadsScreen(
                                 )
                             }
                         }
+                        if (isCurrent) {
+                            TrackPlayingIndicator(isPlaying = playbackState.isPlaying)
+                        }
                         if (entry.kind == OfflineKind.PREVIEW) {
                             IconButton(onClick = { downloads.enqueue(entry.track) }) {
                                 Icon(Icons.Rounded.Download, contentDescription = "Download full song")

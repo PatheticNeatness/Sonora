@@ -4,9 +4,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -84,6 +86,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,6 +101,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -243,6 +247,10 @@ private fun ReleaseScreen(
 
     val sortOption = settings.playlistTrackSort
     var playlistSearchQuery by remember(loadKey) { mutableStateOf("") }
+    var playlistSearchRevealed by remember(loadKey) { mutableStateOf(false) }
+    var playlistPullDistance by remember(loadKey) { mutableFloatStateOf(0f) }
+    val searchRevealThresholdPx = with(LocalDensity.current) { 44.dp.toPx() }
+    val showPlaylistSearch = !isAlbum && (playlistSearchRevealed || playlistSearchQuery.isNotBlank())
     val sortedTracks = remember(detail?.tracks, sortOption) {
         detail?.tracks.orEmpty().sortedByOption(sortOption)
     }
@@ -460,7 +468,7 @@ private fun ReleaseScreen(
     }
     val topBarVisible = remember { mutableStateOf(true) }
     val topBarRevealJob = remember { mutableStateOf<Job?>(null) }
-    val topBarScrollConnection = remember(scope) {
+    val topBarScrollConnection = remember(scope, searchRevealThresholdPx) {
         object : NestedScrollConnection {
             private fun scheduleReveal(delayMs: Long) {
                 topBarRevealJob.value?.cancel()
@@ -471,6 +479,30 @@ private fun ReleaseScreen(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                val atTop = !listState.canScrollBackward
+                val overscrollDown = !isAlbum &&
+                    source == NestedScrollSource.UserInput &&
+                    atTop &&
+                    (consumed.y > 0f || available.y > 0f)
+                if (overscrollDown) {
+                    val pullDelta = if (consumed.y > 0f) consumed.y else available.y
+                    if (!playlistSearchRevealed) {
+                        playlistPullDistance += pullDelta
+                        if (playlistPullDistance >= searchRevealThresholdPx) {
+                            playlistSearchRevealed = true
+                            playlistPullDistance = 0f
+                        }
+                    }
+                    topBarRevealJob.value?.cancel()
+                    topBarVisible.value = true
+                    return Offset.Zero
+                }
+                if (!isAlbum && playlistSearchRevealed && playlistSearchQuery.isBlank() &&
+                    source == NestedScrollSource.UserInput && consumed.y < -4f
+                ) {
+                    playlistSearchRevealed = false
+                    playlistPullDistance = 0f
+                }
                 val dy = kotlin.math.abs(consumed.y)
                 val threshold = if (source == NestedScrollSource.SideEffect) 4f else 1f
                 if (dy >= threshold) {
@@ -481,6 +513,7 @@ private fun ReleaseScreen(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                playlistPullDistance = 0f
                 if (!topBarVisible.value) scheduleReveal(80L)
                 return Velocity.Zero
             }
@@ -672,26 +705,32 @@ private fun ReleaseScreen(
                         if (!isAlbum) {
                             item(key = "playlist-search") {
                                 val focusManager = LocalFocusManager.current
-                                OutlinedTextField(
-                                    value = playlistSearchQuery,
-                                    onValueChange = { playlistSearchQuery = it },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                                    placeholder = { Text("Find song, album, or artist") },
-                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                    trailingIcon = {
-                                        if (playlistSearchQuery.isNotBlank()) {
-                                            IconButton(onClick = { playlistSearchQuery = "" }) {
-                                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                AnimatedVisibility(
+                                    visible = showPlaylistSearch,
+                                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                                ) {
+                                    OutlinedTextField(
+                                        value = playlistSearchQuery,
+                                        onValueChange = { playlistSearchQuery = it },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                                        placeholder = { Text("Find song, album, or artist") },
+                                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                        trailingIcon = {
+                                            if (playlistSearchQuery.isNotBlank()) {
+                                                IconButton(onClick = { playlistSearchQuery = "" }) {
+                                                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                                }
                                             }
-                                        }
-                                    },
-                                    singleLine = true,
-                                    shape = CircleShape,
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                                )
+                                        },
+                                        singleLine = true,
+                                        shape = CircleShape,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                                    )
+                                }
                             }
                         }
                         item {

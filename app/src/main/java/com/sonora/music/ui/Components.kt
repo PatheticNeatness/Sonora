@@ -1,6 +1,13 @@
 package com.sonora.music.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +32,6 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Explicit
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
@@ -70,6 +76,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -433,6 +441,55 @@ fun TrackDownloadButton(
 }
 
 @Composable
+fun TrackPlayingIndicator(
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.primary,
+) {
+    if (isPlaying) {
+        val transition = rememberInfiniteTransition(label = "trackPlayingIndicator")
+        Row(
+            modifier = modifier
+                .size(20.dp)
+                .semantics { contentDescription = "Now playing" },
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val durations = intArrayOf(560, 700, 620, 760)
+            val offsets = intArrayOf(0, 140, 70, 220)
+            for (index in 0 until 4) {
+                val fraction by transition.animateFloat(
+                    initialValue = 0.25f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(
+                            durationMillis = durations[index],
+                            easing = FastOutSlowInEasing,
+                        ),
+                        repeatMode = RepeatMode.Reverse,
+                        initialStartOffset = StartOffset(offsets[index]),
+                    ),
+                    label = "trackPlayingBar$index",
+                )
+                Box(
+                    modifier = Modifier
+                        .width(2.5.dp)
+                        .fillMaxHeight(fraction)
+                        .background(tint, RoundedCornerShape(1.5.dp)),
+                )
+            }
+        }
+    } else {
+        Icon(
+            imageVector = Icons.Rounded.Pause,
+            contentDescription = "Paused",
+            tint = tint,
+            modifier = modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
 fun TrackRow(
     track: Track,
     onClick: () -> Unit,
@@ -587,7 +644,9 @@ fun TrackRow(
                     }
                 }
             }
-            if (isQueued) {
+            if (isCurrent) {
+                TrackPlayingIndicator(isPlaying = isPlaying)
+            } else if (isQueued) {
                 Text(
                     text = "Queued",
                     style = MaterialTheme.typography.labelSmall,
@@ -600,13 +659,6 @@ fun TrackRow(
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary,
-                )
-            } else if (isCurrent) {
-                Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
-                    contentDescription = if (isPlaying) "Now playing" else "Paused",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
                 )
             } else if (track.durationMs > 0) {
                 Text(

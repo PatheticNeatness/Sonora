@@ -703,7 +703,7 @@ class AppleHlsResolver(
      * search for that edition and retry before reporting the native error.
      */
     private suspend fun <T> withNativeCatalogFallback(track: Track, block: suspend (String) -> T): T {
-        val primary = track.playableCatalogId ?: throw IOException("Not a catalog track")
+        val primary = track.playableCatalogId
         val cached = nativePreferredAdamIds[track.stableKey]
         var lastError: Throwable? = null
         val tried = mutableListOf<String>()
@@ -718,7 +718,7 @@ class AppleHlsResolver(
                 tried += cached
             }
         }
-        if (primary !in tried) {
+        if (primary != null && primary !in tried) {
             try {
                 return block(primary)
             } catch (cancel: CancellationException) {
@@ -728,7 +728,7 @@ class AppleHlsResolver(
                 tried += primary
             }
         }
-        val alternates = runCatching { findNativeAlternateCatalogIds(track, primary) }
+        val alternates = runCatching { findNativeAlternateCatalogIds(track, primary.orEmpty()) }
             .getOrDefault(emptyList())
             .filter { it !in tried }
         for (id in alternates.take(4)) {
@@ -760,12 +760,16 @@ class AppleHlsResolver(
                 add(sessionStore.current?.storefront.orEmpty().lowercase())
                 add("us")
             }.filter { it.matches(Regex("^[a-z]{2}$")) }.distinct()
-            val direct = coroutineScope {
-                storefronts.map { sf ->
-                    async(Dispatchers.IO) {
-                        runCatching { api.catalogSong(sf, primaryId) }.getOrNull()
-                    }
-                }.awaitAll()
+            val direct = if (primaryId.isBlank()) {
+                emptyList()
+            } else {
+                coroutineScope {
+                    storefronts.map { sf ->
+                        async(Dispatchers.IO) {
+                            runCatching { api.catalogSong(sf, primaryId) }.getOrNull()
+                        }
+                    }.awaitAll()
+                }
             }
             val isrc = direct.firstOrNull { !it?.attributes?.isrc.isNullOrBlank() }?.attributes?.isrc
             var found: List<AppleResource> = if (isrc != null) {
@@ -819,8 +823,8 @@ class AppleHlsResolver(
         licenseAdamId: String = "",
         licenseIsLibrary: Boolean = track.isLibrary,
     ) {
-        val adamId = licenseAdamId.ifBlank { track.playableCatalogId }
-            ?: throw IOException("Not a catalog track")
+        val adamId = licenseAdamId.ifBlank { track.streamableId }
+            ?: throw IOException("Not a streamable track")
         try {
             WidevineDecryptionSession.open(
                 adamId = adamId,
@@ -856,8 +860,8 @@ class AppleHlsResolver(
         onProgress: (Float, String) -> Unit,
         isCancelled: () -> Boolean,
     ): TranscodedAudio = withContext(Dispatchers.IO) {
-        val adamId = prepared.licenseAdamId.ifBlank { track.playableCatalogId }
-            ?: throw IOException("Not a catalog track")
+        val adamId = prepared.licenseAdamId.ifBlank { track.streamableId }
+            ?: throw IOException("Not a streamable track")
         val parts = buildEncryptedParts(prepared, workDir)
         val transcoder = LosslessTranscoder(sessionStore, authManager, http)
         val result = transcoder.transcode(
@@ -1056,7 +1060,8 @@ class AppleHlsResolver(
         quality: AudioQuality,
         state: ResolveState = ResolveState(),
     ): VariantResult? {
-        val catalogId = track.playableCatalogId ?: return null
+        val catalogId = track.streamableId ?: return null
+        val libraryOnly = track.playableCatalogId == null
         val storefronts = buildList {
             add(track.storefront.lowercase())
             add(prefs.settings.value.preferredStorefront.lowercase())
@@ -1079,33 +1084,40 @@ class AppleHlsResolver(
             remoteSourcesLoaded = true
             if (sessionStore.current == null) return
             val (assetUrl, webPlaybackUrls) = coroutineScope {
-                val assetDeferred = async { runCatching { api.playAssetUrl(catalogId) }.getOrNull() }
-                val webPlaybackDeferred = async {
-                    runCatching { api.webPlaybackWidevineAssetUrls(catalogId, track.isLibrary) }
-                        .getOrDefault(emptyList())
+                val assetDeferred = async {
+                    if (libraryOnly) null
+                    else runCatching { api.playAssetUrl(catalogId) }.getOrNull()
                 }
-                for (sf in storefronts) {
-                    val resource = runCatching { api.catalogSong(sf, catalogId) }.getOrNull() ?: continue
-                    if (refetchedResource == null) {
-                        refetchedResource = resource
-                        lookupStorefront = sf
-                    }
-                    if (resource.attributes.isrc.isNotBlank() ||
-                        resource.attributes.extendedAssetUrls.enhancedHls.isNotBlank()
-                    ) {
-                        refetchedResource = resource
-                        lookupStorefront = sf
-                        break
+                val webPlaybackDeferred = async {
+                    runCatching {
+                        api.webPlaybackWidevineAssetUrls(catalogId, track.isLibrary || libraryOnly)
+                    }.getOrDefault(emptyList())
+                }
+                if (!libraryOnly) {
+                    for (sf in storefronts) {
+                        val resource = runCatching { api.catalogSong(sf, catalogId) }.getOrNull() ?: continue
+                        if (refetchedResource == null) {
+                            refetchedResource = resource
+                            lookupStorefront = sf
+                        }
+                        if (resource.attributes.isrc.isNotBlank() ||
+                            resource.attributes.extendedAssetUrls.enhancedHls.isNotBlank()
+                        ) {
+                            refetchedResource = resource
+                            lookupStorefront = sf
+                            break
+                        }
                     }
                 }
                 assetDeferred.await() to webPlaybackDeferred.await()
             }
+            val isLibraryCandidate = track.isLibrary || libraryOnly
             val refetched = refetchedResource?.attributes?.extendedAssetUrls?.enhancedHls
                 ?.takeIf { it.isNotBlank() }
             val extras = buildList {
-                refetched?.let { add(AssetCandidate(it, catalogId, track.isLibrary)) }
-                webPlaybackUrls.forEach { add(AssetCandidate(it, catalogId, track.isLibrary)) }
-                assetUrl?.let { add(AssetCandidate(it, catalogId, track.isLibrary)) }
+                refetched?.let { add(AssetCandidate(it, catalogId, isLibraryCandidate)) }
+                webPlaybackUrls.forEach { add(AssetCandidate(it, catalogId, isLibraryCandidate)) }
+                assetUrl?.let { add(AssetCandidate(it, catalogId, isLibraryCandidate)) }
             }
             if (extras.isNotEmpty()) {
                 candidates = (candidates + extras).distinctBy { it.url }
