@@ -11,6 +11,8 @@ import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
+import com.sonora.music.data.LibraryData
+import com.sonora.music.data.MusicDiskCache
 import com.sonora.music.data.toTrack
 import com.sonora.music.lyrics.LyricsRepository
 import com.sonora.music.playback.AppleHlsResolver
@@ -416,6 +418,29 @@ class PlaybackLogicTest {
         assertEquals(62_250L, lrcLines[1].startMs)
         assertEquals("First synced line", lrcLines[0].text)
         assertEquals(1, LyricsRepository.activeLineIndex(lrcLines, 65_000L))
+    }
+
+    @Test
+    fun musicDiskCachePersistsAndPrunesEntries() {
+        val dir = java.nio.file.Files.createTempDirectory("sonora_disk_cache_test").toFile()
+        try {
+            val cache = MusicDiskCache(dir, maxFiles = 2)
+            val lib = LibraryData(
+                playlists = listOf(com.sonora.music.core.Playlist(id = "p.1", title = "Chill", isLibrary = true)),
+                songs = listOf(Track(id = "123", title = "Song", artist = "Artist")),
+            )
+            cache.write("library_us:42", lib, LibraryData.serializer(), savedAt = 1000L)
+            val restored = cache.read("library_us:42", LibraryData.serializer())
+            assertNotNull(restored)
+            assertEquals(1000L, restored!!.savedAt)
+            assertEquals("Chill", restored.value.playlists.first().title)
+            assertEquals("Song", restored.value.songs.first().title)
+
+            cache.deleteByPrefix("library_")
+            assertNull(cache.read("library_us:42", LibraryData.serializer()))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     private fun hex(value: String): ByteArray =

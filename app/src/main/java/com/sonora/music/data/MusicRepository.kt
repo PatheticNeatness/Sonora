@@ -17,7 +17,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 
+@Serializable
 data class HomeData(
     val storefront: String,
     val topSongs: List<Track>,
@@ -28,6 +32,7 @@ data class HomeData(
     val signedIn: Boolean = false,
 )
 
+@Serializable
 data class ChartsData(
     val storefront: String,
     val songs: List<Track> = emptyList(),
@@ -42,6 +47,7 @@ data class SearchData(
     val artists: List<Artist> = emptyList(),
 )
 
+@Serializable
 data class LibraryData(
     val playlists: List<Playlist> = emptyList(),
     val songs: List<Track> = emptyList(),
@@ -69,6 +75,7 @@ class MusicRepository(
     private val sessionStore: SessionStore,
     private val prefs: AppPrefs,
     val playlistOverrides: PlaylistOverridesStore,
+    private val diskCache: MusicDiskCache? = null,
 ) {
     private data class CacheEntry<T>(val value: T, val at: Long)
     private val homeCache = mutableMapOf<String, CacheEntry<HomeData>>()
@@ -77,6 +84,12 @@ class MusicRepository(
     private val releaseCache = mutableMapOf<String, CacheEntry<ReleaseDetail>>()
     private val playlistArtworkMemo = mutableMapOf<String, String>()
     private val cacheLock = Any()
+
+    init {
+        diskCache?.read(ARTWORK_MEMO_KEY, MapSerializer(String.serializer(), String.serializer()))
+            ?.value
+            ?.let { saved -> synchronized(cacheLock) { playlistArtworkMemo.putAll(saved) } }
+    }
 
     private fun sessionHash(): Int = sessionStore.current?.mediaUserToken?.hashCode() ?: 0
     private fun homeKey(): String = "${activeStorefront()}:${sessionHash()}"
@@ -87,17 +100,75 @@ class MusicRepository(
     private fun fresh(entry: CacheEntry<*>?, ttl: Long): Boolean =
         entry != null && System.currentTimeMillis() - entry.at < ttl
 
-    /** Fresh-or-stale cache snapshots so screens can paint cached content without a spinner. */
-    fun peekHome(): HomeData? = synchronized(cacheLock) { homeCache[homeKey()]?.value }
-    fun peekCharts(type: String): ChartsData? = synchronized(cacheLock) {
-        chartsCache["${activeStorefront()}:$type"]?.value
+    /** Fresh-or-stale snapshots (memory + disk) so screens paint cached playlists & songs immediately on cold start. */
+    fun peekHome(): HomeData? {
+        val key = homeKey()
+        val entry = getOrLoadHomeEntry(key) ?: return null
+        return entry.value.copy(libraryPlaylists = applyPlaylistOverrides(entry.value.libraryPlaylists))
     }
-    fun peekLibrary(): LibraryData? = synchronized(cacheLock) { libraryCache[libraryKey()]?.value }
-    fun peekPlaylist(id: String, library: Boolean): ReleaseDetail? = synchronized(cacheLock) {
-        releaseCache[releaseKey("playlist", id, library)]?.value
+
+    fun peekCharts(type: String): ChartsData? {
+        val key = "${activeStorefront()}:$type"
+        return getOrLoadChartsEntry(key)?.value
     }
-    fun peekAlbum(id: String, library: Boolean): ReleaseDetail? = synchronized(cacheLock) {
-        releaseCache[releaseKey("album", id, library)]?.value
+
+    fun peekLibrary(): LibraryData? {
+        val key = libraryKey()
+        val entry = getOrLoadLibraryEntry(key) ?: return null
+        return entry.value.copy(playlists = applyPlaylistOverrides(entry.value.playlists))
+    }
+
+    fun peekPlaylist(id: String, library: Boolean): ReleaseDetail? {
+        val key = releaseKey("playlist", id, library)
+        val entry = getOrLoadReleaseEntry(key) ?: return null
+        return applyReleaseOverride(entry.value, id, library)
+    }
+
+    fun peekAlbum(id: String, library: Boolean): ReleaseDetail? {
+        val key = releaseKey("album", id, library)
+        return getOrLoadReleaseEntry(key)?.value
+    }
+
+    private fun getOrLoadHomeEntry(key: String): CacheEntry<HomeData>? {
+        synchronized(cacheLock) { homeCache[key]?.let { return it } }
+        val loaded = diskCache?.read("home_$key", HomeData.serializer()) ?: return null
+        val entry = CacheEntry(loaded.value, loaded.savedAt)
+        synchronized(cacheLock) { homeCache[key] = entry }
+        return entry
+    }
+
+    private fun getOrLoadChartsEntry(key: String): CacheEntry<ChartsData>? {
+        synchronized(cacheLock) { chartsCache[key]?.let { return it } }
+        val loaded = diskCache?.read("charts_$key", ChartsData.serializer()) ?: return null
+        val entry = CacheEntry(loaded.value, loaded.savedAt)
+        synchronized(cacheLock) { chartsCache[key] = entry }
+        return entry
+    }
+
+    private fun getOrLoadLibraryEntry(key: String): CacheEntry<LibraryData>? {
+        synchronized(cacheLock) { libraryCache[key]?.let { return it } }
+        val loaded = diskCache?.read("library_$key", LibraryData.serializer()) ?: return null
+        val entry = CacheEntry(loaded.value, loaded.savedAt)
+        synchronized(cacheLock) { libraryCache[key] = entry }
+        return entry
+    }
+
+    private fun getOrLoadReleaseEntry(key: String): CacheEntry<ReleaseDetail>? {
+        synchronized(cacheLock) { releaseCache[key]?.let { return it } }
+        val loaded = diskCache?.read("release_$key", ReleaseDetail.serializer()) ?: return null
+        val entry = CacheEntry(loaded.value, loaded.savedAt)
+        synchronized(cacheLock) { releaseCache[key] = entry }
+        return entry
+    }
+
+    private fun applyReleaseOverride(detail: ReleaseDetail, id: String, library: Boolean): ReleaseDetail {
+        if (!library) return detail
+        val ov = playlistOverrides.overrideFor(id) ?: return detail
+        return detail.copy(
+            title = ov.title?.takeIf { it.isNotBlank() } ?: detail.title,
+            description = ov.description ?: detail.description,
+            artworkUrl = ov.coverUri?.takeIf { it.isNotBlank() } ?: detail.artworkUrl,
+        )
     }
 
     fun activeStorefront(): String {
@@ -121,9 +192,9 @@ class MusicRepository(
         val session = sessionStore.current
         val storefront = activeStorefront()
         val key = homeKey()
-        synchronized(cacheLock) {
-            if (!force) {
-                homeCache[key]?.takeIf { fresh(it, HOME_TTL) }?.let { return it.value }
+        if (!force) {
+            getOrLoadHomeEntry(key)?.takeIf { fresh(it, HOME_TTL) }?.let {
+                return it.value.copy(libraryPlaylists = applyPlaylistOverrides(it.value.libraryPlaylists))
             }
         }
 
@@ -161,17 +232,17 @@ class MusicRepository(
                 signedIn = session != null,
             )
         }
-        synchronized(cacheLock) { homeCache[key] = CacheEntry(data, System.currentTimeMillis()) }
+        val now = System.currentTimeMillis()
+        synchronized(cacheLock) { homeCache[key] = CacheEntry(data, now) }
+        diskCache?.write("home_$key", data, HomeData.serializer(), now)
         return data
     }
 
     suspend fun loadCharts(type: String, force: Boolean = false): ChartsData {
         val storefront = activeStorefront()
         val key = "$storefront:$type"
-        synchronized(cacheLock) {
-            if (!force) {
-                chartsCache[key]?.takeIf { fresh(it, CHARTS_TTL) }?.let { return it.value }
-            }
+        if (!force) {
+            getOrLoadChartsEntry(key)?.takeIf { fresh(it, CHARTS_TTL) }?.let { return it.value }
         }
         val response = api.charts(storefront, type, 25)
         val results = response.results
@@ -189,7 +260,9 @@ class MusicRepository(
                 playlists = results.playlists.firstOrNull()?.data.orEmpty().mapNotNull { it.toPlaylist(storefront) },
             )
         }
-        synchronized(cacheLock) { chartsCache[key] = CacheEntry(data, System.currentTimeMillis()) }
+        val now = System.currentTimeMillis()
+        synchronized(cacheLock) { chartsCache[key] = CacheEntry(data, now) }
+        diskCache?.write("charts_$key", data, ChartsData.serializer(), now)
         return data
     }
 
@@ -207,9 +280,9 @@ class MusicRepository(
     suspend fun loadLibrary(force: Boolean = false): LibraryData {
         val storefront = activeStorefront()
         val key = libraryKey()
-        synchronized(cacheLock) {
-            if (!force) {
-                libraryCache[key]?.takeIf { fresh(it, LIBRARY_TTL) }?.let { return it.value }
+        if (!force) {
+            getOrLoadLibraryEntry(key)?.takeIf { fresh(it, LIBRARY_TTL) }?.let {
+                return it.value.copy(playlists = applyPlaylistOverrides(it.value.playlists))
             }
         }
         val data = coroutineScope {
@@ -223,7 +296,9 @@ class MusicRepository(
                 albums = albumsDeferred.await().mapNotNull { it.toAlbum(storefront) },
             )
         }
-        synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, System.currentTimeMillis()) }
+        val now = System.currentTimeMillis()
+        synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
+        diskCache?.write("library_$key", data, LibraryData.serializer(), now)
         return data
     }
 
@@ -235,7 +310,8 @@ class MusicRepository(
     private suspend fun attachMissingPlaylistArtwork(playlists: List<Playlist>): List<Playlist> {
         if (playlists.none { it.artworkUrl.isNullOrBlank() }) return playlists
         val gate = Semaphore(6)
-        return coroutineScope {
+        var memoChanged = false
+        val enriched = coroutineScope {
             playlists.map { playlist ->
                 if (!playlist.artworkUrl.isNullOrBlank()) {
                     async { playlist }
@@ -249,21 +325,29 @@ class MusicRepository(
                         if (artwork.isNullOrBlank()) {
                             playlist
                         } else {
-                            synchronized(cacheLock) { playlistArtworkMemo[memoKey] = artwork }
+                            if (memo == null) {
+                                synchronized(cacheLock) { playlistArtworkMemo[memoKey] = artwork }
+                                memoChanged = true
+                            }
                             playlist.copy(artworkUrl = artwork)
                         }
                     }
                 }
             }.awaitAll()
         }
+        if (memoChanged) {
+            val snapshot = synchronized(cacheLock) { playlistArtworkMemo.toMap() }
+            diskCache?.write(ARTWORK_MEMO_KEY, snapshot, MapSerializer(String.serializer(), String.serializer()))
+        }
+        return enriched
     }
 
     suspend fun loadPlaylist(id: String, library: Boolean = false, force: Boolean = false): ReleaseDetail {
         val storefront = activeStorefront()
         val key = releaseKey("playlist", id, library)
-        synchronized(cacheLock) {
-            if (!force) {
-                releaseCache[key]?.takeIf { fresh(it, RELEASE_TTL) }?.let { return it.value }
+        if (!force) {
+            getOrLoadReleaseEntry(key)?.takeIf { fresh(it, RELEASE_TTL) }?.let {
+                return applyReleaseOverride(it.value, id, library)
             }
         }
         val (resource, tracks) = if (library) api.libraryPlaylist(id) else api.catalogPlaylist(storefront, id)
@@ -279,7 +363,9 @@ class MusicRepository(
             tracks = mappedTracks,
             isLibrary = library,
         )
-        synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, System.currentTimeMillis()) }
+        val now = System.currentTimeMillis()
+        synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
+        diskCache?.write("release_$key", detail, ReleaseDetail.serializer(), now)
         return detail
     }
 
@@ -288,6 +374,7 @@ class MusicRepository(
             ?: throw IllegalStateException("Only catalog songs can be added to your library.")
         api.addSongToLibrary(catalogId)
         synchronized(cacheLock) { libraryCache.clear() }
+        diskCache?.deleteByPrefix("library_")
     }
 
     suspend fun createLibraryPlaylist(
@@ -311,6 +398,8 @@ class MusicRepository(
             libraryCache.clear()
             homeCache.clear()
         }
+        diskCache?.deleteByPrefix("library_")
+        diskCache?.deleteByPrefix("home_")
         val storefront = activeStorefront()
         val playlist = created?.toPlaylist(storefront, forceLibrary = true)
             ?: Playlist(
@@ -397,6 +486,8 @@ class MusicRepository(
             libraryCache.clear()
             homeCache.clear()
         }
+        diskCache?.deleteByPrefix("library_")
+        diskCache?.deleteByPrefix("home_")
     }
 
     /** Finds the first library playlist containing [track] (checking cached playlists first). */
@@ -424,6 +515,9 @@ class MusicRepository(
             homeCache.clear()
             releaseCache.keys.filter { it.contains(":$playlistId:") }.toList().forEach { releaseCache.remove(it) }
         }
+        diskCache?.deleteByPrefix("library_")
+        diskCache?.deleteByPrefix("home_")
+        diskCache?.deleteContaining(playlistId)
     }
 
     private fun applyPlaylistOverrides(playlists: List<Playlist>): List<Playlist> =
@@ -441,10 +535,8 @@ class MusicRepository(
     suspend fun loadAlbum(id: String, library: Boolean = false, force: Boolean = false): ReleaseDetail {
         val storefront = activeStorefront()
         val key = releaseKey("album", id, library)
-        synchronized(cacheLock) {
-            if (!force) {
-                releaseCache[key]?.takeIf { fresh(it, RELEASE_TTL) }?.let { return it.value }
-            }
+        if (!force) {
+            getOrLoadReleaseEntry(key)?.takeIf { fresh(it, RELEASE_TTL) }?.let { return it.value }
         }
         val (resource, tracks) = if (library) api.libraryAlbum(id) else api.catalogAlbum(storefront, id)
         val album = resource.toAlbum(storefront, library) ?: Album(
@@ -467,7 +559,9 @@ class MusicRepository(
             tracks = mappedTracks,
             isLibrary = library,
         )
-        synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, System.currentTimeMillis()) }
+        val now = System.currentTimeMillis()
+        synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
+        diskCache?.write("release_$key", detail, ReleaseDetail.serializer(), now)
         return detail
     }
 
@@ -484,10 +578,11 @@ class MusicRepository(
     }
 
     companion object {
-        const val HOME_TTL = 10 * 60 * 1000L
-        const val CHARTS_TTL = 15 * 60 * 1000L
-        const val LIBRARY_TTL = 15 * 60 * 1000L
-        const val RELEASE_TTL = 15 * 60 * 1000L
+        private const val ARTWORK_MEMO_KEY = "playlist_artwork_memo"
+        const val HOME_TTL = 15 * 60 * 1000L
+        const val CHARTS_TTL = 30 * 60 * 1000L
+        const val LIBRARY_TTL = 30 * 60 * 1000L
+        const val RELEASE_TTL = 30 * 60 * 1000L
         /** How often open playlist/library screens silently resync while visible. */
         const val SYNC_INTERVAL_MS = 5 * 60 * 1000L
     }

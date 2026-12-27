@@ -5,6 +5,7 @@ import com.sonora.music.api.AppleMusicApi
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.AppPrefs
+import com.sonora.music.data.MusicDiskCache
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.PlaylistOverridesStore
 import com.sonora.music.download.DownloadRepository
@@ -13,6 +14,7 @@ import com.sonora.music.playback.AppleHlsResolver
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.update.UpdateChecker
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 class AppContainer(application: Application) {
@@ -27,7 +29,8 @@ class AppContainer(application: Application) {
     val authManager = AppleAuthManager(sessionStore, httpClient)
     val api = AppleMusicApi(httpClient, sessionStore, authManager)
     val playlistOverrides = PlaylistOverridesStore(application)
-    val repo = MusicRepository(api, sessionStore, prefs, playlistOverrides)
+    val musicDiskCache = MusicDiskCache(File(application.filesDir, "music_cache"))
+    val repo = MusicRepository(api, sessionStore, prefs, playlistOverrides, musicDiskCache)
     val lyrics = LyricsRepository(api, httpClient, sessionStore, prefs)
     val hls = AppleHlsResolver(application, api, httpClient, sessionStore, prefs)
     val downloads = DownloadRepository(application, httpClient, api, sessionStore, authManager, hls, prefs, lyrics)
