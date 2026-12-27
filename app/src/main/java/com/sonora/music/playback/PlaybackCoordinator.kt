@@ -1029,6 +1029,10 @@ class PlaybackCoordinator(
         this is PlaybackException && errorCodeName.startsWith("ERROR_CODE_DRM")
 
     private fun rootMessage(error: Throwable): String {
+        val nativeMessage = (error as? LosslessLicenseUnavailable)?.message
+        if (nativeMessage != null && nativeMessage.startsWith("Native FairPlay failed (")) {
+            return nativeMessage.take(220)
+        }
         var current: Throwable? = error
         var message: String? = null
         while (current != null) {

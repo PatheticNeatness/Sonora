@@ -151,6 +151,7 @@ class AppleHlsResolver(
     @Volatile
     private var rejectedAlacSessionHash: Int? = null
     private val nativeOnlineLocks = ConcurrentHashMap<String, Mutex>()
+    private val nativePreferredAdamIds = ConcurrentHashMap<String, String>()
     private data class VariantResult(
         val playlistUrl: String,
         val playlistBody: String,
@@ -499,18 +500,27 @@ class AppleHlsResolver(
         // cleanup/deletion before a retry starts writing the same output path.
         val lock = nativeOnlineLocks.computeIfAbsent(transcodeCacheKey(track, quality)) { Mutex() }
         return lock.withLock {
-            transcodeNativeOnlineLocked(track, quality, onProgress, isCancelled, onPlayableReady)
+            withNativeCatalogFallback(track) { adamId ->
+                transcodeNativeOnlineLocked(
+                    track = track,
+                    adamId = adamId,
+                    quality = quality,
+                    onProgress = onProgress,
+                    isCancelled = isCancelled,
+                    onPlayableReady = onPlayableReady,
+                )
+            }
         }
     }
 
     private suspend fun transcodeNativeOnlineLocked(
         track: Track,
+        adamId: String,
         quality: AudioQuality,
         onProgress: (Float, String) -> Unit,
         isCancelled: () -> Boolean,
         onPlayableReady: ((TranscodedAudio) -> Unit)? = null,
     ): TranscodedAudio = withContext(Dispatchers.IO) {
-        val adamId = track.playableCatalogId ?: throw IOException("Not a catalog track")
         val caps = TranscodeCapabilities.current()
         val preferred = caps.preferredOutput
             ?: throw LosslessLicenseUnavailable("No lossless output format is supported on this device")
@@ -609,7 +619,32 @@ class AppleHlsResolver(
         onProgress: (Float, String) -> Unit,
         isCancelled: () -> Boolean,
     ): TranscodedAudio = withContext(Dispatchers.IO) {
-        val adamId = track.playableCatalogId ?: throw IOException("Not a catalog track")
+        withNativeCatalogFallback(track) { adamId ->
+            transcodeNativeForId(
+                track = track,
+                adamId = adamId,
+                quality = quality,
+                outDir = outDir,
+                outBaseName = outBaseName,
+                progressFrom = progressFrom,
+                progressTo = progressTo,
+                onProgress = onProgress,
+                isCancelled = isCancelled,
+            )
+        }
+    }
+
+    private suspend fun transcodeNativeForId(
+        track: Track,
+        adamId: String,
+        quality: AudioQuality,
+        outDir: File,
+        outBaseName: String,
+        progressFrom: Float,
+        progressTo: Float,
+        onProgress: (Float, String) -> Unit,
+        isCancelled: () -> Boolean,
+    ): TranscodedAudio = withContext(Dispatchers.IO) {
         val workDir = File(
             context.cacheDir,
             "transcode_work/native_${track.stableKey.safeName()}_${System.currentTimeMillis()}",
@@ -660,6 +695,116 @@ class AppleHlsResolver(
             runCatching { workDir.deleteRecursively() }
         }
     }
+
+    /**
+     * Runs a Native FairPlay operation for the track's catalog ID. Some older library entries keep
+     * a catalog ID that Apple's native FairPlay prepare endpoint no longer recognizes (HTTP 404 or
+     * region unavailable) while a re-released edition of the same recording works. On failure,
+     * search for that edition and retry before reporting the native error.
+     */
+    private suspend fun <T> withNativeCatalogFallback(track: Track, block: suspend (String) -> T): T {
+        val primary = track.playableCatalogId ?: throw IOException("Not a catalog track")
+        val cached = nativePreferredAdamIds[track.stableKey]
+        var lastError: Throwable? = null
+        val tried = mutableListOf<String>()
+        if (cached != null && cached != primary) {
+            try {
+                return block(cached)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Throwable) {
+                nativePreferredAdamIds.remove(track.stableKey, cached)
+                lastError = error
+                tried += cached
+            }
+        }
+        if (primary !in tried) {
+            try {
+                return block(primary)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Throwable) {
+                lastError = error
+                tried += primary
+            }
+        }
+        val alternates = runCatching { findNativeAlternateCatalogIds(track, primary) }
+            .getOrDefault(emptyList())
+            .filter { it !in tried }
+        for (id in alternates.take(4)) {
+            try {
+                val result = block(id)
+                nativePreferredAdamIds[track.stableKey] = id
+                Log.i(TAG, "Using alternate catalog edition $id for native FairPlay (${track.stableKey})")
+                return result
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Throwable) {
+                Log.w(
+                    TAG,
+                    "Native FairPlay failed for alternate catalog edition $id: " +
+                        (error.message ?: error.javaClass.simpleName),
+                )
+                lastError = error
+            }
+        }
+        throw lastError ?: IOException("Native FairPlay failed")
+    }
+
+    private suspend fun findNativeAlternateCatalogIds(track: Track, primaryId: String): List<String> =
+        withContext(Dispatchers.IO) {
+            if (sessionStore.current == null) return@withContext emptyList()
+            val storefronts = buildList {
+                add(track.storefront.lowercase())
+                add(prefs.settings.value.preferredStorefront.lowercase())
+                add(sessionStore.current?.storefront.orEmpty().lowercase())
+                add("us")
+            }.filter { it.matches(Regex("^[a-z]{2}$")) }.distinct()
+            val direct = coroutineScope {
+                storefronts.map { sf ->
+                    async(Dispatchers.IO) {
+                        runCatching { api.catalogSong(sf, primaryId) }.getOrNull()
+                    }
+                }.awaitAll()
+            }
+            val isrc = direct.firstOrNull { !it?.attributes?.isrc.isNullOrBlank() }?.attributes?.isrc
+            var found: List<AppleResource> = if (isrc != null) {
+                coroutineScope {
+                    storefronts.map { sf ->
+                        async(Dispatchers.IO) {
+                            runCatching { api.catalogSongsByIsrc(sf, isrc) }.getOrDefault(emptyList())
+                        }
+                    }.awaitAll().flatten()
+                }
+            } else {
+                emptyList()
+            }
+            if (found.isEmpty()) {
+                val searchedAll = coroutineScope {
+                    storefronts.map { sf ->
+                        async(Dispatchers.IO) {
+                            runCatching {
+                                api.search(sf, "${track.title} ${track.artist}".trim(), limit = 25)
+                            }.getOrNull()?.songs?.data.orEmpty()
+                        }
+                    }.awaitAll().flatten()
+                }
+                found = searchedAll.filter { resource ->
+                    val attr = resource.attributes
+                    val isrcMatch = isrc != null && attr.isrc.equals(isrc, ignoreCase = true)
+                    val titleMatch = normalizedSongTitle(attr.name) == normalizedSongTitle(track.title) &&
+                        (attr.artistName.equals(track.artist, ignoreCase = true) ||
+                            attr.artistName.contains(track.artist, ignoreCase = true) ||
+                            track.artist.contains(attr.artistName, ignoreCase = true)) &&
+                        (track.durationMs <= 0L ||
+                            kotlin.math.abs(attr.durationInMillis - track.durationMs) <= 5000L)
+                    isrcMatch || titleMatch
+                }
+            }
+            found.map { it.id }
+                .filter { it.isNotBlank() && it != primaryId }
+                .distinct()
+        }
 
     private fun nativeLosslessFailure(nativeError: Throwable, cause: Throwable? = null): LosslessLicenseUnavailable {
         val reason = nativeError.message?.takeIf { it.isNotBlank() } ?: nativeError.javaClass.simpleName
