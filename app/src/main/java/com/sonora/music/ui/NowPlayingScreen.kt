@@ -16,6 +16,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,8 +35,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -103,6 +104,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -124,6 +126,7 @@ import com.sonora.music.lyrics.SongLyrics
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1086,7 +1089,6 @@ private fun LyricsPanel(
     onOpenQuality: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val listState = rememberLazyListState()
     val activeIdx = remember(lyrics, positionMs) {
         if (lyrics != null && lyrics.isSynced) {
             LyricsRepository.activeLineIndex(lyrics.lines, positionMs)
@@ -1095,21 +1097,54 @@ private fun LyricsPanel(
         }
     }
 
-    // Temporarily unblur all lines while the user scrolls through lyrics to read or seek.
+    // Start the list near the current line so opening lyrics never flashes at the top and
+    // then jumps down to the active line. Keep the same state while the same lyrics are shown.
+    val initialAnchorIndex = remember(track.stableKey, lyrics) {
+        (activeIdx - 1).coerceAtLeast(0)
+    }
+    val listState = remember(track.stableKey, lyrics) {
+        LazyListState(firstVisibleItemIndex = initialAnchorIndex)
+    }
+
+    // Only user drags put the lyrics into browsing mode (temporarily unblurred).
+    // Programmatic auto-scroll also flips isScrollInProgress, so watching that flag here made
+    // every auto-scroll cancel itself via userBrowsing -> animation stuck/jumping repeatedly.
     var userBrowsing by remember(track.stableKey) { mutableStateOf(false) }
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            userBrowsing = true
-        } else if (userBrowsing) {
-            delay(1800)
-            userBrowsing = false
+    var isDragging by remember(track.stableKey) { mutableStateOf(false) }
+    var dragEpoch by remember(track.stableKey) { mutableStateOf(0) }
+
+    LaunchedEffect(listState, track.stableKey) {
+        listState.interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> {
+                    isDragging = true
+                    dragEpoch++
+                }
+                is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                    isDragging = false
+                    dragEpoch++
+                }
+            }
         }
     }
 
-    LaunchedEffect(activeIdx, userBrowsing) {
-        if (activeIdx >= 0 && !userBrowsing && !listState.isScrollInProgress) {
-            val viewportHeight = listState.layoutInfo.viewportSize.height
-            val centerOffset = if (viewportHeight > 0) -(viewportHeight / 4) else 0
+    LaunchedEffect(isDragging, dragEpoch) {
+        if (isDragging) {
+            userBrowsing = true
+        } else if (userBrowsing) {
+            delay(1800)
+            if (!isDragging) userBrowsing = false
+        }
+    }
+
+    LaunchedEffect(activeIdx, userBrowsing, listState) {
+        if (activeIdx >= 0 && !userBrowsing) {
+            // Wait for the lazy list to be measured before calculating the anchor offset.
+            val viewportHeight = snapshotFlow { listState.layoutInfo.viewportSize.height }
+                .first { it > 0 }
+            // Let any previous fling/scroll settle before starting the smooth recenter.
+            snapshotFlow { listState.isScrollInProgress }.first { !it }
+            val centerOffset = -(viewportHeight / 4)
             listState.animateScrollToItem(index = activeIdx, scrollOffset = centerOffset)
         }
     }
@@ -1205,10 +1240,7 @@ private fun LyricsPanel(
 
                         val targetBlur = when {
                             !hasSyncedFocus || userBrowsing || distance == 0 -> 0.dp
-                            distance == 1 -> 1.5.dp
-                            distance == 2 -> 3.0.dp
-                            distance == 3 -> 4.6.dp
-                            else -> (4.6f + (distance - 3) * 1.2f).coerceAtMost(8.0f).dp
+                            else -> (distance * 1.8f).coerceAtMost(16f).dp
                         }
                         val targetScale = when {
                             !hasSyncedFocus -> 0.96f
