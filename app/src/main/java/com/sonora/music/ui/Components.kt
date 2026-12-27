@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -62,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -76,6 +78,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -93,7 +96,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Playlist
@@ -278,19 +282,42 @@ fun Artwork(
         )
         val resolved = artworkAt(url, sizePx)
         var useFallback by remember(resolved) { mutableStateOf(false) }
+        var retainedPainter by remember { mutableStateOf<Painter?>(null) }
+        LaunchedEffect(resolved) {
+            if (resolved.isNullOrBlank()) retainedPainter = null
+        }
         if (!resolved.isNullOrBlank()) {
             val model = if (useFallback) artworkFallbackUrl(resolved) else resolved
-            AsyncImage(
+            val painter = rememberAsyncImagePainter(
                 model = model,
-                contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
                 onError = {
                     if (!useFallback) {
                         val fallback = artworkFallbackUrl(resolved)
                         if (fallback != resolved) useFallback = true
                     }
                 },
+            )
+            val imageState by painter.state.collectAsState()
+            LaunchedEffect(imageState) {
+                val success = imageState as? AsyncImagePainter.State.Success
+                if (success != null) retainedPainter = success.painter
+            }
+            // Keep showing the last successfully loaded cover while a refreshed/fallback URL
+            // resolves so periodic verification never blanks artwork to the gray placeholder.
+            retainedPainter?.let { retained ->
+                Image(
+                    painter = retained,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+            Image(
+                painter = painter,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
             )
         }
     }

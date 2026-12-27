@@ -758,12 +758,32 @@ class MusicRepository(
      * updates with local overrides, updates disk cache, and returns the new snapshot only if it
      * differs from what is currently cached. Never throws on transient network errors.
      */
+    private fun storeReconciledHome(key: String, data: HomeData) {
+        val now = System.currentTimeMillis()
+        synchronized(cacheLock) { homeCache[key] = CacheEntry(data, now) }
+        diskCache?.write("home_$key", data, HomeData.serializer(), now)
+    }
+
+    private fun storeReconciledLibrary(key: String, data: LibraryData) {
+        val now = System.currentTimeMillis()
+        synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
+        diskCache?.write("library_v3_$key", data, LibraryData.serializer(), now)
+    }
+
+    private fun storeReconciledRelease(key: String, detail: ReleaseDetail) {
+        val now = System.currentTimeMillis()
+        synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
+        diskCache?.write("release_$key", detail, ReleaseDetail.serializer(), now)
+    }
+
     suspend fun verifyHomeIfStale(maxAgeMs: Long = VERIFY_INTERVAL_MS): HomeData? {
         val key = homeKey()
         val existing = getOrLoadHomeEntry(key)
         if (existing != null && fresh(existing, maxAgeMs)) return null
         val freshData = runCatching { loadHome(force = true) }.getOrNull() ?: return null
-        return if (existing?.value != freshData) freshData else null
+        val reconciled = reconcileHome(existing?.value, freshData)
+        if (reconciled != freshData) storeReconciledHome(key, reconciled)
+        return if (existing == null || !sameHomeForUi(existing.value, reconciled)) reconciled else null
     }
 
     suspend fun verifyLibraryIfStale(maxAgeMs: Long = VERIFY_INTERVAL_MS): LibraryData? {
@@ -772,7 +792,9 @@ class MusicRepository(
         val existing = getOrLoadLibraryEntry(key)
         if (existing != null && fresh(existing, maxAgeMs)) return null
         val freshData = runCatching { loadLibrary(force = true) }.getOrNull() ?: return null
-        return if (existing?.value != freshData) freshData else null
+        val reconciled = reconcileLibrary(existing?.value, freshData)
+        if (reconciled != freshData) storeReconciledLibrary(key, reconciled)
+        return if (existing == null || !sameLibraryForUi(existing.value, reconciled)) reconciled else null
     }
 
     suspend fun verifyPlaylistIfStale(
@@ -784,7 +806,9 @@ class MusicRepository(
         val existing = getOrLoadReleaseEntry(key)
         if (existing != null && fresh(existing, maxAgeMs)) return null
         val freshData = runCatching { loadPlaylist(id, library, force = true) }.getOrNull() ?: return null
-        return if (existing?.value != freshData) freshData else null
+        val reconciled = reconcileReleaseDetail(existing?.value, freshData)
+        if (reconciled != freshData) storeReconciledRelease(key, reconciled)
+        return if (existing == null || !sameReleaseForUi(existing.value, reconciled)) reconciled else null
     }
 
     suspend fun verifyAlbumIfStale(
@@ -796,7 +820,9 @@ class MusicRepository(
         val existing = getOrLoadReleaseEntry(key)
         if (existing != null && fresh(existing, maxAgeMs)) return null
         val freshData = runCatching { loadAlbum(id, library, force = true) }.getOrNull() ?: return null
-        return if (existing?.value != freshData) freshData else null
+        val reconciled = reconcileReleaseDetail(existing?.value, freshData)
+        if (reconciled != freshData) storeReconciledRelease(key, reconciled)
+        return if (existing == null || !sameReleaseForUi(existing.value, reconciled)) reconciled else null
     }
 
     companion object {

@@ -360,7 +360,10 @@ fun HomeScreen(
                         item {
                             SectionHeader(title = strings.topSongs, onSeeAll = { onOpenCharts("songs") })
                         }
-                        itemsIndexed(topSongs.drop(1).take(6)) { index, track ->
+                        itemsIndexed(
+                            topSongs.drop(1).take(6),
+                            key = { _, track -> "top-${track.stableKey}" },
+                        ) { index, track ->
                             val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
                             TrackRow(
                                 track = offlineDisplayTrack(track, offline),
@@ -406,7 +409,14 @@ fun HomeScreen(
                     }
                     if (signedIn && home.recentlyPlayed.isNotEmpty()) {
                         item { SectionHeader(title = strings.recentlyPlayed) }
-                        itemsIndexed(home.recentlyPlayed.take(6), key = { index, track -> "recent-${track.stableKey}-$index" }) { _, track ->
+                        val recentTracks = home.recentlyPlayed.take(6)
+                        itemsIndexed(
+                            recentTracks,
+                            key = { index, track ->
+                                val first = recentTracks.indexOfFirst { it.stableKey == track.stableKey }
+                                if (first == index) "recent-${track.stableKey}" else "recent-${track.stableKey}-$index"
+                            },
+                        ) { _, track ->
                             val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
                             TrackRow(
                                 track = offlineDisplayTrack(track, offline),
