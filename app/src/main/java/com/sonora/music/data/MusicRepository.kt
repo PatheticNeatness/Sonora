@@ -285,7 +285,7 @@ class MusicRepository(
 
     private fun getOrLoadLibraryEntry(key: String): CacheEntry<LibraryData>? {
         synchronized(cacheLock) { libraryCache[key]?.let { return it } }
-        val loaded = diskCache?.read("library_v3_$key", LibraryData.serializer()) ?: return null
+        val loaded = diskCache?.read("library_v4_$key", LibraryData.serializer()) ?: return null
         val entry = CacheEntry(loaded.value, loaded.savedAt)
         synchronized(cacheLock) { libraryCache[key] = entry }
         return entry
@@ -451,15 +451,18 @@ class MusicRepository(
             }
         }
         val data = coroutineScope {
-            val playlistsDeferred = async { api.libraryPlaylists(100) }
+            val playlistsDeferred = async {
+                val page = api.libraryPlaylists(100)
+                val playlists = page.items.mapIndexedNotNull { idx, res ->
+                    res.toPlaylist(storefront, addedOrder = if (page.sortedByDateAddedDesc) idx else -1)
+                }
+                attachMissingPlaylistArtwork(attachPlaylistTrackCounts(playlists))
+            }
             val songsDeferred = async { api.librarySongs(100) }
             val albumsDeferred = async { api.libraryAlbums(100) }
-            val playlistsPage = playlistsDeferred.await()
+            val playlists = playlistsDeferred.await()
             val songsPage = songsDeferred.await()
             val albumsPage = albumsDeferred.await()
-            val playlists = playlistsPage.items.mapIndexedNotNull { idx, res ->
-                res.toPlaylist(storefront, addedOrder = if (playlistsPage.sortedByDateAddedDesc) idx else -1)
-            }
             val songs = songsPage.items.mapIndexedNotNull { idx, res ->
                 res.toTrack(storefront, addedOrder = if (songsPage.sortedByDateAddedDesc) idx else -1)
             }
@@ -467,14 +470,14 @@ class MusicRepository(
                 res.toAlbum(storefront, addedOrder = if (albumsPage.sortedByDateAddedDesc) idx else -1)
             }
             LibraryData(
-                playlists = applyPlaylistOverrides(attachMissingPlaylistArtwork(playlists)),
+                playlists = applyPlaylistOverrides(playlists),
                 songs = songs,
                 albums = albums,
             )
         }
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
-        diskCache?.write("library_v3_$key", data, LibraryData.serializer(), now)
+        diskCache?.write("library_v4_$key", data, LibraryData.serializer(), now)
         return data
     }
 
@@ -516,6 +519,26 @@ class MusicRepository(
             diskCache?.write(ARTWORK_MEMO_KEY, snapshot, MapSerializer(String.serializer(), String.serializer()))
         }
         return enriched
+    }
+
+    /**
+     * Apple's library playlist list omits trackCount, so backfill each playlist's real song
+     * total from its tracks relationship metadata. Bounded concurrency keeps sync responsive.
+     */
+    private suspend fun attachPlaylistTrackCounts(playlists: List<Playlist>): List<Playlist> {
+        if (playlists.isEmpty()) return playlists
+        val gate = Semaphore(4)
+        return coroutineScope {
+            playlists.map { playlist ->
+                async {
+                    if (playlist.id.isBlank()) return@async playlist
+                    val count = gate.withPermit {
+                        runCatching { api.libraryPlaylistTrackCount(playlist.id) }.getOrNull()
+                    }
+                    if (count != null) playlist.copy(trackCount = count) else playlist
+                }
+            }.awaitAll()
+        }
     }
 
     suspend fun loadPlaylist(id: String, library: Boolean = false, force: Boolean = false): ReleaseDetail {
@@ -767,7 +790,7 @@ class MusicRepository(
     private fun storeReconciledLibrary(key: String, data: LibraryData) {
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
-        diskCache?.write("library_v3_$key", data, LibraryData.serializer(), now)
+        diskCache?.write("library_v4_$key", data, LibraryData.serializer(), now)
     }
 
     private fun storeReconciledRelease(key: String, detail: ReleaseDetail) {

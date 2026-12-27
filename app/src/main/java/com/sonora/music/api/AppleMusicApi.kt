@@ -205,6 +205,20 @@ class AppleMusicApi(
             maxPages = maxPages,
         )
 
+    /**
+     * Library playlist list items omit `trackCount`; the tracks relationship reports the total
+     * in `meta.total`, so one lightweight page request per playlist gives the real song count.
+     */
+    suspend fun libraryPlaylistTrackCount(id: String): Int {
+        val body = get(
+            "/v1/me/library/playlists/$id/tracks",
+            listOf("limit" to "1"),
+            requiresSession = true,
+        )
+        val decoded = json.decodeFromString<AppleResourceListResponse>(body)
+        return maxOf(decoded.meta.total, decoded.data.size)
+    }
+
     suspend fun librarySongs(limit: Int = 100): LibraryCollectionPage =
         fetchLibraryCollection(
             path = "/v1/me/library/songs",
@@ -357,7 +371,7 @@ class AppleMusicApi(
             ?: throw AppleApiException(404, "This library playlist could not be found.")
         val tracks = loadRemainingTracks(
             initial = resource.relationships.tracks.data,
-            trackCount = resource.attributes.trackCount,
+            trackCount = maxOf(resource.attributes.trackCount, resource.relationships.tracks.meta.total),
             fetchPage = { offset ->
                 val baseParams = listOf(
                     "limit" to TRACK_PAGE_LIMIT.toString(),

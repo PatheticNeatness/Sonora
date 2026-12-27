@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -367,7 +368,7 @@ fun LibraryScreen(
                 },
                 actions = {
                     if (session != null) {
-                        Box {
+                        if (selectedTab in 0..2) Box {
                             IconButton(onClick = { showSortMenu = true }) {
                                 Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = strings.sortBy)
                             }
@@ -409,7 +410,7 @@ fun LibraryScreen(
                                             },
                                         )
                                     }
-                                    else -> AlbumSortOption.entries.forEach { option ->
+                                    2 -> AlbumSortOption.entries.forEach { option ->
                                         val activeSort = settings.libraryAlbumSort == option
                                         DropdownMenuItem(
                                             text = {
@@ -509,13 +510,21 @@ fun LibraryScreen(
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                val tabs = listOf(strings.playlists, strings.songs, strings.albums)
+                val tabs = listOf(strings.playlists, strings.songs, strings.albums, strings.recentlyAdded)
                 tabs.forEachIndexed { index, label ->
                     SegmentedButton(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
-                    ) { Text(label, maxLines = 1) }
+                    ) {
+                        Text(
+                            label,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             if (!actionNotice.isNullOrBlank()) {
@@ -533,6 +542,9 @@ fun LibraryScreen(
                 }
             }
             val library = data
+            val recentLibraryItems = remember(library?.playlists, library?.albums) {
+                buildRecentLibraryItems(library?.playlists.orEmpty(), library?.albums.orEmpty())
+            }
             when {
                 loading && library == null -> Box(Modifier.fillMaxSize()) {
                     AppLoading(label = strings.loadingLibrary, modifier = Modifier.align(Alignment.Center))
@@ -548,6 +560,7 @@ fun LibraryScreen(
                         songs = library.songs.sortedByOption(settings.librarySongSort),
                         albums = library.albums.sortedByOption(settings.libraryAlbumSort),
                     ),
+                    recentItems = recentLibraryItems,
                     playback = playback,
                     downloads = downloads,
                     activeTrackKey = activeTrackState.first,
@@ -619,6 +632,7 @@ fun LibraryScreen(
 private fun keyedLibraryContent(
     tab: Int,
     data: LibraryData,
+    recentItems: List<RecentLibraryItem>,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
     activeTrackKey: String?,
@@ -817,7 +831,7 @@ private fun keyedLibraryContent(
                     }
                 }
             }
-            else -> LazyColumn(
+            2 -> LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
@@ -846,6 +860,47 @@ private fun keyedLibraryContent(
                     )
                 }
             }
+            else -> LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
+            ) {
+                if (syncError != null) {
+                    item(key = "library-recent-error") {
+                        TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
+                    }
+                }
+                if (recentItems.isEmpty()) {
+                    item {
+                        EmptyState(
+                            icon = Icons.Rounded.LibraryMusic,
+                            title = strings.recentlyAdded,
+                            message = strings.nothingRecentlyAddedMessage,
+                        )
+                    }
+                }
+                itemsIndexed(recentItems, key = { _, item -> item.key }) { _, item ->
+                    when (item) {
+                        is RecentLibraryItem.PlaylistItem -> LibraryPlaylistRow(
+                            playlist = item.playlist,
+                            onClick = { onOpenPlaylist(item.playlist) },
+                            onDownload = { onDownloadPlaylist(item.playlist) },
+                            onRemoveDownloads = { onRemovePlaylistDownloads(item.playlist) },
+                            onEdit = { onEditPlaylist(item.playlist) },
+                            onDelete = { onDeletePlaylist(item.playlist) },
+                        )
+                        is RecentLibraryItem.AlbumItem -> SimpleLibraryRow(
+                            title = item.album.title,
+                            subtitle = listOf(
+                                item.album.artist,
+                                item.album.trackCount.takeIf { it > 0 }?.let { strings.trackCountText(it) },
+                            ).filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
+                            artworkUrl = item.album.artworkUrl,
+                            onClick = { onOpenAlbum(item.album) },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -863,7 +918,7 @@ private fun LibraryPlaylistRow(
     var menuOpen by remember { mutableStateOf(false) }
     val subtitle = listOf(
         playlist.curator.takeIf { it.isNotBlank() },
-        playlist.trackCount.takeIf { it > 0 }?.let { strings.trackCountText(it) },
+        strings.trackCountText(playlist.trackCount),
     ).filterNotNull().joinToString(" · ")
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
@@ -923,6 +978,41 @@ private fun LibraryPlaylistRow(
             }
         }
     }
+}
+
+private sealed interface RecentLibraryItem {
+    val key: String
+    val dateAdded: String
+    val addedOrder: Int
+    val originalIndex: Int
+
+    data class PlaylistItem(val playlist: Playlist, override val originalIndex: Int) : RecentLibraryItem {
+        override val key: String get() = "playlist:${playlist.id}"
+        override val dateAdded: String get() = playlist.dateAdded
+        override val addedOrder: Int get() = playlist.addedOrder
+    }
+
+    data class AlbumItem(val album: Album, override val originalIndex: Int) : RecentLibraryItem {
+        override val key: String get() = "album:${album.id}"
+        override val dateAdded: String get() = album.dateAdded
+        override val addedOrder: Int get() = album.addedOrder
+    }
+}
+
+private fun buildRecentLibraryItems(
+    playlists: List<Playlist>,
+    albums: List<Album>,
+): List<RecentLibraryItem> {
+    val entries = buildList {
+        albums.forEachIndexed { index, album -> add(RecentLibraryItem.AlbumItem(album, index)) }
+        playlists.forEachIndexed { index, playlist -> add(RecentLibraryItem.PlaylistItem(playlist, index)) }
+    }
+    return entries.sortedWith(
+        compareByDescending<RecentLibraryItem> { it.dateAdded.isNotBlank() }
+            .thenByDescending { it.dateAdded }
+            .thenBy { if (it.addedOrder >= 0) it.addedOrder else Int.MAX_VALUE }
+            .thenByDescending { it.originalIndex },
+    )
 }
 
 @Composable

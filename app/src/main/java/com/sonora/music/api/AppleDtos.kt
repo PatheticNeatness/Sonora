@@ -94,10 +94,16 @@ data class AppleAttributes(
 )
 
 @Serializable
+data class ApplePageMeta(
+    val total: Int = 0,
+)
+
+@Serializable
 data class AppleTrackRelationship(
     val data: List<AppleResource> = emptyList(),
     val href: String = "",
     val next: String = "",
+    val meta: ApplePageMeta = ApplePageMeta(),
 )
 
 @Serializable
@@ -124,6 +130,7 @@ data class AppleResourceResponse(
 data class AppleResourceListResponse(
     val data: List<AppleResource> = emptyList(),
     val next: String = "",
+    val meta: ApplePageMeta = ApplePageMeta(),
 )
 
 @Serializable
