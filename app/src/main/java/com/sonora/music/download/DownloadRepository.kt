@@ -308,7 +308,7 @@ class DownloadRepository(
     private suspend fun acquireOfflineLicense(adamId: String, pssh: String, isLibrary: Boolean): String {
         val psshBytes = AppleHlsResolver.decodePsshBytes(pssh)
             ?: throw IOException("Invalid PSSH in playlist")
-        val callback = AppleWidevineDrmCallback(sessionStore, authManager, adamId, pssh, isLibrary)
+        val callback = AppleWidevineDrmCallback(sessionStore, authManager, adamId, pssh, isLibrary, http)
         val schemeData = DrmInitData.SchemeData(C.WIDEVINE_UUID, MimeTypes.VIDEO_MP4, psshBytes)
         val format = Format.Builder().setDrmInitData(DrmInitData(schemeData)).build()
         val manager = DefaultDrmSessionManager.Builder()

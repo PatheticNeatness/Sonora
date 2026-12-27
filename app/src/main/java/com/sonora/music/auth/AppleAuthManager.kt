@@ -26,13 +26,13 @@ class AppleAuthException(message: String) : Exception(message)
  */
 class AppleAuthManager(
     private val sessionStore: SessionStore,
-) {
-    private val client = OkHttpClient.Builder()
+    private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(45, TimeUnit.SECONDS)
         .followRedirects(true)
-        .build()
+        .build(),
+) {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val tokenMutex = Mutex()

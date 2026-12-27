@@ -22,7 +22,7 @@ class AppContainer(application: Application) {
         .callTimeout(45, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
-    val authManager = AppleAuthManager(sessionStore)
+    val authManager = AppleAuthManager(sessionStore, httpClient)
     val api = AppleMusicApi(httpClient, sessionStore, authManager)
     val repo = MusicRepository(api, sessionStore, prefs)
     val hls = AppleHlsResolver(application, api, httpClient, sessionStore, prefs)

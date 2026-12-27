@@ -239,10 +239,11 @@ class AppleHlsResolver(
             refetched,
         ).distinct()
         val alacSupported = hasDeviceAlacDecoder()
-        val allowAlac = quality.wantsLossless && alacSupported
+        val effectiveQuality = quality.effectiveForDevice(alacSupported)
+        val allowAlac = effectiveQuality.wantsLossless && alacSupported
         for (masterUrl in candidates) {
             val master = runCatching { fetchText(masterUrl) }.getOrNull() ?: continue
-            val variants = preferredVariants(master, quality = quality, allowAlac = allowAlac)
+            val variants = preferredVariants(master, quality = effectiveQuality, allowAlac = allowAlac)
             if (variants.isEmpty()) {
                 val media = master
                 val pssh = widevinePssh(media) ?: continue
@@ -257,13 +258,9 @@ class AppleHlsResolver(
                     if (variant.isLossless) skippedLosslessNoWidevine = true
                     continue
                 }
-                val note = when {
-                    quality.wantsLossless && !variant.isLossless && !alacSupported ->
-                        "This device has no ALAC codec — using ${variant.toQualityInfo().shortTag()}"
-                    quality.wantsLossless && !variant.isLossless && skippedLosslessNoWidevine ->
-                        "Lossless stream has no Widevine key — using ${variant.toQualityInfo().shortTag()}"
-                    else -> null
-                }
+                val note = if (effectiveQuality.wantsLossless && !variant.isLossless && skippedLosslessNoWidevine) {
+                    "Lossless stream has no Widevine key — using ${variant.toQualityInfo().shortTag()}"
+                } else null
                 return VariantResult(playlistUrl, media, pssh, variant.toQualityInfo(), note)
             }
         }

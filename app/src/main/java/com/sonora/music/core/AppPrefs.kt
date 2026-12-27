@@ -15,6 +15,8 @@ data class AppSettings(
     val preferredStorefront: String = "",
     val streamingQuality: AudioQuality = AudioQuality.HIGH,
     val downloadQuality: AudioQuality = AudioQuality.HIGH,
+    val nowPlayingArtworkBackground: Boolean = true,
+    val nowPlayingAnimateBackground: Boolean = true,
 )
 
 class AppPrefs(context: Context) {
@@ -39,6 +41,8 @@ class AppPrefs(context: Context) {
             preferredStorefront = prefs.getString(KEY_STOREFRONT, "") ?: "",
             streamingQuality = readQuality(KEY_STREAMING_QUALITY, AudioQuality.HIGH),
             downloadQuality = readQuality(KEY_DOWNLOAD_QUALITY, AudioQuality.HIGH),
+            nowPlayingArtworkBackground = prefs.getBoolean(KEY_NP_ARTWORK_BG, true),
+            nowPlayingAnimateBackground = prefs.getBoolean(KEY_NP_ANIMATE_BG, true),
         )
     }
 
@@ -85,6 +89,16 @@ class AppPrefs(context: Context) {
         _settings.value = _settings.value.copy(downloadQuality = quality)
     }
 
+    fun setNowPlayingArtworkBackground(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NP_ARTWORK_BG, enabled).apply()
+        _settings.value = _settings.value.copy(nowPlayingArtworkBackground = enabled)
+    }
+
+    fun setNowPlayingAnimateBackground(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NP_ANIMATE_BG, enabled).apply()
+        _settings.value = _settings.value.copy(nowPlayingAnimateBackground = enabled)
+    }
+
     fun addRecentSearch(query: String) {
         val clean = query.trim()
         if (clean.length < 2) return
@@ -111,6 +125,8 @@ class AppPrefs(context: Context) {
         const val KEY_STOREFRONT = "storefront"
         const val KEY_STREAMING_QUALITY = "streaming_quality"
         const val KEY_DOWNLOAD_QUALITY = "download_quality"
+        const val KEY_NP_ARTWORK_BG = "np_artwork_bg"
+        const val KEY_NP_ANIMATE_BG = "np_animate_bg"
         const val KEY_RECENT_SEARCHES = "recent_searches"
     }
 }

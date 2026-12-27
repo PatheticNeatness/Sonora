@@ -77,7 +77,7 @@ class SessionStore(context: Context) {
     }
 
     private fun write(session: AppleSession) {
-        runCatching {
+        try {
             val plain = json.encodeToString(session).encodeToByteArray()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, secretKey())
@@ -85,6 +85,7 @@ class SessionStore(context: Context) {
             val ciphertext = cipher.doFinal(plain)
             val blob = Base64.encodeToString(iv + ciphertext, Base64.NO_WRAP)
             prefs.edit().putString(KEY_BLOB, blob).apply()
+        } catch (_: Exception) {
         }
     }
 

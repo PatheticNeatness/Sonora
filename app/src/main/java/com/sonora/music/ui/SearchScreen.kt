@@ -226,6 +226,7 @@ private fun SearchResults(
     onOpenArtist: (Artist) -> Unit,
 ) {
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    val playbackState by playback.state.collectAsStateWithLifecycle()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 8.dp, bottom = bottomOverlayPadding + 16.dp),
@@ -234,8 +235,11 @@ private fun SearchResults(
         if (data.songs.isNotEmpty()) {
             item { SectionHeader(title = "Songs") }
             itemsIndexed(data.songs.take(8), key = { index, t -> "song-${t.stableKey}-$index" }) { index, track ->
+                val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
                 TrackRow(
                     track = track,
+                    isCurrent = isCurrent,
+                    isPlaying = isCurrent && playbackState.isPlaying,
                     onClick = { playback.playQueue(data.songs, index) },
                     downloadState = computeDownloadState(track, offline, active),
                     onDownload = { handleTrackDownload(track, downloads, offline, active) },

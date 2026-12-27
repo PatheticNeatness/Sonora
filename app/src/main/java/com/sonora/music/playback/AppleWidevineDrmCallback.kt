@@ -44,6 +44,7 @@ class AppleWidevineDrmCallback(
     private val adamId: String,
     private val pssh: String,
     private val isLibrary: Boolean = false,
+    private val httpClient: OkHttpClient = sharedHttpClient,
 ) : MediaDrmCallback {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -171,7 +172,7 @@ class AppleWidevineDrmCallback(
         const val LICENSE_ENDPOINT =
             "https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/acquireWebPlaybackLicense"
 
-        private val httpClient = OkHttpClient.Builder()
+        private val sharedHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(45, TimeUnit.SECONDS)

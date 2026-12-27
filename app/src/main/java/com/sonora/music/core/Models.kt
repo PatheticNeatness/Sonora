@@ -91,6 +91,14 @@ enum class AudioQuality(
 
     val wantsLossless: Boolean
         get() = this == LOSSLESS || this == HI_RES_LOSSLESS
+
+    fun effectiveForDevice(alacSupported: Boolean): AudioQuality =
+        if (wantsLossless && !alacSupported) HIGH else this
+
+    companion object {
+        fun bestSupported(alacSupported: Boolean): AudioQuality =
+            if (alacSupported) HI_RES_LOSSLESS else HIGH
+    }
 }
 
 @Serializable

@@ -333,6 +333,8 @@ fun TrackRow(
     showArtwork: Boolean = true,
     trailingNumber: Int? = null,
     showDownload: Boolean = true,
+    titleColor: Color = MaterialTheme.colorScheme.onSurface,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     Row(
         modifier = modifier
@@ -346,7 +348,7 @@ fun TrackRow(
             Text(
                 text = trailingNumber.toString(),
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = subtitleColor,
                 modifier = Modifier.width(24.dp),
             )
         }
@@ -365,7 +367,7 @@ fun TrackRow(
                     text = track.title,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    color = if (isCurrent) MaterialTheme.colorScheme.primary else titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -374,7 +376,7 @@ fun TrackRow(
                     Icon(
                         imageVector = Icons.Rounded.Explicit,
                         contentDescription = "Explicit",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = subtitleColor,
                         modifier = Modifier.size(15.dp),
                     )
                 }
@@ -382,7 +384,7 @@ fun TrackRow(
             Text(
                 text = listOf(track.artist, track.album).filter { it.isNotBlank() }.distinct().joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = subtitleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -398,7 +400,7 @@ fun TrackRow(
             Text(
                 text = formatDuration(track.durationMs),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = subtitleColor,
             )
         }
         if (showDownload) {
@@ -526,12 +528,24 @@ val STOREFRONTS: List<Pair<String, String>> = listOf(
     "au" to "Australia",
     "nz" to "New Zealand",
     "ie" to "Ireland",
+    "ru" to "Russia",
+    "ua" to "Ukraine",
+    "kz" to "Kazakhstan",
     "de" to "Germany",
     "fr" to "France",
     "it" to "Italy",
     "es" to "Spain",
+    "pt" to "Portugal",
     "nl" to "Netherlands",
+    "be" to "Belgium",
+    "ch" to "Switzerland",
+    "at" to "Austria",
+    "pl" to "Poland",
     "se" to "Sweden",
+    "no" to "Norway",
+    "dk" to "Denmark",
+    "fi" to "Finland",
+    "tr" to "Turkey",
     "jp" to "Japan",
     "kr" to "South Korea",
     "cn" to "China",
@@ -541,12 +555,70 @@ val STOREFRONTS: List<Pair<String, String>> = listOf(
     "in" to "India",
     "br" to "Brazil",
     "mx" to "Mexico",
+    "ar" to "Argentina",
     "za" to "South Africa",
     "ae" to "United Arab Emirates",
 )
 
 fun storefrontName(code: String): String =
     STOREFRONTS.firstOrNull { it.first.equals(code, ignoreCase = true) }?.second ?: code.uppercase()
+
+/**
+ * Top bar sync action button: one tap refreshes immediately, showing a subtle spinner while syncing.
+ */
+@Composable
+fun TopSyncAction(
+    syncing: Boolean,
+    onSync: () -> Unit,
+    contentDescription: String = "Sync now",
+) {
+    IconButton(onClick = onSync, enabled = !syncing) {
+        if (syncing) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Icon(Icons.Rounded.Refresh, contentDescription = contentDescription)
+        }
+    }
+}
+
+/** Compact error notice placed at the top of a list when a background/manual refresh fails. */
+@Composable
+fun TopSyncErrorBanner(
+    error: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                Icons.Rounded.Error,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onRetry) { Text("Retry") }
+        }
+    }
+}
 
 /**
  * Footer placed at the end of cache-backed lists. It doubles as an explicit Sync button

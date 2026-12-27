@@ -438,6 +438,8 @@ fun SonoraRoot() {
                 ScreenLayer {
                     NowPlayingScreen(
                         playback = container.playback,
+                        artworkBackground = settings.nowPlayingArtworkBackground,
+                        animateBackground = settings.nowPlayingAnimateBackground,
                         onBack = { showNowPlaying = false },
                     )
                 }

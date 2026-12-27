@@ -17,6 +17,7 @@ import com.sonora.music.playback.AppleWidevineDrmCallback
 import com.sonora.music.update.GitHubReleaseAsset
 import com.sonora.music.update.GitHubReleaseDto
 import com.sonora.music.update.UpdateChecker
+import com.sonora.music.ui.extractPaletteFromArgb
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -356,6 +357,32 @@ class PlaybackLogicTest {
         assertEquals("1.2.0", info.version)
         assertEquals("Sonora-v1.2.0.apk", info.apkName)
         assertEquals("https://example.com/release.apk", info.apkUrl)
+    }
+
+    @Test
+    fun hardwareAlacGatingFallsBackToBestSupportedTier() {
+        assertEquals(AudioQuality.HIGH, AudioQuality.LOSSLESS.effectiveForDevice(alacSupported = false))
+        assertEquals(AudioQuality.HIGH, AudioQuality.HI_RES_LOSSLESS.effectiveForDevice(alacSupported = false))
+        assertEquals(AudioQuality.STANDARD, AudioQuality.STANDARD.effectiveForDevice(alacSupported = false))
+        assertEquals(AudioQuality.HI_RES_LOSSLESS, AudioQuality.HI_RES_LOSSLESS.effectiveForDevice(alacSupported = true))
+        assertEquals(AudioQuality.HIGH, AudioQuality.bestSupported(alacSupported = false))
+        assertEquals(AudioQuality.HI_RES_LOSSLESS, AudioQuality.bestSupported(alacSupported = true))
+    }
+
+    @Test
+    fun artworkPaletteExtractorHandlesColorfulAndMonochromeCovers() {
+        val redBlue = IntArray(100) { i ->
+            if (i < 60) 0xFFE53935.toInt() else 0xFF1E88E5.toInt()
+        }
+        val colorful = extractPaletteFromArgb(redBlue)
+        assertTrue(colorful.primary.red > colorful.primary.blue)
+        assertTrue(colorful.secondary.blue > colorful.secondary.red)
+        assertTrue(colorful.base.red < 0.25f && colorful.base.green < 0.25f && colorful.base.blue < 0.25f)
+
+        val mono = IntArray(100) { 0xFF888888.toInt() }
+        val monochrome = extractPaletteFromArgb(mono)
+        assertTrue(monochrome.base.red < 0.2f)
+        assertTrue(monochrome.primary.red > monochrome.base.red)
     }
 
     private fun hex(value: String): ByteArray =

@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -150,9 +151,6 @@ private fun ReleaseScreen(
     PeriodicSync(MusicRepository.SYNC_INTERVAL_MS, enabled = detail != null) {
         refreshTick++
     }
-    rememberBottomReachSync(listState, enabled = detail != null && !syncing) {
-        if (!syncing) refreshTick++
-    }
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hasMiniPlayer = playbackState.nowPlaying != null
@@ -172,9 +170,11 @@ private fun ReleaseScreen(
                 },
                 actions = {
                     if (detail != null) {
-                        IconButton(onClick = { refreshTick++ }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
-                        }
+                        TopSyncAction(
+                            syncing = syncing,
+                            onSync = { if (!syncing) refreshTick++ },
+                            contentDescription = "Sync playlist",
+                        )
                     }
                 },
             )
@@ -186,50 +186,53 @@ private fun ReleaseScreen(
                 loading && release == null -> AppLoading(label = "Loading tracks…", modifier = Modifier.align(Alignment.Center))
                 error != null && release == null -> ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 release == null -> Unit
-                else -> LazyColumn(
-                    state = listState,
+                else -> PullToRefreshBox(
+                    isRefreshing = syncing,
+                    onRefresh = { if (!syncing) refreshTick++ },
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = listBottomPadding),
                 ) {
-                    item {
-                        ReleaseHeader(
-                            detail = release,
-                            onPlay = { if (release.tracks.isNotEmpty()) playback.playQueue(release.tracks, 0) },
-                            onShuffle = {
-                                if (release.tracks.isNotEmpty()) playback.playQueue(release.tracks.shuffled(), 0)
-                            },
-                        )
-                    }
-                    if (release.tracks.isEmpty()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = listBottomPadding),
+                    ) {
+                        if (syncError != null) {
+                            item(key = "release-sync-error") {
+                                TopSyncErrorBanner(error = syncError.orEmpty(), onRetry = { if (!syncing) refreshTick++ })
+                            }
+                        }
                         item {
-                            EmptyState(
-                                icon = Icons.Rounded.Album,
-                                title = "No playable tracks",
-                                message = "This release did not include any tracks Apple can play in this storefront.",
+                            ReleaseHeader(
+                                detail = release,
+                                onPlay = { if (release.tracks.isNotEmpty()) playback.playQueue(release.tracks, 0) },
+                                onShuffle = {
+                                    if (release.tracks.isNotEmpty()) playback.playQueue(release.tracks.shuffled(), 0)
+                                },
                             )
                         }
-                    }
-                    itemsIndexed(release.tracks, key = { index, track -> "${track.stableKey}-$index" }) { index, track ->
-                        val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
-                        TrackRow(
-                            track = track,
-                            trailingNumber = index + 1,
-                            showArtwork = true,
-                            isCurrent = isCurrent,
-                            isPlaying = isCurrent && playbackState.isPlaying,
-                            onClick = { playback.playQueue(release.tracks, index) },
-                            downloadState = computeDownloadState(track, offline, active),
-                            onDownload = { handleTrackDownload(track, downloads, offline, active) },
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                    }
-                    item(key = "release-sync-footer") {
-                        SyncFooter(
-                            syncing = syncing,
-                            error = syncError,
-                            onSync = { if (!syncing) refreshTick++ },
-                            idleHint = "Scroll to the end or tap to sync this playlist",
-                        )
+                        if (release.tracks.isEmpty()) {
+                            item {
+                                EmptyState(
+                                    icon = Icons.Rounded.Album,
+                                    title = "No playable tracks",
+                                    message = "This release did not include any tracks Apple can play in this storefront.",
+                                )
+                            }
+                        }
+                        itemsIndexed(release.tracks, key = { index, track -> "${track.stableKey}-$index" }) { index, track ->
+                            val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+                            TrackRow(
+                                track = track,
+                                trailingNumber = index + 1,
+                                showArtwork = true,
+                                isCurrent = isCurrent,
+                                isPlaying = isCurrent && playbackState.isPlaying,
+                                onClick = { playback.playQueue(release.tracks, index) },
+                                downloadState = computeDownloadState(track, offline, active),
+                                onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -371,9 +374,6 @@ fun ChartsScreen(
     PeriodicSync(MusicRepository.SYNC_INTERVAL_MS, enabled = data != null) {
         refreshTick++
     }
-    rememberBottomReachSync(listState, enabled = data != null && !syncing) {
-        if (!syncing) refreshTick++
-    }
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hasMiniPlayer = playbackState.nowPlaying != null
@@ -397,7 +397,11 @@ fun ChartsScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
                 },
                 actions = {
-                    IconButton(onClick = { refreshTick++ }) { Icon(Icons.Rounded.Refresh, contentDescription = "Refresh") }
+                    TopSyncAction(
+                        syncing = syncing,
+                        onSync = { if (!syncing) refreshTick++ },
+                        contentDescription = "Sync chart",
+                    )
                 },
             )
         },
@@ -408,61 +412,64 @@ fun ChartsScreen(
                 loading && charts == null -> AppLoading(label = "Loading chart…", modifier = Modifier.align(Alignment.Center))
                 error != null && charts == null -> ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 charts == null -> Unit
-                else -> LazyColumn(
-                    state = listState,
+                else -> PullToRefreshBox(
+                    isRefreshing = syncing,
+                    onRefresh = { if (!syncing) refreshTick++ },
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = listBottomPadding),
                 ) {
-                    when (type) {
-                        "songs" -> itemsIndexed(charts.songs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
-                            val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
-                            TrackRow(
-                                track = track,
-                                trailingNumber = index + 1,
-                                showArtwork = true,
-                                isCurrent = isCurrent,
-                                isPlaying = isCurrent && playbackState.isPlaying,
-                                onClick = { playback.playQueue(charts.songs, index) },
-                                downloadState = computeDownloadState(track, offline, active),
-                                onDownload = { handleTrackDownload(track, downloads, offline, active) },
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                            )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = listBottomPadding),
+                    ) {
+                        if (syncError != null) {
+                            item(key = "charts-sync-error") {
+                                TopSyncErrorBanner(error = syncError.orEmpty(), onRetry = { if (!syncing) refreshTick++ })
+                            }
                         }
-                        "albums" -> itemsIndexed(charts.albums, key = { index, a -> "${a.id}-$index" }) { index, album ->
-                            SimpleChartRow(
-                                rank = index + 1,
-                                title = album.title,
-                                subtitle = album.artist,
-                                artworkUrl = album.artworkUrl,
-                                onClick = { onOpenAlbum(album) },
-                            )
+                        when (type) {
+                            "songs" -> itemsIndexed(charts.songs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
+                                val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+                                TrackRow(
+                                    track = track,
+                                    trailingNumber = index + 1,
+                                    showArtwork = true,
+                                    isCurrent = isCurrent,
+                                    isPlaying = isCurrent && playbackState.isPlaying,
+                                    onClick = { playback.playQueue(charts.songs, index) },
+                                    downloadState = computeDownloadState(track, offline, active),
+                                    onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                            }
+                            "albums" -> itemsIndexed(charts.albums, key = { index, a -> "${a.id}-$index" }) { index, album ->
+                                SimpleChartRow(
+                                    rank = index + 1,
+                                    title = album.title,
+                                    subtitle = album.artist,
+                                    artworkUrl = album.artworkUrl,
+                                    onClick = { onOpenAlbum(album) },
+                                )
+                            }
+                            else -> itemsIndexed(charts.playlists, key = { index, p -> "${p.id}-$index" }) { index, playlist ->
+                                SimpleChartRow(
+                                    rank = index + 1,
+                                    title = playlist.title,
+                                    subtitle = playlist.curator,
+                                    artworkUrl = playlist.artworkUrl,
+                                    onClick = { onOpenPlaylist(playlist) },
+                                )
+                            }
                         }
-                        else -> itemsIndexed(charts.playlists, key = { index, p -> "${p.id}-$index" }) { index, playlist ->
-                            SimpleChartRow(
-                                rank = index + 1,
-                                title = playlist.title,
-                                subtitle = playlist.curator,
-                                artworkUrl = playlist.artworkUrl,
-                                onClick = { onOpenPlaylist(playlist) },
-                            )
+                        if (charts.songs.isEmpty() && charts.albums.isEmpty() && charts.playlists.isEmpty()) {
+                            item {
+                                EmptyState(
+                                    icon = Icons.Rounded.Album,
+                                    title = "Chart is empty",
+                                    message = "Apple Music returned no items for this chart in the selected storefront.",
+                                )
+                            }
                         }
-                    }
-                    if (charts.songs.isEmpty() && charts.albums.isEmpty() && charts.playlists.isEmpty()) {
-                        item {
-                            EmptyState(
-                                icon = Icons.Rounded.Album,
-                                title = "Chart is empty",
-                                message = "Apple Music returned no items for this chart in the selected storefront.",
-                            )
-                        }
-                    }
-                    item(key = "charts-sync-footer") {
-                        SyncFooter(
-                            syncing = syncing,
-                            error = syncError,
-                            onSync = { if (!syncing) refreshTick++ },
-                            idleHint = "Scroll to the end or tap to refresh this chart",
-                        )
                     }
                 }
             }
@@ -536,6 +543,7 @@ fun ArtistScreen(
 ) {
     var detail by remember(artistId) { mutableStateOf<ArtistDetail?>(null) }
     var loading by remember(artistId) { mutableStateOf(true) }
+    var syncing by remember(artistId) { mutableStateOf(false) }
     var error by remember(artistId) { mutableStateOf<String?>(null) }
     var refreshTick by remember(artistId) { mutableIntStateOf(0) }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
@@ -543,12 +551,15 @@ fun ArtistScreen(
     val playbackState by playback.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(artistId, refreshTick) {
+        val force = refreshTick > 0
         if (detail == null) loading = true
+        if (force) syncing = true
         error = null
         runCatching { repo.loadArtist(artistId) }
             .onSuccess { detail = it }
             .onFailure { error = it.message ?: "Could not load this artist." }
         loading = false
+        syncing = false
     }
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -564,7 +575,11 @@ fun ArtistScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
                 },
                 actions = {
-                    IconButton(onClick = { refreshTick++ }) { Icon(Icons.Rounded.Refresh, contentDescription = "Refresh") }
+                    TopSyncAction(
+                        syncing = syncing,
+                        onSync = { if (!syncing) refreshTick++ },
+                        contentDescription = "Sync artist",
+                    )
                 },
             )
         },
@@ -575,71 +590,82 @@ fun ArtistScreen(
                 loading && info == null -> AppLoading(label = "Loading artist…", modifier = Modifier.align(Alignment.Center))
                 error != null && info == null -> ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 info == null -> Unit
-                else -> LazyColumn(
+                else -> PullToRefreshBox(
+                    isRefreshing = syncing,
+                    onRefresh = { if (!syncing) refreshTick++ },
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = listBottomPadding),
                 ) {
-                    item {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Artwork(
-                                url = info.artist.artworkUrl,
-                                contentDescription = info.artist.name,
-                                modifier = Modifier.size(140.dp),
-                                shape = CircleShape,
-                                sizePx = 600,
-                                iconSize = 44.dp,
-                            )
-                            Text(info.artist.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                            if (info.topSongs.isNotEmpty()) {
-                                Button(onClick = { playback.playQueue(info.topSongs, 0) }) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.size(6.dp))
-                                    Text("Play top songs")
-                                }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = listBottomPadding),
+                    ) {
+                        if (error != null) {
+                            item(key = "artist-sync-error") {
+                                TopSyncErrorBanner(error = error.orEmpty(), onRetry = { if (!syncing) refreshTick++ })
                             }
                         }
-                    }
-                    if (info.topSongs.isNotEmpty()) {
-                        item { SectionHeader(title = "Top Songs") }
-                        itemsIndexed(info.topSongs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
-                            val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
-                            TrackRow(
-                                track = track,
-                                trailingNumber = index + 1,
-                                showArtwork = true,
-                                isCurrent = isCurrent,
-                                isPlaying = isCurrent && playbackState.isPlaying,
-                                onClick = { playback.playQueue(info.topSongs, index) },
-                                downloadState = computeDownloadState(track, offline, active),
-                                onDownload = { handleTrackDownload(track, downloads, offline, active) },
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                            )
-                        }
-                    }
-                    if (info.albums.isNotEmpty()) {
-                        item { SectionHeader(title = "Albums") }
                         item {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                items(info.albums, key = { it.id }) { album ->
-                                    AlbumCard(album = album, onClick = { onOpenAlbum(album) })
+                                Artwork(
+                                    url = info.artist.artworkUrl,
+                                    contentDescription = info.artist.name,
+                                    modifier = Modifier.size(140.dp),
+                                    shape = CircleShape,
+                                    sizePx = 600,
+                                    iconSize = 44.dp,
+                                )
+                                Text(info.artist.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                if (info.topSongs.isNotEmpty()) {
+                                    Button(onClick = { playback.playQueue(info.topSongs, 0) }) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text("Play top songs")
+                                    }
                                 }
                             }
                         }
-                    }
-                    if (info.topSongs.isEmpty() && info.albums.isEmpty()) {
-                        item {
-                            EmptyState(
-                                icon = Icons.Rounded.Album,
-                                title = "Nothing here yet",
-                                message = "Apple Music did not return songs or albums for this artist.",
-                            )
+                        if (info.topSongs.isNotEmpty()) {
+                            item { SectionHeader(title = "Top Songs") }
+                            itemsIndexed(info.topSongs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
+                                val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+                                TrackRow(
+                                    track = track,
+                                    trailingNumber = index + 1,
+                                    showArtwork = true,
+                                    isCurrent = isCurrent,
+                                    isPlaying = isCurrent && playbackState.isPlaying,
+                                    onClick = { playback.playQueue(info.topSongs, index) },
+                                    downloadState = computeDownloadState(track, offline, active),
+                                    onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                            }
+                        }
+                        if (info.albums.isNotEmpty()) {
+                            item { SectionHeader(title = "Albums") }
+                            item {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    items(info.albums, key = { it.id }) { album ->
+                                        AlbumCard(album = album, onClick = { onOpenAlbum(album) })
+                                    }
+                                }
+                            }
+                        }
+                        if (info.topSongs.isEmpty() && info.albums.isEmpty()) {
+                            item {
+                                EmptyState(
+                                    icon = Icons.Rounded.Album,
+                                    title = "Nothing here yet",
+                                    message = "Apple Music did not return songs or albums for this artist.",
+                                )
+                            }
                         }
                     }
                 }

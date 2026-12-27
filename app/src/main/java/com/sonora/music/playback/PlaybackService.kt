@@ -8,8 +8,10 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -69,6 +71,7 @@ class PlaybackService : MediaSessionService() {
                                     AppleWidevineDrmCallback(
                                         sessionStore = container.sessionStore,
                                         authManager = container.authManager,
+                                        httpClient = container.httpClient,
                                         adamId = adamId,
                                         pssh = pssh,
                                         isLibrary = isLibrary,
@@ -104,7 +107,54 @@ class PlaybackService : MediaSessionService() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val session = MediaSession.Builder(this, exoPlayer)
+        val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
+            override fun getAvailableCommands(): Player.Commands {
+                val baseCommands = super.getAvailableCommands()
+                val playbackState = container.playback.state.value
+                return baseCommands.buildUpon().apply {
+                    if (playbackState.hasNext) {
+                        add(Player.COMMAND_SEEK_TO_NEXT)
+                        add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    }
+                    if (playbackState.hasPrevious || currentPosition > 3_000L) {
+                        add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                        add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    }
+                }.build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                val playbackState = container.playback.state.value
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> playbackState.hasNext
+                    Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM ->
+                        playbackState.hasPrevious || currentPosition > 3_000L
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun hasNextMediaItem(): Boolean = container.playback.state.value.hasNext
+
+            override fun hasPreviousMediaItem(): Boolean =
+                container.playback.state.value.hasPrevious || currentPosition > 3_000L
+
+            override fun seekToNext() {
+                container.playback.next()
+            }
+
+            override fun seekToNextMediaItem() {
+                container.playback.next()
+            }
+
+            override fun seekToPrevious() {
+                container.playback.previous()
+            }
+
+            override fun seekToPreviousMediaItem() {
+                container.playback.previous()
+            }
+        }
+        val session = MediaSession.Builder(this, sessionPlayer)
             .setId("sonora_music")
             .setSessionActivity(openApp)
             .build()
@@ -124,8 +174,16 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         mediaSession?.let { session ->
-            player?.let { runCatching { session.player.clearMediaItems() } }
-            runCatching { session.release() }
+            player?.let {
+                try {
+                    session.player.clearMediaItems()
+                } catch (_: Exception) {
+                }
+            }
+            try {
+                session.release()
+            } catch (_: Exception) {
+            }
         }
         mediaSession = null
         player?.release()

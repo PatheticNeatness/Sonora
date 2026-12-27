@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,19 +75,24 @@ fun HomeScreen(
     val cached = remember { repo.peekHome() }
     var data by remember { mutableStateOf(cached) }
     var loading by remember { mutableStateOf(cached == null) }
+    var syncing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val active by downloads.active.collectAsStateWithLifecycle()
+    val playbackState by playback.state.collectAsStateWithLifecycle()
     val signedIn = session != null
 
     LaunchedEffect(refreshTick, session?.mediaUserToken, storefront) {
+        val force = refreshTick > 0
         if (data == null) loading = true
+        if (force) syncing = true
         error = null
-        runCatching { repo.loadHome(force = refreshTick > 0) }
+        runCatching { repo.loadHome(force = force) }
             .onSuccess { data = it }
             .onFailure { error = it.message ?: "Could not load Apple Music charts." }
         loading = false
+        syncing = false
     }
 
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
@@ -106,9 +112,11 @@ fun HomeScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { refreshTick++ }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
-                    }
+                    TopSyncAction(
+                        syncing = syncing,
+                        onSync = { if (!syncing) refreshTick++ },
+                        contentDescription = "Sync charts",
+                    )
                 },
             )
         },
@@ -126,125 +134,127 @@ fun HomeScreen(
                 )
             }
             home == null -> Unit
-            else -> LazyColumn(
+            else -> PullToRefreshBox(
+                isRefreshing = syncing,
+                onRefresh = { if (!syncing) refreshTick++ },
                 modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(top = 4.dp, bottom = bottomOverlayPadding + 16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (!signedIn) {
-                    item {
-                        SignInPromptCard(
-                            onSignIn = onSignIn,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = bottomOverlayPadding + 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (!signedIn) {
+                        item {
+                            SignInPromptCard(
+                                onSignIn = onSignIn,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
                     }
-                }
-                if (error != null) {
-                    item {
-                        ErrorState(message = error.orEmpty(), onRetry = { refreshTick++ })
+                    if (error != null) {
+                        item {
+                            TopSyncErrorBanner(
+                                error = error.orEmpty(),
+                                onRetry = { refreshTick++ },
+                            )
+                        }
                     }
-                }
-                val topSongs = home.topSongs
-                if (topSongs.isNotEmpty()) {
-                    item {
-                        HeroSongCard(
-                            track = topSongs.first(),
-                            downloadState = computeDownloadState(topSongs.first(), offline, active),
-                            onPlay = { playback.playQueue(topSongs, 0) },
-                            onDownload = { handleDownload(topSongs.first(), downloads, offline, active) },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
+                    val topSongs = home.topSongs
+                    if (topSongs.isNotEmpty()) {
+                        item {
+                            HeroSongCard(
+                                track = topSongs.first(),
+                                downloadState = computeDownloadState(topSongs.first(), offline, active),
+                                onPlay = { playback.playQueue(topSongs, 0) },
+                                onDownload = { handleTrackDownload(topSongs.first(), downloads, offline, active) },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                        item {
+                            SectionHeader(title = "Top Songs", onSeeAll = { onOpenCharts("songs") })
+                        }
+                        itemsIndexed(topSongs.drop(1).take(6)) { index, track ->
+                            val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+                            TrackRow(
+                                track = track,
+                                trailingNumber = index + 2,
+                                isCurrent = isCurrent,
+                                isPlaying = isCurrent && playbackState.isPlaying,
+                                onClick = { playback.playQueue(topSongs, index + 1) },
+                                downloadState = computeDownloadState(track, offline, active),
+                                onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
                     }
-                    item {
-                        SectionHeader(title = "Top Songs", onSeeAll = { onOpenCharts("songs") })
-                    }
-                    itemsIndexed(topSongs.drop(1).take(6)) { index, track ->
-                        TrackRow(
-                            track = track,
-                            trailingNumber = index + 2,
-                            onClick = { playback.playQueue(topSongs, index + 1) },
-                            downloadState = computeDownloadState(track, offline, active),
-                            onDownload = { handleDownload(track, downloads, offline, active) },
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                    }
-                }
-                if (home.topAlbums.isNotEmpty()) {
-                    item { SectionHeader(title = "Top Albums", onSeeAll = { onOpenCharts("albums") }) }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(home.topAlbums, key = { "album-${it.id}" }) { album ->
-                                AlbumCard(album = album, onClick = { onOpenAlbum(album) })
+                    if (home.topAlbums.isNotEmpty()) {
+                        item { SectionHeader(title = "Top Albums", onSeeAll = { onOpenCharts("albums") }) }
+                        item {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(home.topAlbums, key = { "album-${it.id}" }) { album ->
+                                    AlbumCard(album = album, onClick = { onOpenAlbum(album) })
+                                }
                             }
                         }
                     }
-                }
-                if (home.topPlaylists.isNotEmpty()) {
-                    item { SectionHeader(title = "Top Playlists", onSeeAll = { onOpenCharts("playlists") }) }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(home.topPlaylists, key = { "playlist-${it.id}" }) { playlist ->
-                                PlaylistCard(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
+                    if (home.topPlaylists.isNotEmpty()) {
+                        item { SectionHeader(title = "Top Playlists", onSeeAll = { onOpenCharts("playlists") }) }
+                        item {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(home.topPlaylists, key = { "playlist-${it.id}" }) { playlist ->
+                                    PlaylistCard(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
+                                }
                             }
                         }
                     }
-                }
-                if (signedIn && home.recentlyPlayed.isNotEmpty()) {
-                    item { SectionHeader(title = "Recently Played") }
-                    itemsIndexed(home.recentlyPlayed.take(6), key = { index, track -> "recent-${track.stableKey}-$index" }) { _, track ->
-                        TrackRow(
-                            track = track,
-                            onClick = { playback.playTrack(track, home.recentlyPlayed) },
-                            downloadState = computeDownloadState(track, offline, active),
-                            onDownload = { handleDownload(track, downloads, offline, active) },
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
+                    if (signedIn && home.recentlyPlayed.isNotEmpty()) {
+                        item { SectionHeader(title = "Recently Played") }
+                        itemsIndexed(home.recentlyPlayed.take(6), key = { index, track -> "recent-${track.stableKey}-$index" }) { _, track ->
+                            val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+                            TrackRow(
+                                track = track,
+                                isCurrent = isCurrent,
+                                isPlaying = isCurrent && playbackState.isPlaying,
+                                onClick = { playback.playTrack(track, home.recentlyPlayed) },
+                                downloadState = computeDownloadState(track, offline, active),
+                                onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
                     }
-                }
-                if (signedIn && home.libraryPlaylists.isNotEmpty()) {
-                    item { SectionHeader(title = "Your Library") }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(home.libraryPlaylists, key = { "lib-${it.id}" }) { playlist ->
-                                PlaylistCard(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
+                    if (signedIn && home.libraryPlaylists.isNotEmpty()) {
+                        item { SectionHeader(title = "Your Library") }
+                        item {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(home.libraryPlaylists, key = { "lib-${it.id}" }) { playlist ->
+                                    PlaylistCard(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
+                                }
                             }
                         }
                     }
-                }
-                if (topSongs.isEmpty() && home.topAlbums.isEmpty() && home.topPlaylists.isEmpty()) {
-                    item {
-                        EmptyState(
-                            icon = Icons.Rounded.Album,
-                            title = "No charts yet",
-                            message = "Apple Music returned no charts for this storefront. Try another storefront in Settings.",
-                        )
+                    if (topSongs.isEmpty() && home.topAlbums.isEmpty() && home.topPlaylists.isEmpty()) {
+                        item {
+                            EmptyState(
+                                icon = Icons.Rounded.Album,
+                                title = "No charts yet",
+                                message = "Apple Music returned no charts for this storefront. Try another storefront in Settings.",
+                            )
+                        }
                     }
+                    item { Spacer(Modifier.height(16.dp)) }
                 }
-                item { Spacer(Modifier.height(16.dp)) }
             }
         }
-    }
-}
-
-private fun handleDownload(
-    track: com.sonora.music.core.Track,
-    downloads: DownloadRepository,
-    offline: List<com.sonora.music.core.OfflineTrack>,
-    active: Map<String, com.sonora.music.download.DownloadProgress>,
-) {
-    when (computeDownloadState(track, offline, active)) {
-        TrackDownloadState.NONE -> downloads.enqueue(track)
-        TrackDownloadState.FAILED -> downloads.retry(track)
-        else -> Unit
     }
 }
 

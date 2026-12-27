@@ -30,6 +30,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -124,9 +125,11 @@ fun LibraryScreen(
                 },
                 actions = {
                     if (session != null) {
-                        IconButton(onClick = { refreshTick++ }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh library")
-                        }
+                        TopSyncAction(
+                            syncing = syncing,
+                            onSync = { if (!syncing) refreshTick++ },
+                            contentDescription = "Sync library",
+                        )
                     }
                 },
             )
@@ -193,6 +196,7 @@ fun LibraryScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun keyedLibraryContent(
     tab: Int,
@@ -210,103 +214,105 @@ private fun keyedLibraryContent(
     syncError: String?,
     onSync: () -> Unit,
 ) {
-    rememberBottomReachSync(listState, enabled = !syncing) {
-        if (!syncing) onSync()
-    }
-    val syncHint = when (tab) {
-        0 -> "Scroll to the end or tap to sync your playlists"
-        1 -> "Scroll to the end or tap to sync your songs"
-        else -> "Scroll to the end or tap to sync your albums"
-    }
-    val syncFooter: @Composable () -> Unit = {
-        SyncFooter(
-            syncing = syncing,
-            error = syncError,
-            onSync = { if (!syncing) onSync() },
-            idleHint = syncHint,
-        )
-    }
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
-    when (tab) {
-        0 -> LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
-        ) {
-            if (data.playlists.isEmpty()) {
-                item {
-                    EmptyState(
-                        icon = Icons.Rounded.LibraryMusic,
-                        title = "No library playlists",
-                        message = "Playlists saved to your Apple Music library will show up here.",
+    PullToRefreshBox(
+        isRefreshing = syncing,
+        onRefresh = { if (!syncing) onSync() },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        when (tab) {
+            0 -> LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
+            ) {
+                if (syncError != null) {
+                    item(key = "library-playlists-error") {
+                        TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
+                    }
+                }
+                if (data.playlists.isEmpty()) {
+                    item {
+                        EmptyState(
+                            icon = Icons.Rounded.LibraryMusic,
+                            title = "No library playlists",
+                            message = "Playlists saved to your Apple Music library will show up here.",
+                        )
+                    }
+                }
+                itemsIndexed(data.playlists, key = { index, p -> "${p.id}-$index" }) { _, playlist ->
+                    SimpleLibraryRow(
+                        title = playlist.title,
+                        subtitle = listOf(
+                            playlist.curator.takeIf { it.isNotBlank() },
+                            playlist.trackCount.takeIf { it > 0 }?.let { "$it tracks" },
+                        ).filterNotNull().joinToString(" · "),
+                        artworkUrl = playlist.artworkUrl,
+                        onClick = { onOpenPlaylist(playlist) },
                     )
                 }
             }
-            itemsIndexed(data.playlists, key = { index, p -> "${p.id}-$index" }) { _, playlist ->
-                SimpleLibraryRow(
-                    title = playlist.title,
-                    subtitle = listOf(
-                        playlist.curator.takeIf { it.isNotBlank() },
-                        playlist.trackCount.takeIf { it > 0 }?.let { "$it tracks" },
-                    ).filterNotNull().joinToString(" · "),
-                    artworkUrl = playlist.artworkUrl,
-                    onClick = { onOpenPlaylist(playlist) },
-                )
-            }
-            item(key = "library-playlists-footer") { syncFooter() }
-        }
-        1 -> LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
-        ) {
-            if (data.songs.isEmpty()) {
-                item {
-                    EmptyState(
-                        icon = Icons.Rounded.LibraryMusic,
-                        title = "No saved songs",
-                        message = "Songs added to your library will be listed here.",
+            1 -> LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
+            ) {
+                if (syncError != null) {
+                    item(key = "library-songs-error") {
+                        TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
+                    }
+                }
+                if (data.songs.isEmpty()) {
+                    item {
+                        EmptyState(
+                            icon = Icons.Rounded.LibraryMusic,
+                            title = "No saved songs",
+                            message = "Songs added to your library will be listed here.",
+                        )
+                    }
+                }
+                itemsIndexed(data.songs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
+                    val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+                    TrackRow(
+                        track = track,
+                        isCurrent = isCurrent,
+                        isPlaying = isCurrent && playbackState.isPlaying,
+                        onClick = { playback.playQueue(data.songs, index) },
+                        downloadState = computeDownloadState(track, offline, active),
+                        onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                        modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
             }
-            itemsIndexed(data.songs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
-                val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
-                TrackRow(
-                    track = track,
-                    isCurrent = isCurrent,
-                    isPlaying = isCurrent && playbackState.isPlaying,
-                    onClick = { playback.playQueue(data.songs, index) },
-                    downloadState = computeDownloadState(track, offline, active),
-                    onDownload = { handleTrackDownload(track, downloads, offline, active) },
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
-            item(key = "library-songs-footer") { syncFooter() }
-        }
-        else -> LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
-        ) {
-            if (data.albums.isEmpty()) {
-                item {
-                    EmptyState(
-                        icon = Icons.Rounded.Album,
-                        title = "No saved albums",
-                        message = "Albums added to your Apple Music library will appear here.",
+            else -> LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
+            ) {
+                if (syncError != null) {
+                    item(key = "library-albums-error") {
+                        TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
+                    }
+                }
+                if (data.albums.isEmpty()) {
+                    item {
+                        EmptyState(
+                            icon = Icons.Rounded.Album,
+                            title = "No saved albums",
+                            message = "Albums added to your Apple Music library will appear here.",
+                        )
+                    }
+                }
+                itemsIndexed(data.albums, key = { index, a -> "${a.id}-$index" }) { _, album ->
+                    SimpleLibraryRow(
+                        title = album.title,
+                        subtitle = listOf(album.artist, album.trackCount.takeIf { it > 0 }?.let { "$it tracks" })
+                            .filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
+                        artworkUrl = album.artworkUrl,
+                        onClick = { onOpenAlbum(album) },
                     )
                 }
             }
-            itemsIndexed(data.albums, key = { index, a -> "${a.id}-$index" }) { _, album ->
-                SimpleLibraryRow(
-                    title = album.title,
-                    subtitle = listOf(album.artist, album.trackCount.takeIf { it > 0 }?.let { "$it tracks" })
-                        .filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
-                    artworkUrl = album.artworkUrl,
-                    onClick = { onOpenAlbum(album) },
-                )
-            }
-            item(key = "library-albums-footer") { syncFooter() }
         }
     }
 }

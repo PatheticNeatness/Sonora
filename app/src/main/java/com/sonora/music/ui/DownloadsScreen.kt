@@ -57,6 +57,7 @@ fun DownloadsScreen(
 ) {
     val saved by downloads.downloads.collectAsStateWithLifecycle()
     val activeMap by downloads.active.collectAsStateWithLifecycle()
+    val playbackState by playback.state.collectAsStateWithLifecycle()
     val active = activeMap.values.toList()
     val totalBytes = saved.sumOf { it.bytes }
 
@@ -119,6 +120,7 @@ fun DownloadsScreen(
             if (saved.isNotEmpty()) {
                 item { SectionHeader(title = "Saved on this device") }
                 itemsIndexed(saved, key = { _, entry -> "saved-${entry.track.stableKey}" }) { index, entry ->
+                    val isCurrent = playbackState.nowPlaying?.track?.stableKey == entry.track.stableKey
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -139,6 +141,7 @@ fun DownloadsScreen(
                                 entry.track.title,
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.SemiBold,
+                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
