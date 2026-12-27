@@ -36,7 +36,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -524,8 +523,7 @@ fun LibraryScreen(
                     hiddenCount = overridesState.hiddenIds.size,
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenAlbum = onOpenAlbum,
-                    onCreatePlaylist = { showCreatePlaylist = true },
-                    onDownloadPlaylist = { playlist ->
+                            onDownloadPlaylist = { playlist ->
                         actionNotice = "Preparing \"${playlist.title}\" for download…"
                         scope.launch {
                             runCatching { repo.loadPlaylist(playlist.id, library = true, force = false) }
@@ -593,7 +591,6 @@ private fun keyedLibraryContent(
     hiddenCount: Int,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
-    onCreatePlaylist: () -> Unit,
     onDownloadPlaylist: (Playlist) -> Unit,
     onRemovePlaylistDownloads: (Playlist) -> Unit,
     onEditPlaylist: (Playlist) -> Unit,
@@ -624,22 +621,12 @@ private fun keyedLibraryContent(
                         TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
                     }
                 }
-                item(key = "library-playlists-new") {
-                    FilledTonalButton(
-                        onClick = onCreatePlaylist,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Create new playlist")
-                    }
-                }
                 if (data.playlists.isEmpty()) {
                     item {
                         EmptyState(
                             icon = Icons.Rounded.LibraryMusic,
                             title = "No library playlists",
-                            message = "Create a playlist above or save one to your Apple Music library.",
+                            message = "Create a playlist with the button at the top right or save one to your Apple Music library.",
                         )
                     }
                 }
