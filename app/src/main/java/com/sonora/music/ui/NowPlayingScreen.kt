@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Explicit
 import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
@@ -121,6 +122,7 @@ fun NowPlayingScreen(
 
     var showMenu by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
+    var showAboutSong by remember { mutableStateOf(false) }
     var showAddToPlaylist by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
     var lyricsLoading by remember { mutableStateOf(false) }
@@ -174,6 +176,16 @@ fun NowPlayingScreen(
     val fgPrimary = if (useArtworkBg) Color.White else MaterialTheme.colorScheme.onSurface
     val fgSecondary = if (useArtworkBg) Color.White.copy(alpha = 0.74f) else MaterialTheme.colorScheme.onSurfaceVariant
     val fgSubtle = if (useArtworkBg) Color.White.copy(alpha = 0.62f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+
+    if (showAboutSong && now != null) {
+        AboutSongSheet(
+            track = now.track,
+            repo = repo,
+            downloads = downloads,
+            activePlaybackQuality = now.quality,
+            onDismiss = { showAboutSong = false },
+        )
+    }
 
     if (showAddToPlaylist && now != null) {
         AddToPlaylistDialog(
@@ -388,6 +400,14 @@ fun NowPlayingScreen(
                                                 },
                                             )
                                         }
+                                        DropdownMenuItem(
+                                            text = { Text("About song") },
+                                            leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                            onClick = {
+                                                showMenu = false
+                                                showAboutSong = true
+                                            },
+                                        )
                                         DropdownMenuItem(
                                             text = { Text("Audio quality info") },
                                             leadingIcon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },

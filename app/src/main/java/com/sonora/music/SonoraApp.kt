@@ -33,7 +33,7 @@ class AppContainer(application: Application) {
     val repo = MusicRepository(api, sessionStore, prefs, playlistOverrides, musicDiskCache)
     val lyrics = LyricsRepository(api, httpClient, sessionStore, prefs)
     val hls = AppleHlsResolver(application, api, httpClient, sessionStore, prefs)
-    val downloads = DownloadRepository(application, httpClient, api, sessionStore, authManager, hls, prefs, lyrics)
+    val downloads = DownloadRepository(application, httpClient, api, sessionStore, authManager, hls, prefs, lyrics, repo)
     val playback = PlaybackCoordinator(application, sessionStore, hls, downloads)
     val updater = UpdateChecker(application, httpClient)
 }

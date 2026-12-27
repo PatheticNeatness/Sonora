@@ -9,17 +9,23 @@ import com.sonora.music.core.AppleSession
 import com.sonora.music.core.Artist
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.ReleaseDetail
+import com.sonora.music.core.SongCredits
 import com.sonora.music.core.Track
 import com.sonora.music.auth.SessionStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
 
 @Serializable
 data class HomeData(
@@ -82,8 +88,10 @@ class MusicRepository(
     private val chartsCache = mutableMapOf<String, CacheEntry<ChartsData>>()
     private val libraryCache = mutableMapOf<String, CacheEntry<LibraryData>>()
     private val releaseCache = mutableMapOf<String, CacheEntry<ReleaseDetail>>()
+    private val creditsCache = mutableMapOf<String, SongCredits>()
     private val playlistArtworkMemo = mutableMapOf<String, String>()
     private val cacheLock = Any()
+    private val creditsJson = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
 
     init {
         diskCache?.read(ARTWORK_MEMO_KEY, MapSerializer(String.serializer(), String.serializer()))
@@ -127,6 +135,116 @@ class MusicRepository(
     fun peekAlbum(id: String, library: Boolean): ReleaseDetail? {
         val key = releaseKey("album", id, library)
         return getOrLoadReleaseEntry(key)?.value
+    }
+
+    /**
+     * Returns locally cached song credits immediately (memory -> offline folder -> disk cache) so
+     * "About song" works instantaneously offline without waiting on the network.
+     */
+    fun peekSongCredits(track: Track, offlineDir: File? = null): SongCredits? {
+        val key = track.stableKey
+        if (key.isBlank()) return null
+        synchronized(cacheLock) { creditsCache[key]?.let { return it } }
+        if (offlineDir != null) {
+            val localFile = File(offlineDir, CREDITS_FILE_NAME)
+            if (localFile.exists()) {
+                val parsed = runCatching { creditsJson.decodeFromString<SongCredits>(localFile.readText()) }.getOrNull()
+                if (parsed != null) {
+                    synchronized(cacheLock) { creditsCache[key] = parsed }
+                    return parsed
+                }
+            }
+        }
+        val cached = diskCache?.read("credits_$key", SongCredits.serializer())?.value
+        if (cached != null) {
+            synchronized(cacheLock) { creditsCache[key] = cached }
+            return cached
+        }
+        return null
+    }
+
+    /**
+     * Asynchronously fetches full song credits & release metadata from Apple Music, caches them
+     * on disk, and writes `credits.json` inside [offlineDir] when provided so offline playback
+     * keeps complete track credits available.
+     */
+    suspend fun fetchSongCredits(
+        track: Track,
+        offlineDir: File? = null,
+        force: Boolean = false,
+    ): SongCredits? = withContext(Dispatchers.IO) {
+        val key = track.stableKey
+        if (key.isBlank()) return@withContext null
+        val existing = peekSongCredits(track, offlineDir)
+        if (!force && existing != null) {
+            // Ensure an offline folder also receives a copy if it was previously cached only in diskCache.
+            if (offlineDir != null && offlineDir.exists()) {
+                val localFile = File(offlineDir, CREDITS_FILE_NAME)
+                if (!localFile.exists()) writeCreditsFile(localFile, existing)
+            }
+            return@withContext existing
+        }
+        val catalogId = track.playableCatalogId ?: return@withContext existing
+        val storefront = track.storefront.takeIf { it.matches(Regex("^[a-z]{2}$")) } ?: activeStorefront()
+
+        val fetched = supervisorScope {
+            val detailsDeferred = async { runCatching { api.catalogSongDetails(storefront, catalogId) }.getOrNull() }
+            val creditsDeferred = async { runCatching { api.catalogSongCredits(storefront, catalogId) }.getOrDefault(emptyList()) }
+            val songRes = detailsDeferred.await()
+            val groups = creditsDeferred.await()
+            if (songRes == null && groups.isEmpty()) return@supervisorScope null
+
+            val attr = songRes?.attributes
+            val albumAttr = songRes?.relationships?.albums?.data?.firstOrNull()?.attributes
+            val traits = (attr?.audioTraits.orEmpty() + attr?.audioVariants.orEmpty() +
+                albumAttr?.audioTraits.orEmpty() + albumAttr?.audioVariants.orEmpty())
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
+
+            SongCredits(
+                trackKey = key,
+                title = attr?.name?.takeIf { it.isNotBlank() } ?: track.title,
+                artist = attr?.artistName?.takeIf { it.isNotBlank() } ?: track.artist,
+                album = attr?.albumName?.takeIf { it.isNotBlank() } ?: albumAttr?.name?.takeIf { it.isNotBlank() } ?: track.album,
+                composer = attr?.composerName?.trim().orEmpty(),
+                recordLabel = albumAttr?.recordLabel?.trim().orEmpty(),
+                copyright = albumAttr?.copyright?.trim().orEmpty(),
+                releaseDate = attr?.releaseDate?.takeIf { it.isNotBlank() } ?: albumAttr?.releaseDate.orEmpty(),
+                genres = attr?.genreNames?.filter { it.isNotBlank() }
+                    ?.ifEmpty { albumAttr?.genreNames?.filter { it.isNotBlank() }.orEmpty() }
+                    .orEmpty(),
+                isrc = attr?.isrc?.trim().orEmpty(),
+                trackNumber = attr?.trackNumber ?: track.trackNumber,
+                trackCount = albumAttr?.trackCount ?: 0,
+                discNumber = attr?.discNumber ?: track.discNumber,
+                attribution = attr?.attribution?.trim().orEmpty(),
+                audioTraits = traits,
+                hasLyrics = attr?.hasLyrics ?: false,
+                hasTimeSyncedLyrics = attr?.hasTimeSyncedLyrics ?: false,
+                creditGroups = groups,
+                fetchedAt = System.currentTimeMillis(),
+            )
+        } ?: return@withContext existing
+
+        synchronized(cacheLock) { creditsCache[key] = fetched }
+        diskCache?.write("credits_$key", fetched, SongCredits.serializer())
+        if (offlineDir != null && offlineDir.exists()) {
+            writeCreditsFile(File(offlineDir, CREDITS_FILE_NAME), fetched)
+        }
+        fetched
+    }
+
+    private fun writeCreditsFile(target: File, credits: SongCredits) {
+        try {
+            val temp = File(target.parentFile, "${target.name}.tmp")
+            temp.writeText(creditsJson.encodeToString(credits))
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun getOrLoadHomeEntry(key: String): CacheEntry<HomeData>? {
@@ -636,6 +754,7 @@ class MusicRepository(
 
     companion object {
         private const val ARTWORK_MEMO_KEY = "playlist_artwork_memo"
+        const val CREDITS_FILE_NAME = "credits.json"
         const val HOME_TTL = 15 * 60 * 1000L
         const val CHARTS_TTL = 30 * 60 * 1000L
         const val LIBRARY_TTL = 30 * 60 * 1000L

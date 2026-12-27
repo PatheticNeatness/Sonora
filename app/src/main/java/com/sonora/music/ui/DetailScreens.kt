@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -202,6 +203,7 @@ private fun ReleaseScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showRemoveDownloadsConfirm by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    var aboutSongTrack by remember { mutableStateOf<Track?>(null) }
     var actionNotice by remember { mutableStateOf<String?>(null) }
     var highlightedTrackKey by remember(loadKey, focusTrackKey) { mutableStateOf(focusTrackKey) }
     var didAutoScrollToCurrent by remember(loadKey) { mutableStateOf(false) }
@@ -299,6 +301,17 @@ private fun ReleaseScreen(
         enabled = detail != null && !loading && !syncing,
     ) {
         verifySilent()?.let { updated -> detail = updated }
+    }
+
+    aboutSongTrack?.let { track ->
+        val activeQuality = playbackState.nowPlaying?.takeIf { it.track.stableKey == track.stableKey }?.quality
+        AboutSongSheet(
+            track = track,
+            repo = repo,
+            downloads = downloads,
+            activePlaybackQuality = activeQuality,
+            onDismiss = { aboutSongTrack = null },
+        )
     }
 
     addToPlaylistTrack?.let { track ->
@@ -637,6 +650,14 @@ private fun ReleaseScreen(
                                         expanded = trackMenuOpen,
                                         onDismissRequest = { trackMenuOpen = false },
                                     ) {
+                                        DropdownMenuItem(
+                                            text = { Text("About song") },
+                                            leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                            onClick = {
+                                                trackMenuOpen = false
+                                                aboutSongTrack = track
+                                            },
+                                        )
                                         if (isOffline) {
                                             DropdownMenuItem(
                                                 text = { Text("Remove download") },

@@ -347,6 +347,41 @@ data class ReleaseDetail(
     val isLibrary: Boolean = false,
 )
 
+@Serializable
+data class SongCreditContributor(
+    val name: String,
+    val roles: List<String> = emptyList(),
+)
+
+@Serializable
+data class SongCreditGroup(
+    val category: String,
+    val contributors: List<SongCreditContributor> = emptyList(),
+)
+
+@Serializable
+data class SongCredits(
+    val trackKey: String,
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val composer: String = "",
+    val recordLabel: String = "",
+    val copyright: String = "",
+    val releaseDate: String = "",
+    val genres: List<String> = emptyList(),
+    val isrc: String = "",
+    val trackNumber: Int = 0,
+    val trackCount: Int = 0,
+    val discNumber: Int = 0,
+    val attribution: String = "",
+    val audioTraits: List<String> = emptyList(),
+    val hasLyrics: Boolean = false,
+    val hasTimeSyncedLyrics: Boolean = false,
+    val creditGroups: List<SongCreditGroup> = emptyList(),
+    val fetchedAt: Long = System.currentTimeMillis(),
+)
+
 fun artworkAt(url: String?, size: Int): String? {
     if (url.isNullOrBlank()) return null
     var resolved = url.trim()

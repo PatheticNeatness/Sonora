@@ -1,6 +1,8 @@
 package com.sonora.music.download
 
 import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.util.Base64
 import android.util.Log
 import androidx.media3.common.C
@@ -20,6 +22,7 @@ import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Track
+import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.toTrack
 import com.sonora.music.lyrics.LyricsRepository
 import com.sonora.music.playback.AppleHlsResolver
@@ -52,6 +55,18 @@ data class DownloadProgress(
     val message: String? = null,
 )
 
+data class LocalTrackFileInfo(
+    val directoryPath: String,
+    val mainFilePath: String,
+    val totalBytes: Long,
+    val audioBytes: Long,
+    val segmentCount: Int,
+    val fileCount: Int,
+    val hasLyricsFile: Boolean,
+    val hasCreditsFile: Boolean,
+    val inspectedQuality: AudioQualityInfo?,
+)
+
 /**
  * Offline storage. First tries to save the full Widevine-encrypted HLS stream plus offline
  * Widevine licenses; if Apple won't issue durable offline licenses for this account, falls back
@@ -67,6 +82,7 @@ class DownloadRepository(
     private val hls: AppleHlsResolver,
     private val prefs: AppPrefs,
     private val lyrics: LyricsRepository,
+    private val repo: MusicRepository,
 ) {
     private val appContext = context.applicationContext
     private val offlineRoot = File(appContext.filesDir, "offline")
@@ -109,6 +125,90 @@ class DownloadRepository(
     fun offlineDirFor(trackKey: String): File? {
         val entry = readyFor(trackKey) ?: return null
         return File(offlineRoot, entry.dirName).takeIf { it.exists() }
+    }
+
+    /** Inspects the downloaded track's local files & container audio metadata completely offline. */
+    fun inspectLocalFile(entry: OfflineTrack): LocalTrackFileInfo? {
+        val dir = File(offlineRoot, entry.dirName)
+        if (!dir.exists()) return null
+        val files = dir.walkTopDown().filter { it.isFile }.toList()
+        val totalBytes = files.sumOf { it.length() }
+        val audioBytes = files
+            .filter { it.name.endsWith(".m4s") || it.name.endsWith(".mp4") || it.name.endsWith(".m4a") }
+            .sumOf { it.length() }
+        val segmentCount = files.count { it.name.endsWith(".m4s") }
+        val mainPath = entry.mainFile?.let { File(dir, it).absolutePath } ?: dir.absolutePath
+        val hasLyricsFile = File(dir, "lyrics.json").exists()
+        val hasCreditsFile = File(dir, MusicRepository.CREDITS_FILE_NAME).exists()
+
+        val probeFile = listOf(
+            entry.mainFile?.takeIf { it.endsWith(".m4a") || it.endsWith(".mp4") }?.let { File(dir, it) },
+            File(dir, "init.mp4"),
+            files.firstOrNull { it.name.endsWith(".m4a") || it.name.endsWith(".mp4") },
+        ).firstOrNull { it != null && it.exists() }
+        val extracted = probeFile?.let { probeAudioContainer(it) }
+        val mergedQuality = mergeAudioQuality(entry.quality, extracted)
+
+        return LocalTrackFileInfo(
+            directoryPath = dir.absolutePath,
+            mainFilePath = mainPath,
+            totalBytes = totalBytes,
+            audioBytes = audioBytes,
+            segmentCount = segmentCount,
+            fileCount = files.size,
+            hasLyricsFile = hasLyricsFile,
+            hasCreditsFile = hasCreditsFile,
+            inspectedQuality = mergedQuality,
+        )
+    }
+
+    private fun probeAudioContainer(file: File): AudioQualityInfo? {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (!mime.startsWith("audio/")) continue
+                val codec = when {
+                    mime.contains("alac", ignoreCase = true) -> "ALAC"
+                    mime.contains("flac", ignoreCase = true) -> "FLAC"
+                    mime.contains("mp4a", ignoreCase = true) || mime.contains("aac", ignoreCase = true) -> "AAC"
+                    mime.contains("eac3", ignoreCase = true) || mime.contains("ec-3", ignoreCase = true) -> "Dolby Atmos"
+                    mime.contains("opus", ignoreCase = true) -> "Opus"
+                    else -> mime.removePrefix("audio/").uppercase()
+                }
+                val sampleRate = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 0
+                val channels = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 0
+                val rawBitrate = if (fmt.containsKey(MediaFormat.KEY_BIT_RATE)) fmt.getInteger(MediaFormat.KEY_BIT_RATE) else 0
+                val kbps = if (rawBitrate > 0) (rawBitrate + 500) / 1000 else 0
+                val isLossless = codec == "ALAC" || codec == "FLAC"
+                return AudioQualityInfo(
+                    codec = codec,
+                    bitrateKbps = kbps,
+                    sampleRateHz = sampleRate,
+                    channels = channels,
+                    isLossless = isLossless,
+                    isHiRes = isLossless && sampleRate > 48_000,
+                ).takeIf { it.hasAnyInfo }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun mergeAudioQuality(saved: AudioQualityInfo?, probed: AudioQualityInfo?): AudioQualityInfo? {
+        if (saved == null || !saved.hasAnyInfo) return probed
+        if (probed == null || !probed.hasAnyInfo) return saved
+        return saved.copy(
+            codec = saved.codec.ifBlank { probed.codec },
+            bitrateKbps = if (saved.bitrateKbps > 0) saved.bitrateKbps else probed.bitrateKbps,
+            sampleRateHz = if (saved.sampleRateHz > 0) saved.sampleRateHz else probed.sampleRateHz,
+            channels = if (saved.channels > 0) saved.channels else probed.channels,
+        )
     }
 
     fun enqueue(track: Track) {
@@ -288,8 +388,10 @@ class DownloadRepository(
             )
         }
 
-        updateActive(key) { it?.copy(progress = 0.95f, message = "Downloading lyrics") }
+        updateActive(key) { it?.copy(progress = 0.95f, message = "Downloading lyrics & info") }
         val hasLyrics = runCatching { lyrics.downloadForOffline(track, dir) }.getOrDefault(false)
+        // Save song credits alongside the offline track so "About song" works offline too.
+        runCatching { repo.fetchSongCredits(track, offlineDir = dir) }
 
         val keepIntro = prepared.introFile != null && (mainKeySetId == null || introKeySetId != null)
         val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
@@ -359,6 +461,7 @@ class DownloadRepository(
             temp.delete()
         }
         val hasLyrics = runCatching { lyrics.downloadForOffline(track, dir) }.getOrDefault(false)
+        runCatching { repo.fetchSongCredits(track, offlineDir = dir) }
         val entry = OfflineTrack(
             track = track,
             kind = OfflineKind.PREVIEW,

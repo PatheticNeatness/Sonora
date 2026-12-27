@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlaylistAdd
@@ -114,6 +115,7 @@ fun LibraryScreen(
     var editingPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var deletingPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    var aboutSongTrack by remember { mutableStateOf<Track?>(null) }
     var actionNotice by remember { mutableStateOf<String?>(null) }
     var pendingFocusTrackKey by remember { mutableStateOf<String?>(null) }
     val listState = remember(selectedTab) { LazyListState() }
@@ -185,6 +187,17 @@ fun LibraryScreen(
         enabled = token != null && data != null && !loading && !syncing,
     ) {
         repo.verifyLibraryIfStale()?.let { updated -> data = updated }
+    }
+
+    aboutSongTrack?.let { track ->
+        val activeQuality = playbackState.nowPlaying?.takeIf { it.track.stableKey == track.stableKey }?.quality
+        AboutSongSheet(
+            track = track,
+            repo = repo,
+            downloads = downloads,
+            activePlaybackQuality = activeQuality,
+            onDismiss = { aboutSongTrack = null },
+        )
     }
 
     addToPlaylistTrack?.let { track ->
@@ -548,6 +561,7 @@ fun LibraryScreen(
                     onEditPlaylist = { editingPlaylist = it },
                     onDeletePlaylist = { deletingPlaylist = it },
                     onAddSongToPlaylist = { addToPlaylistTrack = it },
+                    onAboutSong = { aboutSongTrack = it },
                     onRemoveSongDownload = { track ->
                         downloads.remove(track.stableKey)
                         actionNotice = "Removed download for \"${track.title}\""
@@ -585,6 +599,7 @@ private fun keyedLibraryContent(
     onEditPlaylist: (Playlist) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
     onAddSongToPlaylist: (Track) -> Unit,
+    onAboutSong: (Track) -> Unit,
     onRemoveSongDownload: (Track) -> Unit,
     onRestoreHidden: () -> Unit,
     listState: LazyListState,
@@ -705,6 +720,14 @@ private fun keyedLibraryContent(
                                 expanded = trackMenuOpen,
                                 onDismissRequest = { trackMenuOpen = false },
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text("About song") },
+                                    leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                    onClick = {
+                                        trackMenuOpen = false
+                                        onAboutSong(track)
+                                    },
+                                )
                                 if (isOffline) {
                                     DropdownMenuItem(
                                         text = { Text("Remove download") },

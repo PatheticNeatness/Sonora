@@ -3,6 +3,7 @@ package com.sonora.music
 import com.sonora.music.api.AppleArtwork
 import com.sonora.music.api.AppleAssetUrls
 import com.sonora.music.api.AppleAttributes
+import com.sonora.music.api.AppleMusicApi
 import com.sonora.music.api.ApplePlayParams
 import com.sonora.music.api.ApplePreview
 import com.sonora.music.api.AppleResource
@@ -512,6 +513,47 @@ class PlaybackLogicTest {
         assertEquals(497419L to 1124L, AppleHlsResolver.parseByteRangeSpec("497419@1124"))
         assertEquals(494339L to null, AppleHlsResolver.parseByteRangeSpec("494339"))
         assertEquals(494339L to 0L, AppleHlsResolver.parseByteRange("494339"))
+    }
+
+    @Test
+    fun parseSongCreditsJsonExtractsCategoriesAndRoles() {
+        val sample = """
+            {
+              "data": [
+                {
+                  "id": "performing-artists",
+                  "type": "credits",
+                  "attributes": { "category": "Performing Artists" },
+                  "relationships": {
+                    "credit-artists": {
+                      "data": [
+                        { "id": "1", "attributes": { "name": "Alice Duport-Percier", "roleNames": ["Vocals"] } }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "id": "composition",
+                  "type": "credits",
+                  "attributes": { "category": "Composition & Lyrics" },
+                  "relationships": {
+                    "credit-artists": {
+                      "data": [
+                        { "id": "2", "attributes": { "name": "Lorien Testard", "roleNames": ["Composer", "Producer"] } }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val groups = AppleMusicApi.parseSongCreditsJson(sample)
+        assertEquals(2, groups.size)
+        assertEquals("Performing Artists", groups[0].category)
+        assertEquals("Alice Duport-Percier", groups[0].contributors.first().name)
+        assertEquals(listOf("Vocals"), groups[0].contributors.first().roles)
+        assertEquals("Composition & Lyrics", groups[1].category)
+        assertEquals(listOf("Composer", "Producer"), groups[1].contributors.first().roles)
     }
 
     private fun hex(value: String): ByteArray =

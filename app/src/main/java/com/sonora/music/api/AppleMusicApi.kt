@@ -2,6 +2,8 @@ package com.sonora.music.api
 
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
+import com.sonora.music.core.SongCreditContributor
+import com.sonora.music.core.SongCreditGroup
 import com.sonora.music.core.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -37,12 +39,53 @@ class AppleMusicApi(
         explicitNulls = false
     }
 
-    private companion object {
-        const val TRACK_PAGE_LIMIT = 100
-        const val MAX_TRACK_PAGES = 10
-        const val MAX_PLAYLIST_TRACKS = 1000
-        const val MAX_LIBRARY_SONG_PAGES = 10
-        const val MAX_LIBRARY_COLLECTION_PAGES = 5
+    companion object {
+        private const val TRACK_PAGE_LIMIT = 100
+        private const val MAX_TRACK_PAGES = 10
+        private const val MAX_PLAYLIST_TRACKS = 1000
+        private const val MAX_LIBRARY_SONG_PAGES = 10
+        private const val MAX_LIBRARY_COLLECTION_PAGES = 5
+
+        /**
+         * Parses Apple Music's `/v1/catalog/{storefront}/songs/{id}/credits` JSON payload into
+         * categorized contributor lists. Tolerant of schema variations across storefronts.
+         */
+        fun parseSongCreditsJson(body: String): List<SongCreditGroup> = runCatching {
+            val parser = Json { ignoreUnknownKeys = true; isLenient = true }
+            val root = parser.parseToJsonElement(body).jsonObject
+            val data = root["data"] as? JsonArray ?: return@runCatching emptyList()
+            val groups = mutableListOf<SongCreditGroup>()
+            for (elem in data) {
+                val obj = elem as? JsonObject ?: continue
+                val attrs = obj["attributes"] as? JsonObject
+                val category = (attrs?.get("category") as? JsonPrimitive)?.contentOrNull
+                    ?: (attrs?.get("title") as? JsonPrimitive)?.contentOrNull
+                    ?: (attrs?.get("name") as? JsonPrimitive)?.contentOrNull
+                    ?: "Credits"
+                val rels = obj["relationships"] as? JsonObject
+                val artistsRel = (rels?.get("credit-artists") as? JsonObject)
+                    ?: (rels?.get("creditArtists") as? JsonObject)
+                    ?: (rels?.get("artists") as? JsonObject)
+                val artistItems = artistsRel?.get("data") as? JsonArray
+                val contributors = mutableListOf<SongCreditContributor>()
+                if (artistItems != null) {
+                    for (artistElem in artistItems) {
+                        val artistObj = artistElem as? JsonObject ?: continue
+                        val artistAttrs = artistObj["attributes"] as? JsonObject ?: continue
+                        val name = (artistAttrs["name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                        if (name.isBlank()) continue
+                        val roles = (artistAttrs["roleNames"] as? JsonArray)
+                            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { r -> r.isNotBlank() } }
+                            .orEmpty()
+                        contributors += SongCreditContributor(name = name, roles = roles)
+                    }
+                }
+                if (contributors.isNotEmpty()) {
+                    groups += SongCreditGroup(category = category.trim(), contributors = contributors)
+                }
+            }
+            groups
+        }.getOrDefault(emptyList())
     }
 
     data class LibraryCollectionPage(
@@ -374,6 +417,38 @@ class AppleMusicApi(
             listOf("extend" to "extendedAssetUrls"),
         )
         return json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
+    }
+
+    /**
+     * Fetches catalog song details together with parent album metadata (recordLabel, copyright)
+     * and available audio traits/variants. Gracefully falls back if Apple rejects `extend`.
+     */
+    suspend fun catalogSongDetails(storefront: String, id: String): AppleResource? {
+        val body = try {
+            get(
+                "/v1/catalog/$storefront/songs/$id",
+                listOf("include" to "albums", "extend" to "audioTraits,audioVariants"),
+            )
+        } catch (err: AppleApiException) {
+            if (err.statusCode != 400) throw err
+            get(
+                "/v1/catalog/$storefront/songs/$id",
+                listOf("include" to "albums"),
+            )
+        }
+        return json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
+    }
+
+    /** Fetches detailed Apple Music track credits (performers, writers, producers, engineers). */
+    suspend fun catalogSongCredits(storefront: String, id: String): List<SongCreditGroup> {
+        val body = runCatching {
+            get(
+                "/v1/catalog/$storefront/songs/$id/credits",
+                listOf("include" to "credit-artists"),
+                requiresSession = sessionStore.current != null,
+            )
+        }.getOrNull() ?: return emptyList()
+        return parseSongCreditsJson(body)
     }
 
     suspend fun playAssetUrl(catalogId: String): String? {
