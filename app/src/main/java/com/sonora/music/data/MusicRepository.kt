@@ -92,6 +92,7 @@ class MusicRepository(
     private val playlistArtworkMemo = mutableMapOf<String, String>()
     private val cacheLock = Any()
     private val creditsJson = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
+    private val creditsDiskCache = diskCache?.subCache("credits", maxFiles = 200)
 
     init {
         diskCache?.read(ARTWORK_MEMO_KEY, MapSerializer(String.serializer(), String.serializer()))
@@ -155,7 +156,8 @@ class MusicRepository(
                 }
             }
         }
-        val cached = diskCache?.read("credits_$key", SongCredits.serializer())?.value
+        val cached = creditsDiskCache?.read("credits_$key", SongCredits.serializer())?.value
+            ?: diskCache?.read("credits_$key", SongCredits.serializer())?.value
         if (cached != null) {
             synchronized(cacheLock) { creditsCache[key] = cached }
             return cached
@@ -228,7 +230,7 @@ class MusicRepository(
         } ?: return@withContext existing
 
         synchronized(cacheLock) { creditsCache[key] = fetched }
-        diskCache?.write("credits_$key", fetched, SongCredits.serializer())
+        creditsDiskCache?.write("credits_$key", fetched, SongCredits.serializer())
         if (offlineDir != null && offlineDir.exists()) {
             writeCreditsFile(File(offlineDir, CREDITS_FILE_NAME), fetched)
         }

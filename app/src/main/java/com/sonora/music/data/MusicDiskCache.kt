@@ -31,7 +31,9 @@ class MusicDiskCache(
         if (!file.exists()) return null
         runCatching {
             val raw = file.readText()
-            json.decodeFromString(DiskCacheEntry.serializer(serializer), raw)
+            val entry = json.decodeFromString(DiskCacheEntry.serializer(serializer), raw)
+            file.setLastModified(System.currentTimeMillis())
+            entry
         }.onFailure {
             file.delete()
         }.getOrNull()
@@ -71,8 +73,13 @@ class MusicDiskCache(
         }
     }
 
+    fun subCache(subdir: String, maxFiles: Int = 200): MusicDiskCache =
+        MusicDiskCache(File(rootDir, safeFileKey(subdir)), maxFiles = maxFiles)
+
     fun clearAll() = synchronized(ioLock) {
-        rootDir.listFiles()?.forEach { it.delete() }
+        rootDir.listFiles()?.forEach { file ->
+            if (file.isDirectory) file.deleteRecursively() else file.delete()
+        }
     }
 
     private fun pruneLocked() {

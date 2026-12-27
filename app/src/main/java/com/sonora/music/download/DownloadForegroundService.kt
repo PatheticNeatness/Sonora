@@ -30,6 +30,8 @@ class DownloadForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var collectorJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wakeLockAcquiredAt = 0L
+    private var lastStartId = -1
     private var lastNotifyAt = 0L
     private var lastTrackKey: String? = null
 
@@ -41,6 +43,7 @@ class DownloadForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         val downloads = (application as SonoraApp).container.downloads
         val snapshot = downloads.active.value
         val initialNotif = buildNotification(snapshot)
@@ -50,18 +53,19 @@ class DownloadForegroundService : Service() {
             startForeground(NOTIF_ID, initialNotif)
         }
 
-        acquireWakeLock()
+        acquireOrRenewWakeLock()
 
-        if (collectorJob == null) {
+        if (collectorJob == null || collectorJob?.isActive != true) {
             collectorJob = serviceScope.launch {
                 downloads.active.collect { map ->
                     val pending = map.values.filter {
                         it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED
                     }
                     if (pending.isEmpty()) {
-                        stopForegroundAndSelf()
+                        stopForegroundAndSelf(force = false)
                         return@collect
                     }
+                    acquireOrRenewWakeLock()
                     val running = pending.firstOrNull { it.status == DownloadStatus.RUNNING } ?: pending.first()
                     val now = System.currentTimeMillis()
                     if (running.trackKey != lastTrackKey || now - lastNotifyAt >= 450L) {
@@ -77,32 +81,46 @@ class DownloadForegroundService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        stopForegroundAndSelf()
+        stopForegroundAndSelf(force = true)
     }
 
     override fun onDestroy() {
+        collectorJob?.cancel()
+        collectorJob = null
         releaseWakeLock()
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private fun stopForegroundAndSelf() {
+    private fun stopForegroundAndSelf(force: Boolean) {
+        collectorJob?.cancel()
+        collectorJob = null
         releaseWakeLock()
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {
         }
-        stopSelf()
+        if (force || lastStartId == -1) {
+            stopSelf()
+        } else {
+            stopSelf(lastStartId)
+        }
     }
 
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
+    private fun acquireOrRenewWakeLock() {
+        val now = System.currentTimeMillis()
+        val current = wakeLock
+        if (current?.isHeld == true && now - wakeLockAcquiredAt < WAKE_LOCK_RENEW_MS) return
         try {
-            val pm = getSystemService(PowerManager::class.java) ?: return
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sonora:downloads").apply {
-                setReferenceCounted(false)
-                acquire(30L * 60L * 1000L)
+            val lock = current ?: run {
+                val pm = getSystemService(PowerManager::class.java) ?: return
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sonora:downloads").apply {
+                    setReferenceCounted(false)
+                    wakeLock = this
+                }
             }
+            lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+            wakeLockAcquiredAt = now
         } catch (_: Exception) {
         }
     }
@@ -113,6 +131,7 @@ class DownloadForegroundService : Service() {
         } catch (_: Exception) {
         }
         wakeLock = null
+        wakeLockAcquiredAt = 0L
     }
 
     private fun buildNotification(active: Map<String, DownloadProgress>): Notification {
@@ -177,6 +196,8 @@ class DownloadForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "sonora_downloads"
         private const val NOTIF_ID = 2042
+        private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
+        private const val WAKE_LOCK_RENEW_MS = 20L * 60L * 1000L
 
         fun ensureRunning(context: Context) {
             try {

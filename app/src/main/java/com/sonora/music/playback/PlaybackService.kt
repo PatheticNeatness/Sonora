@@ -30,13 +30,22 @@ import androidx.media3.session.MediaSessionService
 import com.sonora.music.SonoraApp
 import com.sonora.music.MainActivity
 import com.sonora.music.auth.AppleAuthManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.util.concurrent.CopyOnWriteArraySet
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
     private val drmLock = Any()
-    private val drmManagers = mutableMapOf<String, DrmSessionManager>()
+    private val drmManagers = LinkedHashMap<String, DrmSessionManager>(8, 0.75f, true)
 
     override fun onCreate() {
         super.onCreate()
@@ -58,30 +67,36 @@ class PlaybackService : MediaSessionService() {
                         Base64.encodeToString(it, Base64.NO_WRAP)
                     } ?: "stream")
                     synchronized(drmLock) {
-                        drmManagers.getOrPut(cacheKey) {
-                            val (adamId, pssh, isLibrary) =
-                                if (licenseUri.isNotBlank()) {
-                                    AppleWidevineDrmCallback.parseLicenseUri(licenseUri)
-                                } else Triple("", "", false)
-                            val manager = DefaultDrmSessionManager.Builder()
-                                // Intro and body can each carry a separate key; keep both sessions alive.
-                                .setMultiSession(true)
-                                .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID, WidevineMediaDrm.PROVIDER)
-                                .build(
-                                    AppleWidevineDrmCallback(
-                                        sessionStore = container.sessionStore,
-                                        authManager = container.authManager,
-                                        httpClient = container.httpClient,
-                                        adamId = adamId,
-                                        pssh = pssh,
-                                        isLibrary = isLibrary,
-                                    ),
-                                )
-                            if (keySetId != null) {
-                                manager.setMode(DefaultDrmSessionManager.MODE_PLAYBACK, keySetId)
-                            }
-                            manager as DrmSessionManager
+                        val existing = drmManagers[cacheKey]
+                        if (existing != null) return@DrmSessionManagerProvider existing
+                        val (adamId, pssh, isLibrary) =
+                            if (licenseUri.isNotBlank()) {
+                                AppleWidevineDrmCallback.parseLicenseUri(licenseUri)
+                            } else Triple("", "", false)
+                        val manager = DefaultDrmSessionManager.Builder()
+                            // Intro and body can each carry a separate key; keep both sessions alive.
+                            .setMultiSession(true)
+                            .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID, WidevineMediaDrm.PROVIDER)
+                            .build(
+                                AppleWidevineDrmCallback(
+                                    sessionStore = container.sessionStore,
+                                    authManager = container.authManager,
+                                    httpClient = container.httpClient,
+                                    adamId = adamId,
+                                    pssh = pssh,
+                                    isLibrary = isLibrary,
+                                ),
+                            )
+                        if (keySetId != null) {
+                            manager.setMode(DefaultDrmSessionManager.MODE_PLAYBACK, keySetId)
                         }
+                        drmManagers[cacheKey] = manager
+                        while (drmManagers.size > MAX_DRM_MANAGERS) {
+                            val eldest = drmManagers.entries.iterator().next()
+                            drmManagers.remove(eldest.key)
+                            runCatching { eldest.value.release() }
+                        }
+                        manager as DrmSessionManager
                     }
                 },
             )
@@ -105,7 +120,25 @@ class PlaybackService : MediaSessionService() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val sessionListeners = CopyOnWriteArraySet<Player.Listener>()
         val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
+            override fun addListener(listener: Player.Listener) {
+                sessionListeners.add(listener)
+                super.addListener(listener)
+            }
+
+            override fun removeListener(listener: Player.Listener) {
+                sessionListeners.remove(listener)
+                super.removeListener(listener)
+            }
+
+            fun notifyAvailableCommandsChanged() {
+                val commands = availableCommands
+                for (listener in sessionListeners) {
+                    runCatching { listener.onAvailableCommandsChanged(commands) }
+                }
+            }
+
             override fun getAvailableCommands(): Player.Commands {
                 val baseCommands = super.getAvailableCommands()
                 val playbackState = container.playback.state.value
@@ -158,6 +191,14 @@ class PlaybackService : MediaSessionService() {
             .build()
         player = exoPlayer
         mediaSession = session
+        serviceScope.launch {
+            container.playback.state
+                .map { Triple(it.hasNext, it.hasPrevious, it.positionMs > 3_000L) }
+                .distinctUntilChanged()
+                .collect {
+                    sessionPlayer.notifyAvailableCommandsChanged()
+                }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -171,6 +212,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
         mediaSession?.let { session ->
             player?.let {
                 try {
@@ -186,8 +228,15 @@ class PlaybackService : MediaSessionService() {
         mediaSession = null
         player?.release()
         player = null
-        synchronized(drmLock) { drmManagers.clear() }
+        synchronized(drmLock) {
+            drmManagers.values.forEach { runCatching { it.release() } }
+            drmManagers.clear()
+        }
         super.onDestroy()
+    }
+
+    companion object {
+        private const val MAX_DRM_MANAGERS = 4
     }
 }
 

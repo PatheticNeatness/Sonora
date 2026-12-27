@@ -163,7 +163,7 @@ class PlaybackCoordinator(
             if (now != null && loadedOfflineKey == now.track.stableKey && now.isOffline && !now.isPreview) {
                 loadedOfflineKey = null
                 val track = now.track
-                scope.launch { fallbackAfterOfflineError(track, friendlyError(error)) }
+                launchTrackedLoad { fallbackAfterOfflineError(track, friendlyError(error)) }
                 return
             }
             if (now != null) {
@@ -171,7 +171,7 @@ class PlaybackCoordinator(
                     loadedFullOnlineLossless = false
                     val track = now.track
                     val detail = rootMessage(error)
-                    scope.launch { fallbackFromLosslessToHigh(track, detail) }
+                    launchTrackedLoad { fallbackFromLosslessToHigh(track, detail) }
                     return
                 }
                 // Any failure while on the full stream (DRM, license HTTP, HLS segment, decoder)
@@ -185,7 +185,7 @@ class PlaybackCoordinator(
                     loadedFullOnlineLossless = false
                     val track = now.track
                     val detail = rootMessage(error)
-                    scope.launch { fallbackToPreview(track, detail) }
+                    launchTrackedLoad { fallbackToPreview(track, detail) }
                     return
                 }
             }
@@ -241,7 +241,6 @@ class PlaybackCoordinator(
     fun playQueue(
         tracks: List<Track>,
         startIndex: Int,
-        sourceLabel: String? = null,
         origin: PlaybackOrigin = PlaybackOrigin.None,
     ) {
         if (tracks.isEmpty()) return
@@ -388,6 +387,11 @@ class PlaybackCoordinator(
         activeLoadJob = scope.launch { playIndex(index, token) }
     }
 
+    private fun launchTrackedLoad(block: suspend () -> Unit) {
+        activeLoadJob?.cancel()
+        activeLoadJob = scope.launch { block() }
+    }
+
     private fun stopProgressiveJob() {
         progressiveJob?.cancel()
         progressiveJob = null
@@ -399,22 +403,6 @@ class PlaybackCoordinator(
         val snapshot = _state.value
         if (index !in snapshot.queue.indices) return
         val track = snapshot.queue[index]
-        loadedFullOnlineKey = null
-        loadedFullOnlineLossless = false
-        loadedOfflineKey = null
-        _state.update {
-            it.copy(
-                index = index,
-                isLoading = true,
-                isBuffering = true,
-                loadingProgress = null,
-                error = null,
-                notice = null,
-                positionMs = 0L,
-                durationMs = track.durationMs,
-                nowPlaying = NowPlaying(track, "Preparing…"),
-            )
-        }
         val resolved = try {
             resolve(track)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -480,6 +468,8 @@ class PlaybackCoordinator(
         _state.update { it.copy(isLoading = true, isBuffering = true, loadingProgress = null, error = null) }
         val resolved = try {
             resolve(track, ignoreOffline = true, qualityOverride = AudioQuality.HIGH)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
         } catch (error: Throwable) {
             if (myGeneration == generation) {
                 if (!track.previewUrl.isNullOrBlank()) {
@@ -542,6 +532,8 @@ class PlaybackCoordinator(
         _state.update { it.copy(isLoading = true, isBuffering = true, loadingProgress = null, error = null) }
         val resolved = try {
             resolve(track, ignoreOffline = true)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
         } catch (error: Throwable) {
             if (myGeneration == generation) {
                 _state.update {

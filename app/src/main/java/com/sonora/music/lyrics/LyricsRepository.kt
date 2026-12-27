@@ -1,5 +1,6 @@
 package com.sonora.music.lyrics
 
+import com.sonora.music.BuildConfig
 import com.sonora.music.api.AppleMusicApi
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.AppPrefs
@@ -185,7 +186,7 @@ class LyricsRepository(
     private fun executeLrcLibGet(url: String): LrcLibResponse? = runCatching {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "Sonora/1.3.0 (https://github.com/PatheticNeatness/Sonora)")
+            .header("User-Agent", LRCLIB_USER_AGENT)
             .build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@use null
@@ -197,7 +198,7 @@ class LyricsRepository(
     private fun executeLrcLibSearch(url: String): LrcLibResponse? = runCatching {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "Sonora/1.3.0 (https://github.com/PatheticNeatness/Sonora)")
+            .header("User-Agent", LRCLIB_USER_AGENT)
             .build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@use null
@@ -210,9 +211,10 @@ class LyricsRepository(
 
     companion object {
         const val LYRICS_FILE_NAME = "lyrics.json"
+        private val LRCLIB_USER_AGENT = "Sonora/${BuildConfig.VERSION_NAME} (https://github.com/PatheticNeatness/Sonora)"
 
         private val P_TAG_REGEX = Regex("""<p\b([^>]*)>(.*?)</p>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-        private val ATTR_REGEX = Regex("""([a-zA-Z0-9:_-]+)\s*=\s*"([^"]*)"""")
+        private val ATTR_REGEX = Regex("""([a-zA-Z0-9:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
         private val TAG_STRIP_REGEX = Regex("""<[^>]+>""")
         private val WHITESPACE_REGEX = Regex("""\s+""")
         private val LRC_TAG_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
@@ -223,7 +225,9 @@ class LyricsRepository(
             for (match in P_TAG_REGEX.findAll(ttml)) {
                 val attrsRaw = match.groupValues[1]
                 val inner = match.groupValues[2]
-                val attrs = ATTR_REGEX.findAll(attrsRaw).associate { it.groupValues[1] to it.groupValues[2] }
+                val attrs = ATTR_REGEX.findAll(attrsRaw).associate { m ->
+                    m.groupValues[1] to (m.groups[2]?.value ?: m.groups[3]?.value.orEmpty())
+                }
                 val beginMs = attrs["begin"]?.let { parseTtmlTimestamp(it) } ?: -1L
                 val endMs = attrs["end"]?.let { parseTtmlTimestamp(it) } ?: -1L
                 val cleaned = decodeXmlEntities(

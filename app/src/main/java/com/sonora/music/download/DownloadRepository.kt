@@ -101,6 +101,9 @@ class DownloadRepository(
 
     init {
         scope.launch {
+            offlineRoot.listFiles()?.forEach { file ->
+                if (file.name.startsWith(".trash_")) runCatching { file.deleteRecursively() }
+            }
             for (track in queue) {
                 runCatching { process(track) }
                     .onFailure { error ->
@@ -220,27 +223,32 @@ class DownloadRepository(
     fun enqueue(track: Track) {
         val key = track.stableKey
         if (key.isBlank()) return
-        if (readyFor(key) != null) return
-        val existing = _active.value[key]
-        if (existing != null && existing.status != DownloadStatus.FAILED) return
-        _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
-        queue.trySend(track)
-        DownloadForegroundService.ensureRunning(appContext)
+        val shouldStart = synchronized(lock) {
+            if (readyFor(key) != null) return@synchronized false
+            val existing = _active.value[key]
+            if (existing != null && existing.status != DownloadStatus.FAILED) return@synchronized false
+            _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
+            queue.trySend(track)
+            true
+        }
+        if (shouldStart) DownloadForegroundService.ensureRunning(appContext)
     }
 
     /** Enqueues all tracks in [tracks] that are not already downloaded or in progress. Returns newly queued count. */
     fun enqueueAll(tracks: List<Track>): Int {
         var added = 0
         val seen = HashSet<String>()
-        for (track in tracks) {
-            val key = track.stableKey
-            if (key.isBlank() || !seen.add(key)) continue
-            if (readyFor(key) != null) continue
-            val existing = _active.value[key]
-            if (existing != null && existing.status != DownloadStatus.FAILED) continue
-            _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
-            queue.trySend(track)
-            added++
+        synchronized(lock) {
+            for (track in tracks) {
+                val key = track.stableKey
+                if (key.isBlank() || !seen.add(key)) continue
+                if (readyFor(key) != null) continue
+                val existing = _active.value[key]
+                if (existing != null && existing.status != DownloadStatus.FAILED) continue
+                _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
+                queue.trySend(track)
+                added++
+            }
         }
         if (added > 0) DownloadForegroundService.ensureRunning(appContext)
         return added
@@ -261,13 +269,13 @@ class DownloadRepository(
     }
 
     fun remove(trackKey: String) {
-        val entry = synchronized(lock) {
+        val trashDir = synchronized(lock) {
             val match = _downloads.value.firstOrNull { it.track.stableKey == trackKey } ?: return
             _downloads.value = _downloads.value.filterNot { it.track.stableKey == trackKey }
-            match
+            moveToTrashLocked(match.dirName)
         }
         scope.launch {
-            File(offlineRoot, entry.dirName).deleteRecursively()
+            trashDir?.let { runCatching { it.deleteRecursively() } }
             synchronized(lock) { persistLocked() }
         }
     }
@@ -276,19 +284,36 @@ class DownloadRepository(
     fun removeAll(tracks: List<Track>): Int {
         val keys = tracks.map { it.stableKey }.filter { it.isNotBlank() }.toSet()
         if (keys.isEmpty()) return 0
-        val toRemove = synchronized(lock) {
+        val (removedCount, trashDirs) = synchronized(lock) {
             val matches = _downloads.value.filter { it.track.stableKey in keys }
             if (matches.isEmpty()) return 0
             _downloads.value = _downloads.value.filterNot { it.track.stableKey in keys }
-            matches
+            matches.size to matches.mapNotNull { moveToTrashLocked(it.dirName) }
         }
         scope.launch {
-            for (entry in toRemove) {
-                File(offlineRoot, entry.dirName).deleteRecursively()
+            for (dir in trashDirs) {
+                runCatching { dir.deleteRecursively() }
             }
             synchronized(lock) { persistLocked() }
         }
-        return toRemove.size
+        return removedCount
+    }
+
+    /**
+     * Atomically detaches the track directory under [lock] before async deletion so a rapid
+     * remove-then-redownload cannot race with `deleteRecursively()` on the same path.
+     */
+    private fun moveToTrashLocked(dirName: String): File? {
+        val src = File(offlineRoot, dirName)
+        if (!src.exists()) return null
+        val trash = File(offlineRoot, ".trash_${dirName}_${System.nanoTime()}")
+        return if (src.renameTo(trash)) {
+            trash
+        } else {
+            // Fallback: delete synchronously while holding lock if rename fails across filesystems.
+            runCatching { src.deleteRecursively() }
+            null
+        }
     }
 
     fun totalDownloadedBytes(): Long = _downloads.value.sumOf { it.bytes }

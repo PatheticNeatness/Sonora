@@ -23,6 +23,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 @Serializable
 data class GitHubReleaseAsset(
@@ -76,6 +77,9 @@ class UpdateChecker(
     val currentVersion: String = BuildConfig.VERSION_NAME,
 ) {
     private val appContext = context.applicationContext
+    private val downloadHttp: OkHttpClient = http.newBuilder()
+        .callTimeout(0, TimeUnit.SECONDS)
+        .build()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json {
         ignoreUnknownKeys = true
@@ -140,13 +144,14 @@ class UpdateChecker(
                     .url(url)
                     .header("User-Agent", "Sonora/$currentVersion")
                     .build()
-                http.newCall(request).execute().use { response ->
+                downloadHttp.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         throw IOException("Download failed (HTTP ${response.code})")
                     }
                     val body = response.body ?: throw IOException("Empty update download")
                     val total = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
                     var downloaded = 0L
+                    var lastEmitAt = 0L
                     body.byteStream().use { input ->
                         FileOutputStream(temp).use { output ->
                             val buf = ByteArray(16 * 1024)
@@ -156,7 +161,11 @@ class UpdateChecker(
                                 output.write(buf, 0, read)
                                 downloaded += read
                                 val fraction = if (total > 0L) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0.5f
-                                _state.value = UpdateState.Downloading(release, fraction)
+                                val now = System.currentTimeMillis()
+                                if (lastEmitAt == 0L || now - lastEmitAt >= 120L || fraction >= 1f) {
+                                    lastEmitAt = now
+                                    _state.value = UpdateState.Downloading(release, fraction)
+                                }
                             }
                         }
                     }
