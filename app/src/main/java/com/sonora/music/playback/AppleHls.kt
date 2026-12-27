@@ -165,7 +165,8 @@ class AppleHlsResolver(
             val lines = content.split("\r\n", "\n")
             val out = StringBuilder()
             var segmentIndex = 0
-            var pendingRange: Pair<Long, Long>? = null
+            var pendingRange: Pair<Long, Long?>? = null
+            val nextOffsetByUrl = mutableMapOf<String, Long>()
             var localBytes = 0L
             for (line in lines) {
                 when {
@@ -177,13 +178,18 @@ class AppleHlsResolver(
                         }
                     }
                     line.startsWith("#EXT-X-BYTERANGE") -> {
-                        pendingRange = parseByteRange(line.substringAfter(":", ""))
+                        pendingRange = parseByteRangeSpec(line.substringAfter(":", ""))
                     }
                     line.isBlank() -> Unit
                     line.startsWith("#") -> out.append(line).append('\n')
                     else -> {
                         val url = resolveUrl(variant.playlistUrl, line.trim())
-                        val bytes = fetchBytes(url, pendingRange)
+                        val resolvedRange = pendingRange?.let { (len, explicitOffset) ->
+                            val offset = explicitOffset ?: nextOffsetByUrl[url] ?: 0L
+                            nextOffsetByUrl[url] = offset + len
+                            len to offset
+                        }
+                        val bytes = fetchBytes(url, resolvedRange)
                         pendingRange = null
                         val name = "${prefix}_%04d.m4s".format(segmentIndex++)
                         File(workDir, name).writeBytes(bytes)
@@ -310,22 +316,40 @@ class AppleHlsResolver(
     }
 
     private fun fetchBytes(url: String, range: Pair<Long, Long>?): ByteArray {
-        val builder = Request.Builder().url(url).header("User-Agent", AppleAuthManager.DESKTOP_UA)
-        if (range != null) {
-            val (length, offset) = range
-            builder.header("Range", "bytes=$offset-${offset + length - 1}")
-        }
-        http.newCall(builder.build()).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code} for $url")
-            val bytes = response.body?.bytes() ?: ByteArray(0)
-            if (range != null && response.code == 200) {
-                val (length, offset) = range
-                val start = offset.coerceAtMost(bytes.size.toLong()).toInt()
-                val end = (offset + length).coerceAtMost(bytes.size.toLong()).toInt()
-                return bytes.copyOfRange(start, end)
+        var lastError: IOException? = null
+        for (attempt in 0 until 3) {
+            try {
+                val builder = Request.Builder().url(url).header("User-Agent", AppleAuthManager.DESKTOP_UA)
+                if (range != null) {
+                    val (length, offset) = range
+                    builder.header("Range", "bytes=$offset-${offset + length - 1}")
+                }
+                http.newCall(builder.build()).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val err = IOException("HTTP ${response.code} for $url")
+                        if (response.code in 500..599 && attempt < 2) {
+                            lastError = err
+                        } else {
+                            throw err
+                        }
+                    } else {
+                        val bytes = response.body.bytes()
+                        if (range != null && response.code == 200) {
+                            val (length, offset) = range
+                            val start = offset.coerceAtMost(bytes.size.toLong()).toInt()
+                            val end = (offset + length).coerceAtMost(bytes.size.toLong()).toInt()
+                            return bytes.copyOfRange(start, end)
+                        }
+                        return bytes
+                    }
+                }
+            } catch (error: IOException) {
+                lastError = error
+                if (attempt == 2) throw error
             }
-            return bytes
+            Thread.sleep(if (attempt == 0) 300L else 800L)
         }
+        throw lastError ?: IOException("Failed to fetch $url")
     }
 
     companion object {
@@ -566,9 +590,14 @@ class AppleHlsResolver(
         }
 
         fun parseByteRange(value: String): Pair<Long, Long>? {
+            val spec = parseByteRangeSpec(value) ?: return null
+            return spec.first to (spec.second ?: 0L)
+        }
+
+        fun parseByteRangeSpec(value: String): Pair<Long, Long?>? {
             val parts = value.trim().removeSurrounding("\"").split('@')
             val length = parts.getOrNull(0)?.toLongOrNull() ?: return null
-            val offset = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+            val offset = parts.getOrNull(1)?.toLongOrNull()
             return length to offset
         }
 

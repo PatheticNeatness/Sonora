@@ -625,19 +625,26 @@ class PlaybackCoordinator(
                 val mainPssh = offline.mainPssh
                 val mainKeySet = offline.mainKeySetId?.let { decodeBase64(it) }
                 val adamId = track.playableCatalogId
-                if (mainPssh != null && mainKeySet != null && adamId != null) {
-                    val drm = MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
+                if (mainPssh != null && adamId != null) {
+                    val drmBuilder = MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
                         .setLicenseUri(AppleWidevineDrmCallback.licenseUri(adamId, mainPssh, track.isLibrary))
-                        .setKeySetId(mainKeySet)
-                        .build()
+                    if (mainKeySet != null) {
+                        drmBuilder.setKeySetId(mainKeySet)
+                    }
+                    val drm = drmBuilder.build()
                     val extras = Bundle().apply {
-                        offline.introFile?.let { putString(AppleWidevineDrmCallback.EXTRA_INTRO_URI, Uri.fromFile(java.io.File(file.parentFile, it)).toString()) }
+                        offline.introFile?.let {
+                            putString(
+                                AppleWidevineDrmCallback.EXTRA_INTRO_URI,
+                                Uri.fromFile(java.io.File(file.parentFile, it)).toString(),
+                            )
+                        }
                         offline.introPssh?.let { putString(AppleWidevineDrmCallback.EXTRA_INTRO_PSSH, it) }
                         offline.introKeySetId?.let { putString(AppleWidevineDrmCallback.EXTRA_INTRO_KEYSET_ID, it) }
                     }
                     return Resolved(
                         item = buildMediaItem(track, Uri.fromFile(file), drm, extras),
-                        sourceLabel = "Offline",
+                        sourceLabel = if (mainKeySet != null) "Offline" else "Downloaded",
                         isOffline = true,
                         quality = offline.quality,
                     )

@@ -155,13 +155,14 @@ class DownloadRepository(
     }
 
     fun remove(trackKey: String) {
-        val entry = _downloads.value.firstOrNull { it.track.stableKey == trackKey } ?: return
+        val entry = synchronized(lock) {
+            val match = _downloads.value.firstOrNull { it.track.stableKey == trackKey } ?: return
+            _downloads.value = _downloads.value.filterNot { it.track.stableKey == trackKey }
+            match
+        }
         scope.launch {
             File(offlineRoot, entry.dirName).deleteRecursively()
-            synchronized(lock) {
-                _downloads.value = _downloads.value.filterNot { it.track.stableKey == trackKey }
-                persistLocked()
-            }
+            synchronized(lock) { persistLocked() }
         }
     }
 
@@ -169,16 +170,17 @@ class DownloadRepository(
     fun removeAll(tracks: List<Track>): Int {
         val keys = tracks.map { it.stableKey }.filter { it.isNotBlank() }.toSet()
         if (keys.isEmpty()) return 0
-        val toRemove = _downloads.value.filter { it.track.stableKey in keys }
-        if (toRemove.isEmpty()) return 0
+        val toRemove = synchronized(lock) {
+            val matches = _downloads.value.filter { it.track.stableKey in keys }
+            if (matches.isEmpty()) return 0
+            _downloads.value = _downloads.value.filterNot { it.track.stableKey in keys }
+            matches
+        }
         scope.launch {
             for (entry in toRemove) {
                 File(offlineRoot, entry.dirName).deleteRecursively()
             }
-            synchronized(lock) {
-                _downloads.value = _downloads.value.filterNot { it.track.stableKey in keys }
-                persistLocked()
-            }
+            synchronized(lock) { persistLocked() }
         }
         return toRemove.size
     }
@@ -195,10 +197,11 @@ class DownloadRepository(
         var note: String? = null
         val fullError: Throwable? = if (sessionStore.current != null && track.playableCatalogId != null) {
             val requestedQuality = prefs.settings.value.downloadQuality
+            val effectiveQuality = requestedQuality.effectiveForDevice(AppleHlsResolver.hasDeviceAlacDecoder())
             val primaryAttempt = runCatching {
-                saveFull(track, key, dir, requestedQuality)
+                saveFull(track, key, dir, effectiveQuality)
             }
-            if (primaryAttempt.isFailure && requestedQuality.wantsLossless) {
+            if (primaryAttempt.isFailure && effectiveQuality.wantsLossless) {
                 dir.deleteRecursively()
                 dir.mkdirs()
                 val losslessErr = primaryAttempt.exceptionOrNull()?.friendlyMessage()
@@ -255,17 +258,21 @@ class DownloadRepository(
         val adamId = track.playableCatalogId ?: throw IOException("Not a catalog track")
         val isLibrary = track.isLibrary
         val prepared = hls.downloadForOffline(track, dir, qualityOverride = quality) { fraction, _ ->
-            updateActive(key) { it?.copy(progress = (fraction * 0.8f).coerceIn(0.05f, 0.8f)) }
+            updateActive(key) { it?.copy(progress = (fraction * 0.82f).coerceIn(0.05f, 0.82f)) }
         }
 
-        updateActive(key) { it?.copy(progress = 0.84f, message = "Acquiring offline license") }
-        val mainKeySetId = acquireOfflineLicense(adamId, prepared.mainPssh, isLibrary)
-        // The prefetch/intro key is optional: some accounts/CDMs cannot get a durable license for
-        // the all-zero prefetch KID. Losing the first few seconds is better than losing the whole
-        // full-length download to the preview fallback.
+        updateActive(key) { it?.copy(progress = 0.86f, message = "Acquiring offline license") }
+        val mainLicenseAttempt = runCatching {
+            acquireOfflineLicense(adamId, prepared.mainPssh, isLibrary)
+        }
+        val mainKeySetId = mainLicenseAttempt.getOrNull()
+        // If Apple's web playback endpoint refuses persistent offline Widevine licenses, keep the
+        // full-length downloaded HLS segments and lyrics on disk rather than discarding them for
+        // a 90-second preview clip. PlaybackService reads all audio locally and only performs a
+        // tiny license handshake when playing.
         var introDropped = false
-        val introKeySetId = if (prepared.introFile != null && !prepared.introPssh.isNullOrBlank()) {
-            updateActive(key) { it?.copy(progress = 0.92f, message = "Acquiring intro license") }
+        val introKeySetId = if (mainKeySetId != null && prepared.introFile != null && !prepared.introPssh.isNullOrBlank()) {
+            updateActive(key) { it?.copy(progress = 0.91f, message = "Acquiring intro license") }
             runCatching { acquireOfflineLicense(adamId, prepared.introPssh, isLibrary) }
                 .onFailure {
                     Log.w(TAG, "Intro offline license unavailable for $key: ${it.message}")
@@ -274,13 +281,22 @@ class DownloadRepository(
                 .getOrNull()
         } else null
 
-        updateActive(key) { it?.copy(progress = 0.96f, message = "Downloading lyrics") }
+        if (mainKeySetId == null) {
+            Log.w(
+                TAG,
+                "Persistent offline Widevine license unavailable for $key (${mainLicenseAttempt.exceptionOrNull()?.message}); keeping full local audio",
+            )
+        }
+
+        updateActive(key) { it?.copy(progress = 0.95f, message = "Downloading lyrics") }
         val hasLyrics = runCatching { lyrics.downloadForOffline(track, dir) }.getOrDefault(false)
 
+        val keepIntro = prepared.introFile != null && (mainKeySetId == null || introKeySetId != null)
         val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         val combinedNote = listOfNotNull(
             extraNote,
             prepared.fallbackNote,
+            if (mainKeySetId == null) "Full audio saved locally · brief license check needed on play" else null,
             if (introDropped) "Saved without the intro prefetch section (intro license unavailable)" else null,
         ).joinToString(" · ").takeIf { it.isNotBlank() }
         val entry = OfflineTrack(
@@ -288,11 +304,11 @@ class DownloadRepository(
             kind = OfflineKind.FULL,
             dirName = dir.name,
             mainFile = prepared.mainFile.name,
-            introFile = if (introKeySetId != null) prepared.introFile?.name else null,
+            introFile = if (keepIntro) prepared.introFile?.name else null,
             mainPssh = prepared.mainPssh,
-            introPssh = if (introKeySetId != null) prepared.introPssh else null,
+            introPssh = if (keepIntro) prepared.introPssh else null,
             mainKeySetId = mainKeySetId,
-            introKeySetId = introKeySetId,
+            introKeySetId = if (keepIntro) introKeySetId else null,
             bytes = bytes,
             note = combinedNote,
             quality = prepared.quality.takeIf { it.hasAnyInfo },

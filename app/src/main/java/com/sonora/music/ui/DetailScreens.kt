@@ -573,6 +573,8 @@ private fun ReleaseScreen(
                         itemsIndexed(displayedTracks, key = { index, track -> "${track.stableKey}-$index" }) { index, track ->
                             val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
                             val isHighlighted = highlightedTrackKey == track.stableKey
+                            val dlState = computeDownloadState(track, offline, active)
+                            val isOffline = dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW
                             var trackMenuOpen by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
@@ -590,7 +592,7 @@ private fun ReleaseScreen(
                                     isCurrent = isCurrent,
                                     isPlaying = isCurrent && playbackState.isPlaying,
                                     onClick = { playback.playQueue(displayedTracks, index, origin = origin) },
-                                    downloadState = computeDownloadState(track, offline, active),
+                                    downloadState = dlState,
                                     downloadProgress = computeDownloadProgress(track, active),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                     modifier = Modifier.weight(1f).padding(start = 4.dp),
@@ -611,6 +613,26 @@ private fun ReleaseScreen(
                                         expanded = trackMenuOpen,
                                         onDismissRequest = { trackMenuOpen = false },
                                     ) {
+                                        if (isOffline) {
+                                            DropdownMenuItem(
+                                                text = { Text("Remove download") },
+                                                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                                onClick = {
+                                                    trackMenuOpen = false
+                                                    downloads.remove(track.stableKey)
+                                                    actionNotice = "Removed download for \"${track.title}\""
+                                                },
+                                            )
+                                        } else if (dlState == TrackDownloadState.NONE || dlState == TrackDownloadState.FAILED) {
+                                            DropdownMenuItem(
+                                                text = { Text(if (dlState == TrackDownloadState.FAILED) "Retry download" else "Download song & lyrics") },
+                                                leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                                onClick = {
+                                                    trackMenuOpen = false
+                                                    handleTrackDownload(track, downloads, offline, active)
+                                                },
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             text = { Text("Add to playlist") },
                                             leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
@@ -943,6 +965,7 @@ fun ChartsScreen(
                                     downloadState = computeDownloadState(track, offline, active),
                                     downloadProgress = computeDownloadProgress(track, active),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                    onRemoveDownload = { downloads.remove(track.stableKey) },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
                             }
@@ -1146,6 +1169,7 @@ fun ArtistScreen(
                                     downloadState = computeDownloadState(track, offline, active),
                                     downloadProgress = computeDownloadProgress(track, active),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                    onRemoveDownload = { downloads.remove(track.stableKey) },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
                             }

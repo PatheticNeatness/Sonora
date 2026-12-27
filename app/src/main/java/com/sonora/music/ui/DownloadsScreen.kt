@@ -171,9 +171,10 @@ fun DownloadsScreen(
                             )
                             val qualityTag = entry.quality?.shortTag()?.takeIf { it.isNotBlank() }
                             val lyricsTag = if (entry.hasLyrics) "Lyrics" else null
+                            val fullLabel = if (entry.mainKeySetId != null) "Offline audio" else "Downloaded audio"
                             Text(
                                 text = if (entry.kind == OfflineKind.FULL) {
-                                    listOfNotNull("Offline audio", qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
+                                    listOfNotNull(fullLabel, qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
                                 } else {
                                     listOfNotNull("Preview clip", qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
                                 },

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,6 +70,7 @@ import com.sonora.music.core.AppleSession
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.PlaylistSortOption
 import com.sonora.music.core.SongSortOption
+import com.sonora.music.core.Track
 import com.sonora.music.core.sortedByOption
 import com.sonora.music.data.LibraryData
 import com.sonora.music.data.MusicRepository
@@ -109,6 +111,7 @@ fun LibraryScreen(
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var editingPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var deletingPlaylist by remember { mutableStateOf<Playlist?>(null) }
+    var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var actionNotice by remember { mutableStateOf<String?>(null) }
     var pendingFocusTrackKey by remember { mutableStateOf<String?>(null) }
     val listState = remember(selectedTab) { LazyListState() }
@@ -172,6 +175,18 @@ fun LibraryScreen(
         enabled = token != null && data != null && !loading && !syncing,
     ) {
         repo.verifyLibraryIfStale()?.let { updated -> data = updated }
+    }
+
+    addToPlaylistTrack?.let { track ->
+        AddToPlaylistDialog(
+            track = track,
+            repo = repo,
+            onDismiss = { addToPlaylistTrack = null },
+            onFeedback = {
+                actionNotice = it
+                refreshTick++
+            },
+        )
     }
 
     if (showCreatePlaylist) {
@@ -442,6 +457,11 @@ fun LibraryScreen(
                     },
                     onEditPlaylist = { editingPlaylist = it },
                     onDeletePlaylist = { deletingPlaylist = it },
+                    onAddSongToPlaylist = { addToPlaylistTrack = it },
+                    onRemoveSongDownload = { track ->
+                        downloads.remove(track.stableKey)
+                        actionNotice = "Removed download for \"${track.title}\""
+                    },
                     onRestoreHidden = {
                         repo.restoreHiddenPlaylists()
                         refreshTick++
@@ -473,6 +493,8 @@ private fun keyedLibraryContent(
     onDownloadPlaylist: (Playlist) -> Unit,
     onEditPlaylist: (Playlist) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
+    onAddSongToPlaylist: (Track) -> Unit,
+    onRemoveSongDownload: (Track) -> Unit,
     onRestoreHidden: () -> Unit,
     listState: LazyListState,
     syncing: Boolean,
@@ -558,16 +580,69 @@ private fun keyedLibraryContent(
                 }
                 itemsIndexed(data.songs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
                     val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
-                    TrackRow(
-                        track = track,
-                        isCurrent = isCurrent,
-                        isPlaying = isCurrent && playbackState.isPlaying,
-                        onClick = { playback.playQueue(data.songs, index, origin = PlaybackOrigin.LibrarySongsOrigin) },
-                        downloadState = computeDownloadState(track, offline, active),
-                        downloadProgress = computeDownloadProgress(track, active),
-                        onDownload = { handleTrackDownload(track, downloads, offline, active) },
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
+                    val dlState = computeDownloadState(track, offline, active)
+                    val isOffline = dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW
+                    var trackMenuOpen by remember { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TrackRow(
+                            track = track,
+                            isCurrent = isCurrent,
+                            isPlaying = isCurrent && playbackState.isPlaying,
+                            onClick = { playback.playQueue(data.songs, index, origin = PlaybackOrigin.LibrarySongsOrigin) },
+                            downloadState = dlState,
+                            downloadProgress = computeDownloadProgress(track, active),
+                            onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                            modifier = Modifier.weight(1f).padding(start = 4.dp),
+                        )
+                        Box {
+                            IconButton(
+                                onClick = { trackMenuOpen = true },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = "Track options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = trackMenuOpen,
+                                onDismissRequest = { trackMenuOpen = false },
+                            ) {
+                                if (isOffline) {
+                                    DropdownMenuItem(
+                                        text = { Text("Remove download") },
+                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                        onClick = {
+                                            trackMenuOpen = false
+                                            onRemoveSongDownload(track)
+                                        },
+                                    )
+                                } else if (dlState == TrackDownloadState.NONE || dlState == TrackDownloadState.FAILED) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (dlState == TrackDownloadState.FAILED) "Retry download" else "Download song & lyrics") },
+                                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                        onClick = {
+                                            trackMenuOpen = false
+                                            handleTrackDownload(track, downloads, offline, active)
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Add to playlist") },
+                                    leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
+                                    onClick = {
+                                        trackMenuOpen = false
+                                        onAddSongToPlaylist(track)
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             }
             else -> LazyColumn(

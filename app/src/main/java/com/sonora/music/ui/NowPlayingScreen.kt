@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Error
@@ -359,31 +360,34 @@ fun NowPlayingScreen(
                                             },
                                         )
                                         val dlState = computeDownloadState(now.track, offline, activeDownloads)
-                                        val dlLabel = when (dlState) {
-                                            TrackDownloadState.OFFLINE_FULL, TrackDownloadState.OFFLINE_PREVIEW -> "Downloaded"
-                                            TrackDownloadState.DOWNLOADING, TrackDownloadState.QUEUED -> "Downloading…"
-                                            TrackDownloadState.FAILED -> "Retry download"
-                                            TrackDownloadState.NONE -> "Download song & lyrics"
+                                        val isOffline = dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW
+                                        if (isOffline) {
+                                            DropdownMenuItem(
+                                                text = { Text("Remove download") },
+                                                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                                onClick = {
+                                                    showMenu = false
+                                                    downloads.remove(now.track.stableKey)
+                                                    actionFeedback = "Removed download for \"${now.track.title}\""
+                                                },
+                                            )
+                                        } else {
+                                            val dlLabel = when (dlState) {
+                                                TrackDownloadState.DOWNLOADING, TrackDownloadState.QUEUED -> "Downloading…"
+                                                TrackDownloadState.FAILED -> "Retry download"
+                                                else -> "Download song & lyrics"
+                                            }
+                                            DropdownMenuItem(
+                                                text = { Text(dlLabel) },
+                                                leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                                enabled = dlState == TrackDownloadState.NONE || dlState == TrackDownloadState.FAILED,
+                                                onClick = {
+                                                    showMenu = false
+                                                    handleTrackDownload(now.track, downloads, offline, activeDownloads)
+                                                    actionFeedback = "Downloading song & lyrics…"
+                                                },
+                                            )
                                         }
-                                        DropdownMenuItem(
-                                            text = { Text(dlLabel) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    if (dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW) {
-                                                        Icons.Rounded.DownloadDone
-                                                    } else {
-                                                        Icons.Rounded.Download
-                                                    },
-                                                    contentDescription = null,
-                                                )
-                                            },
-                                            enabled = dlState == TrackDownloadState.NONE || dlState == TrackDownloadState.FAILED,
-                                            onClick = {
-                                                showMenu = false
-                                                handleTrackDownload(now.track, downloads, offline, activeDownloads)
-                                                actionFeedback = "Downloading song & lyrics…"
-                                            },
-                                        )
                                         DropdownMenuItem(
                                             text = { Text("Audio quality info") },
                                             leadingIcon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },

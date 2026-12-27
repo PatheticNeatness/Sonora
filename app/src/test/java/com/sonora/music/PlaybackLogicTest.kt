@@ -498,6 +498,13 @@ class PlaybackLogicTest {
         assertEquals(listOf("p1", "p2"), datedPlaylists.sortedByOption(PlaylistSortOption.DATE_ADDED_ASC).map { it.id })
     }
 
+    @Test
+    fun parseByteRangeSpecPreservesMissingOffsetForContinuation() {
+        assertEquals(497419L to 1124L, AppleHlsResolver.parseByteRangeSpec("497419@1124"))
+        assertEquals(494339L to null, AppleHlsResolver.parseByteRangeSpec("494339"))
+        assertEquals(494339L to 0L, AppleHlsResolver.parseByteRange("494339"))
+    }
+
     private fun hex(value: String): ByteArray =
         ByteArray(value.length / 2) { i -> value.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
 }

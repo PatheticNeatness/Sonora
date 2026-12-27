@@ -216,9 +216,10 @@ internal class AppleIntroMediaSourceFactory(
 
         val introDrmBuilder = drm.buildUpon()
             .setLicenseUri(AppleWidevineDrmCallback.licenseUri(adamId, introPssh, isLibrary))
-        extras.getString(AppleWidevineDrmCallback.EXTRA_INTRO_KEYSET_ID)?.takeIf { it.isNotBlank() }?.let { encoded ->
-            runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull()?.let { introDrmBuilder.setKeySetId(it) }
-        }
+        val introKeySet = extras.getString(AppleWidevineDrmCallback.EXTRA_INTRO_KEYSET_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }
+        introDrmBuilder.setKeySetId(introKeySet)
         val introItem = mediaItem.buildUpon()
             .setUri(Uri.parse(introUri))
             .setMediaMetadata(MediaMetadata.Builder().build())

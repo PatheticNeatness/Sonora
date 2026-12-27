@@ -244,6 +244,7 @@ private fun SearchResults(
                     downloadState = computeDownloadState(track, offline, active),
                     downloadProgress = computeDownloadProgress(track, active),
                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                    onRemoveDownload = { downloads.remove(track.stableKey) },
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
