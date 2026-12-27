@@ -422,6 +422,23 @@ class AppleMusicApi(
     }
 
     /**
+     * Returns every catalog entry with the same ISRC. Apple sometimes publishes the same recording
+     * under several catalog IDs, and older editions can have FairPlay-only HLS playlists without a
+     * Widevine key while a re-release of the same song has a Widevine-enabled asset.
+     */
+    suspend fun catalogSongsByIsrc(storefront: String, isrc: String): List<AppleResource> {
+        val body = get(
+            "/v1/catalog/$storefront/songs",
+            listOf(
+                "filter[isrc]" to isrc,
+                "limit" to "25",
+                "extend" to "extendedAssetUrls",
+            ),
+        )
+        return json.decodeFromString<AppleResourceListResponse>(body).data
+    }
+
+    /**
      * Fetches catalog song details together with parent album metadata (recordLabel, copyright)
      * and available audio traits/variants. Gracefully falls back if Apple rejects `extend`.
      */

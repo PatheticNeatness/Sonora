@@ -400,6 +400,9 @@ data class OfflineTrack(
     val note: String? = null,
     val quality: AudioQualityInfo? = null,
     val hasLyrics: Boolean = false,
+    /** Catalog Adam ID matching the saved Widevine asset when it differs from the track's ID. */
+    val licenseAdamId: String? = null,
+    val licenseIsLibrary: Boolean? = null,
 )
 
 data class TrackPage(

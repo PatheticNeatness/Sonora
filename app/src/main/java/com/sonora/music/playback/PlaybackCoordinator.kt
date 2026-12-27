@@ -686,7 +686,8 @@ class PlaybackCoordinator(
                 }
                 val mainPssh = offline.mainPssh
                 val mainKeySet = offline.mainKeySetId?.let { decodeBase64(it) }
-                val adamId = track.playableCatalogId
+                val adamId = offline.licenseAdamId?.takeIf { it.isNotBlank() } ?: track.playableCatalogId
+                val licenseIsLibrary = offline.licenseIsLibrary ?: track.isLibrary
                 if (mainPssh == null &&
                     (offline.quality?.transcoded == true ||
                         file.extension.equals("flac", ignoreCase = true) ||
@@ -702,7 +703,7 @@ class PlaybackCoordinator(
                 }
                 if (mainPssh != null && adamId != null) {
                     val drmBuilder = MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
-                        .setLicenseUri(AppleWidevineDrmCallback.licenseUri(adamId, mainPssh, track.isLibrary))
+                        .setLicenseUri(AppleWidevineDrmCallback.licenseUri(adamId, mainPssh, licenseIsLibrary))
                     if (mainKeySet != null) {
                         drmBuilder.setKeySetId(mainKeySet)
                     }
@@ -839,7 +840,13 @@ class PlaybackCoordinator(
             val stream = prepared.getOrNull()
             if (stream != null) {
                 val drm = MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
-                    .setLicenseUri(AppleWidevineDrmCallback.licenseUri(catalogId, stream.mainPssh, track.isLibrary))
+                    .setLicenseUri(
+                        AppleWidevineDrmCallback.licenseUri(
+                            stream.licenseAdamId.ifBlank { catalogId },
+                            stream.mainPssh,
+                            stream.licenseIsLibrary,
+                        ),
+                    )
                     .build()
                 val extras = Bundle().apply {
                     stream.introUri?.let { putString(AppleWidevineDrmCallback.EXTRA_INTRO_URI, it.toString()) }

@@ -75,6 +75,9 @@ data class PreparedFullStream(
     val introPssh: String?,
     val quality: AudioQualityInfo = AudioQualityInfo(),
     val fallbackNote: String? = null,
+    /** Catalog Adam ID that matches the selected HLS asset (may differ from the track's ID). */
+    val licenseAdamId: String = "",
+    val licenseIsLibrary: Boolean = false,
 )
 
 data class OfflinePrepared(
@@ -87,6 +90,9 @@ data class OfflinePrepared(
     val fallbackNote: String? = null,
     /** Unpatched init segment (its tenc boxes still carry Apple's zero KIDs). */
     val rawInitFile: File? = null,
+    /** Catalog Adam ID that matches the selected HLS asset (may differ from the track's ID). */
+    val licenseAdamId: String = "",
+    val licenseIsLibrary: Boolean = false,
 )
 
 /** A lossless file produced on-device by transcoding Apple's Widevine ALAC stream. */
@@ -132,7 +138,15 @@ class AppleHlsResolver(
         val playlistBody: String,
         val pssh: String,
         val quality: AudioQualityInfo,
+        val adamId: String,
+        val isLibrary: Boolean,
         val fallbackNote: String? = null,
+    )
+
+    private data class AssetCandidate(
+        val url: String,
+        val adamId: String,
+        val isLibrary: Boolean,
     )
 
     suspend fun prepareOnline(
@@ -168,6 +182,8 @@ class AppleHlsResolver(
             introPssh = introPssh,
             quality = variant.quality,
             fallbackNote = variant.fallbackNote,
+            licenseAdamId = variant.adamId,
+            licenseIsLibrary = variant.isLibrary,
         )
     }
 
@@ -232,7 +248,13 @@ class AppleHlsResolver(
             }
             // Verify Apple will actually grant a Widevine license for this ALAC stream BEFORE
             // downloading 30-50 MB of ALAC segments, preventing wasted data and double downloads.
-            preflightLosslessLicense(track, variant.pssh, currentSessionHash)
+            preflightLosslessLicense(
+                track = track,
+                mainPssh = variant.pssh,
+                sessionHash = currentSessionHash,
+                licenseAdamId = variant.adamId,
+                licenseIsLibrary = variant.isLibrary,
+            )
             val workDir = File(
                 context.cacheDir,
                 "transcode_work/${track.stableKey.safeName()}_${System.currentTimeMillis()}",
@@ -337,7 +359,13 @@ class AppleHlsResolver(
                 if (nativeFailure != null) throw nativeLosslessFailure(nativeFailure)
                 return@withContext null
             }
-            preflightLosslessLicense(track, variant.pssh, currentSessionHash)
+            preflightLosslessLicense(
+                track = track,
+                mainPssh = variant.pssh,
+                sessionHash = currentSessionHash,
+                licenseAdamId = variant.adamId,
+                licenseIsLibrary = variant.isLibrary,
+            )
             val cacheDir = transcodedCacheDir()
             val key = transcodeCacheKey(track, quality)
             val workDir = File(
@@ -568,13 +596,20 @@ class AppleHlsResolver(
     }
 
     @OptIn(UnstableApi::class)
-    private fun preflightLosslessLicense(track: Track, mainPssh: String, sessionHash: Int?) {
-        val adamId = track.playableCatalogId ?: throw IOException("Not a catalog track")
+    private fun preflightLosslessLicense(
+        track: Track,
+        mainPssh: String,
+        sessionHash: Int?,
+        licenseAdamId: String = "",
+        licenseIsLibrary: Boolean = track.isLibrary,
+    ) {
+        val adamId = licenseAdamId.ifBlank { track.playableCatalogId }
+            ?: throw IOException("Not a catalog track")
         try {
             WidevineDecryptionSession.open(
                 adamId = adamId,
                 pssh = mainPssh,
-                isLibrary = track.isLibrary,
+                isLibrary = licenseIsLibrary,
                 sessionStore = sessionStore,
                 authManager = authManager,
                 http = http,
@@ -605,12 +640,13 @@ class AppleHlsResolver(
         onProgress: (Float, String) -> Unit,
         isCancelled: () -> Boolean,
     ): TranscodedAudio = withContext(Dispatchers.IO) {
-        val adamId = track.playableCatalogId ?: throw IOException("Not a catalog track")
+        val adamId = prepared.licenseAdamId.ifBlank { track.playableCatalogId }
+            ?: throw IOException("Not a catalog track")
         val parts = buildEncryptedParts(prepared, workDir)
         val transcoder = LosslessTranscoder(sessionStore, authManager, http)
         val result = transcoder.transcode(
             adamId = adamId,
-            isLibrary = track.isLibrary,
+            isLibrary = prepared.licenseIsLibrary,
             sourceQuality = prepared.quality,
             parts = parts,
             outDir = outDir,
@@ -778,30 +814,34 @@ class AppleHlsResolver(
             quality = variant.quality,
             fallbackNote = variant.fallbackNote,
             rawInitFile = File(workDir, "init_raw.mp4").takeIf { it.exists() },
+            licenseAdamId = variant.adamId,
+            licenseIsLibrary = variant.isLibrary,
         )
     }
 
     private suspend fun resolveVariant(track: Track, quality: AudioQuality): VariantResult? {
         val catalogId = track.playableCatalogId ?: return null
+        val preferred = prefs.settings.value.preferredStorefront
+        val storefront = preferred.takeIf { it.matches(Regex("^[a-z]{2}$")) }
+            ?: sessionStore.current?.storefront?.takeIf { it.matches(Regex("^[a-z]{2}$")) }
+            ?: "us"
         val assetUrl = if (sessionStore.current != null) {
             runCatching { api.playAssetUrl(catalogId) }.getOrNull()
         } else null
         // A track's inline enhancedHls can be missing (older library rows) or FairPlay-only; a fresh
-        // catalog song read is the last URL source before giving up.
-        val refetched = if (sessionStore.current != null) {
-            val preferred = prefs.settings.value.preferredStorefront
-            val storefront = preferred.takeIf { it.matches(Regex("^[a-z]{2}$")) }
-                ?: sessionStore.current?.storefront?.takeIf { it.matches(Regex("^[a-z]{2}$")) }
-                ?: "us"
-            runCatching {
-                api.catalogSong(storefront, catalogId)?.attributes?.extendedAssetUrls?.enhancedHls
-            }.getOrNull()?.takeIf { it.isNotBlank() }
+        // catalog song read is the last URL source before looking for another catalog edition.
+        val refetchedResource = if (sessionStore.current != null) {
+            runCatching { api.catalogSong(storefront, catalogId) }.getOrNull()
         } else null
-        val candidates = listOfNotNull(
-            track.enhancedHls?.takeIf { it.isNotBlank() },
-            refetched,
-            assetUrl,
-        ).distinct()
+        val refetched = refetchedResource?.attributes?.extendedAssetUrls?.enhancedHls
+            ?.takeIf { it.isNotBlank() }
+        var candidates = buildList {
+            track.enhancedHls?.takeIf { it.isNotBlank() }?.let {
+                add(AssetCandidate(it, catalogId, track.isLibrary))
+            }
+            refetched?.let { add(AssetCandidate(it, catalogId, track.isLibrary)) }
+            assetUrl?.let { add(AssetCandidate(it, catalogId, track.isLibrary)) }
+        }.distinctBy { it.url }
         val caps = TranscodeCapabilities.current()
         val losslessAvailable = caps.losslessPlayable
         val effectiveQuality = quality.effectiveForDevice(losslessAvailable)
@@ -810,13 +850,55 @@ class AppleHlsResolver(
         var aacFallback: VariantResult? = null
         var sawAnyAlacVariant = false
         var skippedLosslessNoWidevine = false
+        var alternatesLoaded = false
+        var candidateIndex = 0
 
-        for (masterUrl in candidates) {
+        while (true) {
+            if (candidateIndex >= candidates.size) {
+                // Some older albums only publish FairPlay-keyed HLS playlists. The same recording
+                // (same ISRC) is often re-released under another catalog song ID with Widevine keys.
+                // Only do this extra lookup when the track's own assets yielded no Widevine variant.
+                if (alternatesLoaded || aacFallback != null) break
+                alternatesLoaded = true
+                val isrc = refetchedResource?.attributes?.isrc?.takeIf { it.isNotBlank() }
+                val extras = mutableListOf<AssetCandidate>()
+                if (isrc != null && sessionStore.current != null) {
+                    val byIsrc = runCatching { api.catalogSongsByIsrc(storefront, isrc) }
+                        .getOrDefault(emptyList())
+                    val alternates = if (byIsrc.isNotEmpty()) {
+                        byIsrc
+                    } else {
+                        runCatching {
+                            api.search(storefront, "${track.title} ${track.artist}".trim(), limit = 25)
+                        }.getOrNull()?.songs?.data.orEmpty()
+                            .filter { it.attributes.isrc.equals(isrc, ignoreCase = true) }
+                    }
+                    for (resource in alternates.take(25)) {
+                        val url = resource.attributes.extendedAssetUrls.enhancedHls
+                            .takeIf { it.isNotBlank() } ?: continue
+                        if (resource.id.isBlank() || resource.id == catalogId) continue
+                        extras += AssetCandidate(url, resource.id, isLibrary = false)
+                    }
+                }
+                candidates = candidates + extras
+                    .filterNot { extra -> candidates.any { it.url == extra.url } }
+                    .distinctBy { it.url }
+                continue
+            }
+            val candidate = candidates[candidateIndex++]
+            val masterUrl = candidate.url
             val master = runCatching { fetchText(masterUrl) }.getOrNull() ?: continue
             val variants = preferredVariants(master, quality = effectiveQuality, allowAlac = allowAlac)
             if (variants.isEmpty()) {
                 val pssh = widevinePssh(master) ?: continue
-                val direct = VariantResult(masterUrl, master, pssh, AudioQualityInfo(codec = "AAC"))
+                val direct = VariantResult(
+                    playlistUrl = masterUrl,
+                    playlistBody = master,
+                    pssh = pssh,
+                    quality = AudioQualityInfo(codec = "AAC"),
+                    adamId = candidate.adamId,
+                    isLibrary = candidate.isLibrary,
+                )
                 if (!allowAlac) return direct
                 if (aacFallback == null) aacFallback = direct
                 continue
@@ -837,10 +919,25 @@ class AppleHlsResolver(
                     val note = if (quality.wantsLossless && !effectiveQuality.wantsLossless && !variant.isLossless) {
                         "Lossless playback unavailable on this device — using ${variant.toQualityInfo().shortTag()}"
                     } else null
-                    return VariantResult(playlistUrl, media, pssh, variant.toQualityInfo(), note)
+                    return VariantResult(
+                        playlistUrl = playlistUrl,
+                        playlistBody = media,
+                        pssh = pssh,
+                        quality = variant.toQualityInfo(),
+                        adamId = candidate.adamId,
+                        isLibrary = candidate.isLibrary,
+                        fallbackNote = note,
+                    )
                 }
                 if (aacFallback == null) {
-                    aacFallback = VariantResult(playlistUrl, media, pssh, variant.toQualityInfo(), null)
+                    aacFallback = VariantResult(
+                        playlistUrl = playlistUrl,
+                        playlistBody = media,
+                        pssh = pssh,
+                        quality = variant.toQualityInfo(),
+                        adamId = candidate.adamId,
+                        isLibrary = candidate.isLibrary,
+                    )
                 }
             }
         }

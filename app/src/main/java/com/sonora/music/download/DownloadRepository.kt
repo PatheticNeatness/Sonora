@@ -405,11 +405,12 @@ class DownloadRepository(
         quality: AudioQuality,
         extraNote: String? = null,
     ) {
-        val adamId = track.playableCatalogId ?: throw IOException("Not a catalog track")
-        val isLibrary = track.isLibrary
         val prepared = hls.downloadForOffline(track, dir, qualityOverride = quality) { fraction, _ ->
             updateActive(key) { it?.copy(progress = (fraction * 0.82f).coerceIn(0.05f, 0.82f)) }
         }
+        val adamId = prepared.licenseAdamId.ifBlank { track.playableCatalogId }
+            ?: throw IOException("Not a catalog track")
+        val isLibrary = prepared.licenseIsLibrary
 
         updateActive(key) { it?.copy(progress = 0.86f, message = "Acquiring offline license") }
         val mainLicenseAttempt = runCatching {
@@ -465,6 +466,8 @@ class DownloadRepository(
             note = combinedNote,
             quality = prepared.quality.takeIf { it.hasAnyInfo },
             hasLyrics = hasLyrics,
+            licenseAdamId = prepared.licenseAdamId.takeIf { it.isNotBlank() },
+            licenseIsLibrary = prepared.licenseIsLibrary,
         )
         addOrReplace(entry)
     }
