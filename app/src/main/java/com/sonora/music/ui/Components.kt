@@ -309,7 +309,7 @@ fun ErrorState(
             color = MaterialTheme.colorScheme.onSurface,
         )
         if (onRetry != null) {
-            FilledTonalButton(onClick = onRetry) { Text("Try again") }
+            FilledTonalButton(onClick = onRetry) { Text(LocalStrings.current.retry) }
         }
     }
 }
@@ -368,7 +368,7 @@ fun SectionHeader(
             modifier = Modifier.weight(1f),
         )
         if (onSeeAll != null) {
-            TextButton(onClick = onSeeAll) { Text("See all") }
+            TextButton(onClick = onSeeAll) { Text(LocalStrings.current.seeAll) }
         }
     }
 }
@@ -377,9 +377,12 @@ fun SectionHeader(
 fun SignInPromptCard(
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
-    title: String = "Sign in with Apple ID",
-    message: String = "Use Apple's web sign-in to unlock full tracks, your library and downloads. Browsing and preview clips work without signing in.",
+    title: String? = null,
+    message: String? = null,
 ) {
+    val strings = LocalStrings.current
+    val resolvedTitle = title ?: strings.signInCardTitle
+    val resolvedMessage = message ?: strings.signInCardMessage
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -388,10 +391,10 @@ fun SignInPromptCard(
         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text(resolvedTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
             }
-            Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-            Button(onClick = onSignIn) { Text("Sign in with Apple ID") }
+            Text(resolvedMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Button(onClick = onSignIn) { Text(strings.signInCardTitle) }
         }
     }
 }
@@ -687,7 +690,7 @@ fun TrackRow(
                 TrackPlayingIndicator(isPlaying = isPlaying)
             } else if (isQueued) {
                 Text(
-                    text = "Queued",
+                    text = LocalStrings.current.queued,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary,
@@ -732,7 +735,7 @@ fun TrackRow(
                         onDismissRequest = { overflowOpen = false },
                     ) {
                         RemoveDownloadMenuItem(
-                            text = "Remove download",
+                            text = LocalStrings.current.removeDownload,
                             showDividerAbove = false,
                             onClick = {
                                 overflowOpen = false
@@ -992,7 +995,7 @@ fun TopSyncErrorBanner(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onRetry) { Text("Retry") }
+            TextButton(onClick = onRetry) { Text(LocalStrings.current.retry) }
         }
     }
 }

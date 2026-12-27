@@ -1,0 +1,1570 @@
+package com.sonora.music.ui
+
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.sonora.music.core.AlbumSortOption
+import com.sonora.music.core.AppLanguage
+import com.sonora.music.core.AudioQuality
+import com.sonora.music.core.PlayerProgressBarStyle
+import com.sonora.music.core.PlaylistSortOption
+import com.sonora.music.core.SongSortOption
+import com.sonora.music.core.ThemeMode
+import java.util.Locale
+
+@Immutable
+data class SonoraStrings(
+    val languageCode: String,
+    // Navigation & common actions
+    val tabHome: String,
+    val tabSearch: String,
+    val tabLibrary: String,
+    val tabDownloads: String,
+    val settings: String,
+    val back: String,
+    val close: String,
+    val cancel: String,
+    val save: String,
+    val create: String,
+    val delete: String,
+    val retry: String,
+    val dismiss: String,
+    val hide: String,
+    val later: String,
+    val clear: String,
+    val seeAll: String,
+    val moreOptions: String,
+    val selected: String,
+    val play: String,
+    val pause: String,
+    val shuffle: String,
+    val previous: String,
+    val next: String,
+    val signIn: String,
+    val signOut: String,
+    val download: String,
+    val removeAll: String,
+    val removeDownload: String,
+    val removeAllDownloads: String,
+    val aboutSong: String,
+    val addToLibrary: String,
+    val addToPlaylist: String,
+    val newPlaylist: String,
+    val editPlaylist: String,
+    val deletePlaylist: String,
+    val changeCover: String,
+    val copyPath: String,
+    val copied: String,
+    val openGitHub: String,
+    val viewOnGitHub: String,
+    val installUpdate: String,
+    val checkForUpdates: String,
+    val checkAgain: String,
+
+    // Home
+    val listenNow: String,
+    val appleMusicCharts: String,
+    val settingsSubtitle: String,
+    val signInSubtitle: String,
+    val loadingHome: String,
+    val topSongs: String,
+    val topAlbums: String,
+    val topPlaylists: String,
+    val recentlyPlayed: String,
+    val yourLibrary: String,
+    val chartRankOne: String,
+    val playFullChart: String,
+    val noChartsYet: String,
+    val noChartsMessage: String,
+    val syncHome: String,
+    val syncCharts: String,
+
+    // Search
+    val searchPlaceholder: String,
+    val clearSearch: String,
+    val searchingAppleMusic: String,
+    val recentSearches: String,
+    val searchAppleMusicTitle: String,
+    val searchAppleMusicMessage: String,
+    val songs: String,
+    val albums: String,
+    val playlists: String,
+    val artists: String,
+    val artist: String,
+    val noResultsHint: String,
+
+    // Library
+    val signInForLibraryTitle: String,
+    val signInForLibraryMessage: String,
+    val loadingLibrary: String,
+    val noPlaylistsYet: String,
+    val noPlaylistsMessage: String,
+    val noLibrarySongsYet: String,
+    val noLibrarySongsMessage: String,
+    val noLibraryAlbumsYet: String,
+    val noLibraryAlbumsMessage: String,
+    val downloadAllSongs: String,
+    val sortBy: String,
+    val restoreHiddenPlaylists: String,
+    val createPlaylistCta: String,
+
+    // Downloads
+    val downloadsSubtitleSaved: String,
+    val removeAllDownloadsTitle: String,
+    val signInForOfflineTitle: String,
+    val signInForOfflineMessage: String,
+    val inProgress: String,
+    val noDownloadsYet: String,
+    val noDownloadsMessage: String,
+    val savedOnDevice: String,
+    val offlineAudio: String,
+    val downloadedAudio: String,
+    val previewClip: String,
+    val lyricsLabel: String,
+    val queued: String,
+    val downloading: String,
+    val downloadFailed: String,
+
+    // Detail screens
+    val downloadPlaylist: String,
+    val downloadAlbum: String,
+    val removeFromPlaylist: String,
+    val endOfQueue: String,
+    val upNext: String,
+    val tracksWord: String,
+
+    // Now Playing & Lyrics
+    val nowPlaying: String,
+    val nothingPlaying: String,
+    val nothingPlayingMessage: String,
+    val audioQualityTitle: String,
+    val audioQualityInfo: String,
+    val audioQualityPending: String,
+    val qualitySource: String,
+    val qualityProcessing: String,
+    val qualityTranscodedOnDevice: String,
+    val qualityOriginalStream: String,
+    val qualityCodec: String,
+    val qualityBitrate: String,
+    val qualitySampleRate: String,
+    val qualityBitDepth: String,
+    val qualityChannels: String,
+    val channelMono: String,
+    val channelStereo: String,
+    val findInPlaylist: String,
+    val findInAlbum: String,
+    val findInLibrarySongs: String,
+    val findInChart: String,
+    val findInDownloads: String,
+    val searchingPlaylists: String,
+    val downloadSongAndLyrics: String,
+    val retryDownload: String,
+    val loadingLyrics: String,
+    val noLyricsAvailable: String,
+    val noLyricsMessage: String,
+    val lyricsSavedOffline: String,
+    val lyricsTapToSeek: String,
+
+    // Settings
+    val sectionAccount: String,
+    val sectionAudioPlayback: String,
+    val sectionAppearancePlayer: String,
+    val sectionCatalog: String,
+    val sectionUpdatesAbout: String,
+    val signedIn: String,
+    val signInAccountPrompt: String,
+    val signOutConfirmTitle: String,
+    val signOutConfirmMessage: String,
+    val subscription: String,
+    val subActive: String,
+    val subInactive: String,
+    val subChecking: String,
+    val subUnavailable: String,
+    val subNotReported: String,
+    val subIndividual: String,
+    val subFamily: String,
+    val subStudent: String,
+    val catalogPlayback: String,
+    val fullTracks: String,
+    val previewClipsOnly: String,
+    val sessionSaved: String,
+    val streamingQuality: String,
+    val downloadQuality: String,
+    val showDownloadQualityBadgeTitle: String,
+    val showDownloadQualityBadgeSubtitle: String,
+    val bestTag: String,
+    val theme: String,
+    val themeSystem: String,
+    val themeLight: String,
+    val themeDark: String,
+    val language: String,
+    val languageSystemDefault: String,
+    val chooseLanguage: String,
+    val dynamicColor: String,
+    val dynamicColorSubtitle: String,
+    val dynamicColorUnsupported: String,
+    val artworkBgTitle: String,
+    val artworkBgSubtitle: String,
+    val animateBgTitle: String,
+    val animateBgSubtitle: String,
+    val progressBarTitle: String,
+    val progressBarSubtitle: String,
+    val progressStyleSlider: String,
+    val progressStyleLinear: String,
+    val progressStyleWavy: String,
+    val appIcon: String,
+    val storefront: String,
+    val storefrontRegionHint: String,
+    val chooseStorefront: String,
+    val checkUpdatesStartupTitle: String,
+    val checkUpdatesStartupSubtitle: String,
+    val checkingReleases: String,
+    val upToDate: String,
+    val updateAvailableGeneric: String,
+    val readyToInstallTitle: String,
+    val readyToInstallMessage: String,
+    val aboutFooter: String,
+
+    // Components / Sign-in / Dialogs / Song Info
+    val signInCardTitle: String,
+    val signInCardMessage: String,
+    val somethingWentWrong: String,
+    val syncFailedPrefix: String,
+    val createNewPlaylist: String,
+    val createAndAdd: String,
+    val noLibraryPlaylistsHint: String,
+    val playlistNameLabel: String,
+    val playlistDescriptionLabel: String,
+    val pickCover: String,
+    val resetCover: String,
+    val fileAndStorage: String,
+    val trackCredits: String,
+    val trackDetails: String,
+    val statusLabel: String,
+    val sizeLabel: String,
+    val downloadedLabel: String,
+    val protectionLabel: String,
+    val savedOfflineLabel: String,
+    val noteLabel: String,
+    val locationOnDevice: String,
+    val mainFileLabel: String,
+    val notDownloadedStreamingOnly: String,
+    val loadingCredits: String,
+    val creditsOfflineUnavailable: String,
+    val signInWithApple: String,
+    val secureWebSignIn: String,
+    val loadingAppleSignIn: String,
+    val verifyingWithApple: String,
+    val reloadPage: String,
+
+    // Sort labels
+    val sortDefault: String,
+    val sortRecentlyAdded: String,
+    val sortLastModified: String,
+    val sortTitle: String,
+    val sortArtist: String,
+    val sortAlbum: String,
+    val sortDuration: String,
+
+    // Audio quality labels
+    val qualityStandardLabel: String,
+    val qualityStandardDetail: String,
+    val qualityHighLabel: String,
+    val qualityHighDetail: String,
+    val qualityLosslessLabel: String,
+    val qualityLosslessDetail: String,
+    val qualityHiResLabel: String,
+    val qualityHiResDetail: String,
+) {
+    fun themeLabel(mode: ThemeMode): String = when (mode) {
+        ThemeMode.SYSTEM -> themeSystem
+        ThemeMode.LIGHT -> themeLight
+        ThemeMode.DARK -> themeDark
+    }
+
+    fun progressBarStyleLabel(style: PlayerProgressBarStyle): String = when (style) {
+        PlayerProgressBarStyle.SLIDER -> progressStyleSlider
+        PlayerProgressBarStyle.LINEAR -> progressStyleLinear
+        PlayerProgressBarStyle.WAVY -> progressStyleWavy
+    }
+
+    fun languageDisplayName(lang: AppLanguage, systemResolved: AppLanguage): String = when (lang) {
+        AppLanguage.SYSTEM -> "$languageSystemDefault (${systemResolved.nativeName})"
+        else -> lang.nativeName
+    }
+
+    fun songSortLabel(option: SongSortOption): String = when (option) {
+        SongSortOption.DEFAULT -> sortDefault
+        SongSortOption.DATE_ADDED_DESC -> when (languageCode) {
+            "ru" -> "Дата добавления (новые)"
+            "fr" -> "Date d'ajout (récent)"
+            "ko" -> "추가된 날짜 (최신순)"
+            else -> "Date Added (Newest)"
+        }
+        SongSortOption.DATE_ADDED_ASC -> when (languageCode) {
+            "ru" -> "Дата добавления (старые)"
+            "fr" -> "Date d'ajout (ancien)"
+            "ko" -> "추가된 날짜 (오래된순)"
+            else -> "Date Added (Oldest)"
+        }
+        SongSortOption.TITLE_ASC -> when (languageCode) {
+            "ru" -> "Название (А–Я)"
+            "fr" -> "Titre (A–Z)"
+            "ko" -> "제목 (가나다순)"
+            else -> "Title (A–Z)"
+        }
+        SongSortOption.TITLE_DESC -> when (languageCode) {
+            "ru" -> "Название (Я–А)"
+            "fr" -> "Titre (Z–A)"
+            "ko" -> "제목 (역순)"
+            else -> "Title (Z–A)"
+        }
+        SongSortOption.ARTIST_ASC -> "$sortArtist (A–Z)"
+        SongSortOption.ALBUM_ASC -> "$sortAlbum (A–Z)"
+        SongSortOption.DURATION_ASC -> when (languageCode) {
+            "ru" -> "Сначала короткие"
+            "fr" -> "Plus courts d'abord"
+            "ko" -> "짧은 곡부터"
+            else -> "Shortest First"
+        }
+        SongSortOption.DURATION_DESC -> when (languageCode) {
+            "ru" -> "Сначала длинные"
+            "fr" -> "Plus longs d'abord"
+            "ko" -> "긴 곡부터"
+            else -> "Longest First"
+        }
+    }
+
+    fun playlistSortLabel(option: PlaylistSortOption): String = when (option) {
+        PlaylistSortOption.RECENTLY_ADDED -> sortDefault
+        PlaylistSortOption.LAST_MODIFIED_DESC -> when (languageCode) {
+            "ru" -> "Изменено (сначала новые)"
+            "fr" -> "Modifié (récent)"
+            "ko" -> "최근 수정 (최신순)"
+            else -> "Last Modified (Newest)"
+        }
+        PlaylistSortOption.LAST_MODIFIED_ASC -> when (languageCode) {
+            "ru" -> "Изменено (сначала старые)"
+            "fr" -> "Modifié (ancien)"
+            "ko" -> "최근 수정 (오래된순)"
+            else -> "Last Modified (Oldest)"
+        }
+        PlaylistSortOption.DATE_ADDED_DESC -> when (languageCode) {
+            "ru" -> "Дата добавления (новые)"
+            "fr" -> "Date d'ajout (récent)"
+            "ko" -> "추가된 날짜 (최신순)"
+            else -> "Date Added (Newest)"
+        }
+        PlaylistSortOption.DATE_ADDED_ASC -> when (languageCode) {
+            "ru" -> "Дата добавления (старые)"
+            "fr" -> "Date d'ajout (ancien)"
+            "ko" -> "추가된 날짜 (오래된순)"
+            else -> "Date Added (Oldest)"
+        }
+        PlaylistSortOption.TITLE_ASC -> when (languageCode) {
+            "ru" -> "Название (А–Я)"
+            "fr" -> "Titre (A–Z)"
+            "ko" -> "제목 (가나다순)"
+            else -> "Title (A–Z)"
+        }
+        PlaylistSortOption.TITLE_DESC -> when (languageCode) {
+            "ru" -> "Название (Я–А)"
+            "fr" -> "Titre (Z–A)"
+            "ko" -> "제목 (역순)"
+            else -> "Title (Z–A)"
+        }
+        PlaylistSortOption.TRACK_COUNT_DESC -> when (languageCode) {
+            "ru" -> "Больше всего треков"
+            "fr" -> "Plus de titres"
+            "ko" -> "곡 수 많은 순"
+            else -> "Most Tracks"
+        }
+    }
+
+    fun albumSortLabel(option: AlbumSortOption): String = when (option) {
+        AlbumSortOption.RECENTLY_ADDED -> sortDefault
+        AlbumSortOption.DATE_ADDED_DESC -> when (languageCode) {
+            "ru" -> "Дата добавления (новые)"
+            "fr" -> "Date d'ajout (récent)"
+            "ko" -> "추가된 날짜 (최신순)"
+            else -> "Date Added (Newest)"
+        }
+        AlbumSortOption.DATE_ADDED_ASC -> when (languageCode) {
+            "ru" -> "Дата добавления (старые)"
+            "fr" -> "Date d'ajout (ancien)"
+            "ko" -> "추가된 날짜 (오래된순)"
+            else -> "Date Added (Oldest)"
+        }
+        AlbumSortOption.TITLE_ASC -> when (languageCode) {
+            "ru" -> "Название (А–Я)"
+            "fr" -> "Titre (A–Z)"
+            "ko" -> "제목 (가나다순)"
+            else -> "Title (A–Z)"
+        }
+        AlbumSortOption.ARTIST_ASC -> "$sortArtist (A–Z)"
+        AlbumSortOption.RELEASE_DATE_DESC -> when (languageCode) {
+            "ru" -> "Дата выхода (новые)"
+            "fr" -> "Sortie la plus récente"
+            "ko" -> "발매일 (최신순)"
+            else -> "Newest Release"
+        }
+        AlbumSortOption.RELEASE_DATE_ASC -> when (languageCode) {
+            "ru" -> "Дата выхода (старые)"
+            "fr" -> "Sortie la plus ancienne"
+            "ko" -> "발매일 (오래된순)"
+            else -> "Oldest Release"
+        }
+    }
+
+    fun audioQualityLabel(quality: AudioQuality): String = when (quality) {
+        AudioQuality.LOW -> when (languageCode) {
+            "ru" -> "Экономия трафика"
+            "fr" -> "Haute efficacité"
+            "ko" -> "고효율"
+            else -> "High Efficiency"
+        }
+        AudioQuality.STANDARD -> qualityStandardLabel
+        AudioQuality.HIGH -> qualityHighLabel
+        AudioQuality.LOSSLESS -> qualityLosslessLabel
+        AudioQuality.HI_RES_LOSSLESS -> qualityHiResLabel
+    }
+
+    fun audioQualityDetail(quality: AudioQuality): String = when (quality) {
+        AudioQuality.LOW -> when (languageCode) {
+            "ru" -> "HE-AAC · 64 кбит/с · минимальный расход трафика"
+            "fr" -> "HE-AAC · 64 kbps · consommation minimale"
+            "ko" -> "HE-AAC · 64 kbps · 최소 데이터 사용"
+            else -> "HE-AAC · 64 kbps · lowest data usage"
+        }
+        AudioQuality.STANDARD -> qualityStandardDetail
+        AudioQuality.HIGH -> qualityHighDetail
+        AudioQuality.LOSSLESS -> qualityLosslessDetail
+        AudioQuality.HI_RES_LOSSLESS -> qualityHiResDetail
+    }
+
+    fun subscriptionLabel(type: String): String = when (type.lowercase()) {
+        "active" -> subActive
+        "inactive" -> subInactive
+        "individual" -> subIndividual
+        "family" -> subFamily
+        "student" -> subStudent
+        "" -> subNotReported
+        else -> type.replaceFirstChar { it.uppercase() }
+    }
+
+    fun channelsText(channels: Int): String = when (channels) {
+        1 -> channelMono
+        2 -> channelStereo
+        else -> when (languageCode) {
+            "ru" -> "$channels кан."
+            "fr" -> "$channels canaux"
+            "ko" -> "${channels}채널"
+            else -> "$channels channels"
+        }
+    }
+
+    fun noResultsFor(term: String): String = when (languageCode) {
+        "ru" -> "Нет результатов для «$term»"
+        "fr" -> "Aucun résultat pour « $term »"
+        "ko" -> "\"$term\"에 대한 검색 결과가 없습니다"
+        else -> "No results for \"$term\""
+    }
+
+    fun findInNamedPlaylist(title: String): String = when (languageCode) {
+        "ru" -> "Найти в «$title»"
+        "fr" -> "Trouver dans « $title »"
+        "ko" -> "\"$title\"에서 찾기"
+        else -> "Find in \"$title\""
+    }
+
+    fun updateAvailableTitle(version: String): String = when (languageCode) {
+        "ru" -> "Доступно обновление: v$version"
+        "fr" -> "Mise à jour disponible : v$version"
+        "ko" -> "업데이트 가능: v$version"
+        else -> "Update available: v$version"
+    }
+
+    fun downloadingVersionTitle(version: String): String = when (languageCode) {
+        "ru" -> "Загрузка v$version"
+        "fr" -> "Téléchargement v$version"
+        "ko" -> "v$version 다운로드 중"
+        else -> "Downloading v$version"
+    }
+
+    fun readyToInstallVersion(version: String): String = when (languageCode) {
+        "ru" -> "Готово к установке v$version"
+        "fr" -> "Prêt à installer v$version"
+        "ko" -> "v$version 설치 준비 완료"
+        else -> "Ready to install v$version"
+    }
+
+    fun savedCountSummary(count: Int, sizeText: String): String = when (languageCode) {
+        "ru" -> "$count сохр. · $sizeText"
+        "fr" -> "$count enregistrés · $sizeText"
+        "ko" -> "${count}곡 저장됨 · $sizeText"
+        else -> "$count $downloadsSubtitleSaved · $sizeText"
+    }
+
+    fun removeAllDownloadsConfirmText(count: Int, sizeText: String): String = when (languageCode) {
+        "ru" -> "Удалить все загруженные треки ($count, $sizeText) и их офлайн-тексты с этого устройства?"
+        "fr" -> "Supprimer tous les titres téléchargés ($count, $sizeText) et leurs paroles hors ligne de cet appareil ?"
+        "ko" -> "이 기기에서 다운로드한 노래 ${count}곡($sizeText)과 오프라인 가사를 모두 삭제할까요?"
+        else -> "Delete all $count downloaded song${if (count == 1) "" else "s"} ($sizeText) and their offline lyrics from this device?"
+    }
+
+    fun trackCountText(count: Int): String = when (languageCode) {
+        "ru" -> "$count трек."
+        "fr" -> "$count titres"
+        "ko" -> "${count}곡"
+        else -> "$count $tracksWord"
+    }
+
+    fun lyricsSourceNote(source: String, isOffline: Boolean, isSynced: Boolean): String = buildString {
+        when (languageCode) {
+            "ru" -> append("Текст: $source")
+            "fr" -> append("Paroles via $source")
+            "ko" -> append("가사 제공: $source")
+            else -> append("Lyrics via $source")
+        }
+        if (isOffline) append(" · $lyricsSavedOffline")
+        if (isSynced) append(" · $lyricsTapToSeek")
+    }
+
+    fun upToDateText(version: String): String = when (languageCode) {
+        "ru" -> "$upToDate (v$version)"
+        "fr" -> "$upToDate (v$version)"
+        "ko" -> "$upToDate (v$version)"
+        else -> "$upToDate (v$version)"
+    }
+}
+
+val EnglishStrings = SonoraStrings(
+    languageCode = "en",
+    tabHome = "Home",
+    tabSearch = "Search",
+    tabLibrary = "Library",
+    tabDownloads = "Downloads",
+    settings = "Settings",
+    back = "Back",
+    close = "Close",
+    cancel = "Cancel",
+    save = "Save",
+    create = "Create",
+    delete = "Delete",
+    retry = "Retry",
+    dismiss = "Dismiss",
+    hide = "Hide",
+    later = "Later",
+    clear = "Clear",
+    seeAll = "See all",
+    moreOptions = "More options",
+    selected = "Selected",
+    play = "Play",
+    pause = "Pause",
+    shuffle = "Shuffle",
+    previous = "Previous",
+    next = "Next",
+    signIn = "Sign in",
+    signOut = "Sign out",
+    download = "Download",
+    removeAll = "Remove all",
+    removeDownload = "Remove download",
+    removeAllDownloads = "Remove all downloads",
+    aboutSong = "About song",
+    addToLibrary = "Add to library",
+    addToPlaylist = "Add to playlist",
+    newPlaylist = "New playlist",
+    editPlaylist = "Edit playlist",
+    deletePlaylist = "Delete playlist",
+    changeCover = "Change cover",
+    copyPath = "Copy path",
+    copied = "Copied",
+    openGitHub = "Open GitHub",
+    viewOnGitHub = "View on GitHub",
+    installUpdate = "Install update",
+    checkForUpdates = "Check for updates",
+    checkAgain = "Check again",
+
+    listenNow = "Listen Now",
+    appleMusicCharts = "Apple Music charts",
+    settingsSubtitle = "Audio, theme & updates",
+    signInSubtitle = "Unlock full tracks & library",
+    loadingHome = "Loading Home…",
+    topSongs = "Top Songs",
+    topAlbums = "Top Albums",
+    topPlaylists = "Top Playlists",
+    recentlyPlayed = "Recently Played",
+    yourLibrary = "Your Library",
+    chartRankOne = "CHART #1",
+    playFullChart = "Play full chart",
+    noChartsYet = "No charts yet",
+    noChartsMessage = "Apple Music returned no charts for this storefront. Try another storefront in Settings.",
+    syncHome = "Sync home",
+    syncCharts = "Sync charts",
+
+    searchPlaceholder = "Songs, albums, playlists, artists",
+    clearSearch = "Clear search",
+    searchingAppleMusic = "Searching Apple Music…",
+    recentSearches = "Recent searches",
+    searchAppleMusicTitle = "Search Apple Music",
+    searchAppleMusicMessage = "Find songs by title or artist, then play them in full once signed in — or as preview clips before that.",
+    songs = "Songs",
+    albums = "Albums",
+    playlists = "Playlists",
+    artists = "Artists",
+    artist = "Artist",
+    noResultsHint = "Try a different spelling, a shorter query, or switch storefront in Settings.",
+
+    signInForLibraryTitle = "Sign in to view your library",
+    signInForLibraryMessage = "Your Apple Music playlists, saved songs and albums appear here once signed in.",
+    loadingLibrary = "Loading library…",
+    noPlaylistsYet = "No playlists yet",
+    noPlaylistsMessage = "Create a playlist here or add playlists in Apple Music to see them synced.",
+    noLibrarySongsYet = "No library songs yet",
+    noLibrarySongsMessage = "Songs you add to your Apple Music library will appear here.",
+    noLibraryAlbumsYet = "No library albums yet",
+    noLibraryAlbumsMessage = "Albums saved in your Apple Music library will appear here.",
+    downloadAllSongs = "Download all songs",
+    sortBy = "Sort by",
+    restoreHiddenPlaylists = "Restore hidden playlists",
+    createPlaylistCta = "Create playlist",
+
+    downloadsSubtitleSaved = "saved",
+    removeAllDownloadsTitle = "Remove all downloads?",
+    signInForOfflineTitle = "Sign in for full offline tracks",
+    signInForOfflineMessage = "Full offline tracks need an Apple Music web session. Preview clips can already be saved without signing in.",
+    inProgress = "In progress",
+    noDownloadsYet = "No downloads yet",
+    noDownloadsMessage = "Tap the download icon on any song to save it for offline playback along with its lyrics.",
+    savedOnDevice = "Saved on this device",
+    offlineAudio = "Offline audio",
+    downloadedAudio = "Downloaded audio",
+    previewClip = "Preview clip",
+    lyricsLabel = "Lyrics",
+    queued = "Queued",
+    downloading = "Downloading…",
+    downloadFailed = "Download failed",
+
+    downloadPlaylist = "Download playlist",
+    downloadAlbum = "Download album",
+    removeFromPlaylist = "Remove from playlist",
+    endOfQueue = "End of queue",
+    upNext = "Up next",
+    tracksWord = "tracks",
+
+    nowPlaying = "Now Playing",
+    nothingPlaying = "Nothing playing",
+    nothingPlayingMessage = "Pick a song from Home, Search or your Library to start listening.",
+    audioQualityTitle = "Audio Quality",
+    audioQualityInfo = "Audio quality info",
+    audioQualityPending = "Stream details will appear once audio starts decoding.",
+    qualitySource = "Source",
+    qualityProcessing = "Processing",
+    qualityTranscodedOnDevice = "Transcoded on device",
+    qualityOriginalStream = "Original stream",
+    qualityCodec = "Codec",
+    qualityBitrate = "Bitrate",
+    qualitySampleRate = "Sample rate",
+    qualityBitDepth = "Bit depth",
+    qualityChannels = "Channels",
+    channelMono = "Mono",
+    channelStereo = "Stereo",
+    findInPlaylist = "Find in playlist",
+    findInAlbum = "Find in album",
+    findInLibrarySongs = "Find in Library songs",
+    findInChart = "Find in chart",
+    findInDownloads = "Find in Downloads",
+    searchingPlaylists = "Searching playlists…",
+    downloadSongAndLyrics = "Download song & lyrics",
+    retryDownload = "Retry download",
+    loadingLyrics = "Loading lyrics…",
+    noLyricsAvailable = "No lyrics available",
+    noLyricsMessage = "Apple Music and LRCLIB did not return lyrics for this song.",
+    lyricsSavedOffline = "Saved offline",
+    lyricsTapToSeek = "Tap any line to seek",
+
+    sectionAccount = "Account",
+    sectionAudioPlayback = "Audio & Playback",
+    sectionAppearancePlayer = "Appearance & Player",
+    sectionCatalog = "Catalog",
+    sectionUpdatesAbout = "Updates & About",
+    signedIn = "Signed in",
+    signInAccountPrompt = "Sign in to unlock full tracks, library & downloads",
+    signOutConfirmTitle = "Sign out of Apple Music?",
+    signOutConfirmMessage = "This removes the saved web session and scraped developer token from this device. Downloads and preferences stay.",
+    subscription = "Subscription",
+    subActive = "Active",
+    subInactive = "Inactive",
+    subChecking = "Checking…",
+    subUnavailable = "Unavailable",
+    subNotReported = "Not reported",
+    subIndividual = "Individual",
+    subFamily = "Family",
+    subStudent = "Student",
+    catalogPlayback = "Catalog playback",
+    fullTracks = "Full tracks",
+    previewClipsOnly = "Preview clips only",
+    sessionSaved = "Session saved",
+    streamingQuality = "Streaming quality",
+    downloadQuality = "Download quality",
+    showDownloadQualityBadgeTitle = "Show downloaded quality on songs",
+    showDownloadQualityBadgeSubtitle = "Display a compact quality tag (e.g. AAC 256k, FLAC) next to the offline icon",
+    bestTag = "Best",
+    theme = "Theme",
+    themeSystem = "System",
+    themeLight = "Light",
+    themeDark = "Dark",
+    language = "Language",
+    languageSystemDefault = "System default",
+    chooseLanguage = "Choose language",
+    dynamicColor = "Dynamic color",
+    dynamicColorSubtitle = "Adapt app colors to your wallpaper",
+    dynamicColorUnsupported = "Requires Android 12 or newer",
+    artworkBgTitle = "Artwork-matched player background",
+    artworkBgSubtitle = "Tint the fullscreen player with colors from the song cover",
+    animateBgTitle = "Animate player background",
+    animateBgSubtitle = "Slowly transform and blend across the song cover's colors",
+    progressBarTitle = "Player progress bar",
+    progressBarSubtitle = "Choose the seek bar style in the fullscreen player, including Material 3 Expressive linear and wavy progress.",
+    progressStyleSlider = "Slider",
+    progressStyleLinear = "Linear",
+    progressStyleWavy = "Wavy",
+    appIcon = "App icon",
+    storefront = "Storefront",
+    storefrontRegionHint = "Charts & catalog region",
+    chooseStorefront = "Choose storefront",
+    checkUpdatesStartupTitle = "Check for updates on startup",
+    checkUpdatesStartupSubtitle = "Automatically check GitHub Releases when Sonora opens",
+    checkingReleases = "Checking GitHub Releases…",
+    upToDate = "Up to date",
+    updateAvailableGeneric = "A newer version of Sonora is available on GitHub.",
+    readyToInstallTitle = "Ready to install",
+    readyToInstallMessage = "The update APK has finished downloading.",
+    aboutFooter = "Native Material 3 Expressive player for Apple Music. Web sign-in stays on Apple's page and sessions are encrypted with Android Keystore. Not affiliated with Apple Inc.",
+
+    signInCardTitle = "Sign in with Apple ID",
+    signInCardMessage = "Play full Apple Music tracks, browse your library playlists, and download songs for offline listening.",
+    somethingWentWrong = "Something went wrong",
+    syncFailedPrefix = "Sync failed",
+    createNewPlaylist = "Create new playlist",
+    createAndAdd = "Create & add",
+    noLibraryPlaylistsHint = "No library playlists yet. Create one above.",
+    playlistNameLabel = "Playlist name",
+    playlistDescriptionLabel = "Description (optional)",
+    pickCover = "Pick cover",
+    resetCover = "Reset cover",
+    fileAndStorage = "File & Storage",
+    trackCredits = "Credits",
+    trackDetails = "Track Details",
+    statusLabel = "Status",
+    sizeLabel = "Size",
+    downloadedLabel = "Downloaded",
+    protectionLabel = "Protection",
+    savedOfflineLabel = "Saved offline",
+    noteLabel = "Note",
+    locationOnDevice = "Location on device",
+    mainFileLabel = "Main file",
+    notDownloadedStreamingOnly = "Not downloaded (streaming only)",
+    loadingCredits = "Loading song credits…",
+    creditsOfflineUnavailable = "Credits unavailable offline.",
+    signInWithApple = "Sign in with Apple",
+    secureWebSignIn = "music.apple.com · secure web sign-in",
+    loadingAppleSignIn = "Loading Apple's sign-in page…",
+    verifyingWithApple = "Verifying with Apple Music…",
+    reloadPage = "Reload page",
+
+    sortDefault = "Default",
+    sortRecentlyAdded = "Recently Added",
+    sortLastModified = "Last Modified",
+    sortTitle = "Title",
+    sortArtist = "Artist",
+    sortAlbum = "Album",
+    sortDuration = "Duration",
+
+    qualityStandardLabel = "Standard",
+    qualityStandardDetail = "AAC · 128 kbps · balanced data & quality",
+    qualityHighLabel = "High Quality",
+    qualityHighDetail = "AAC 256 kbps · Fast & compatible",
+    qualityLosslessLabel = "Lossless",
+    qualityLosslessDetail = "ALAC up to 24-bit / 48 kHz",
+    qualityHiResLabel = "Hi-Res Lossless",
+    qualityHiResDetail = "ALAC up to 24-bit / 192 kHz",
+)
+
+val RussianStrings = SonoraStrings(
+    languageCode = "ru",
+    tabHome = "Главная",
+    tabSearch = "Поиск",
+    tabLibrary = "Медиатека",
+    tabDownloads = "Загрузки",
+    settings = "Настройки",
+    back = "Назад",
+    close = "Закрыть",
+    cancel = "Отмена",
+    save = "Сохранить",
+    create = "Создать",
+    delete = "Удалить",
+    retry = "Повторить",
+    dismiss = "Скрыть",
+    hide = "Свернуть",
+    later = "Позже",
+    clear = "Очистить",
+    seeAll = "Все",
+    moreOptions = "Ещё",
+    selected = "Выбрано",
+    play = "Слушать",
+    pause = "Пауза",
+    shuffle = "Перемешать",
+    previous = "Назад",
+    next = "Далее",
+    signIn = "Войти",
+    signOut = "Выйти",
+    download = "Скачать",
+    removeAll = "Удалить все",
+    removeDownload = "Удалить загрузку",
+    removeAllDownloads = "Удалить все загрузки",
+    aboutSong = "О треке",
+    addToLibrary = "В медиатеку",
+    addToPlaylist = "В плейлист",
+    newPlaylist = "Новый плейлист",
+    editPlaylist = "Изменить плейлист",
+    deletePlaylist = "Удалить плейлист",
+    changeCover = "Изменить обложку",
+    copyPath = "Копировать путь",
+    copied = "Скопировано",
+    openGitHub = "Открыть GitHub",
+    viewOnGitHub = "Открыть на GitHub",
+    installUpdate = "Установить обновление",
+    checkForUpdates = "Проверить обновления",
+    checkAgain = "Проверить снова",
+
+    listenNow = "Слушать",
+    appleMusicCharts = "Чарты Apple Music",
+    settingsSubtitle = "Звук, тема и обновления",
+    signInSubtitle = "Полные треки и медиатека",
+    loadingHome = "Загрузка главной…",
+    topSongs = "Топ треков",
+    topAlbums = "Топ альбомов",
+    topPlaylists = "Топ плейлистов",
+    recentlyPlayed = "Недавно прослушанное",
+    yourLibrary = "Ваша медиатека",
+    chartRankOne = "ЧАРТ №1",
+    playFullChart = "Слушать весь чарт",
+    noChartsYet = "Чартов пока нет",
+    noChartsMessage = "Apple Music не вернул чарты для этого региона. Попробуйте выбрать другой регион в настройках.",
+    syncHome = "Обновить главную",
+    syncCharts = "Обновить чарты",
+
+    searchPlaceholder = "Треки, альбомы, плейлисты, артисты",
+    clearSearch = "Очистить поиск",
+    searchingAppleMusic = "Поиск в Apple Music…",
+    recentSearches = "Недавние запросы",
+    searchAppleMusicTitle = "Поиск в Apple Music",
+    searchAppleMusicMessage = "Ищите треки по названию или исполнителю. После входа доступно полное воспроизведение, а без входа — отрывки.",
+    songs = "Треки",
+    albums = "Альбомы",
+    playlists = "Плейлисты",
+    artists = "Исполнители",
+    artist = "Исполнитель",
+    noResultsHint = "Попробуйте другой запрос, проверьте написание или смените регион в настройках.",
+
+    signInForLibraryTitle = "Войдите, чтобы открыть медиатеку",
+    signInForLibraryMessage = "Ваши плейлисты, сохранённые треки и альбомы из Apple Music появятся здесь после входа.",
+    loadingLibrary = "Загрузка медиатеки…",
+    noPlaylistsYet = "Плейлистов пока нет",
+    noPlaylistsMessage = "Создайте плейлист здесь или добавьте плейлисты в Apple Music.",
+    noLibrarySongsYet = "Треков пока нет",
+    noLibrarySongsMessage = "Треки, добавленные в вашу медиатеку Apple Music, появятся здесь.",
+    noLibraryAlbumsYet = "Альбомов пока нет",
+    noLibraryAlbumsMessage = "Альбомы из вашей медиатеки Apple Music появятся здесь.",
+    downloadAllSongs = "Скачать все треки",
+    sortBy = "Сортировка",
+    restoreHiddenPlaylists = "Восстановить скрытые плейлисты",
+    createPlaylistCta = "Создать плейлист",
+
+    downloadsSubtitleSaved = "сохр.",
+    removeAllDownloadsTitle = "Удалить все загрузки?",
+    signInForOfflineTitle = "Войдите для полных офлайн-треков",
+    signInForOfflineMessage = "Для загрузки полных треков нужна веб-сессия Apple Music. Отрывки можно сохранять и без входа.",
+    inProgress = "Загружается",
+    noDownloadsYet = "Загрузок пока нет",
+    noDownloadsMessage = "Нажмите на значок загрузки рядом с любым треком, чтобы сохранить его и текст для прослушивания без сети.",
+    savedOnDevice = "Сохранено на устройстве",
+    offlineAudio = "Офлайн-аудио",
+    downloadedAudio = "Загруженное аудио",
+    previewClip = "Отрывок",
+    lyricsLabel = "Текст",
+    queued = "В очереди",
+    downloading = "Загрузка…",
+    downloadFailed = "Ошибка загрузки",
+
+    downloadPlaylist = "Скачать плейлист",
+    downloadAlbum = "Скачать альбом",
+    removeFromPlaylist = "Удалить из плейлиста",
+    endOfQueue = "Конец очереди",
+    upNext = "Далее",
+    tracksWord = "треков",
+
+    nowPlaying = "Сейчас играет",
+    nothingPlaying = "Ничего не воспроизводится",
+    nothingPlayingMessage = "Выберите трек на Главной, в Поиске или Медиатеке, чтобы начать прослушивание.",
+    audioQualityTitle = "Качество звука",
+    audioQualityInfo = "О качестве звука",
+    audioQualityPending = "Параметры потока появятся после начала декодирования.",
+    qualitySource = "Источник",
+    qualityProcessing = "Обработка",
+    qualityTranscodedOnDevice = "Перекодировано на устройстве",
+    qualityOriginalStream = "Исходный поток",
+    qualityCodec = "Кодек",
+    qualityBitrate = "Битрейт",
+    qualitySampleRate = "Частота",
+    qualityBitDepth = "Разрядность",
+    qualityChannels = "Каналы",
+    channelMono = "Моно",
+    channelStereo = "Стерео",
+    findInPlaylist = "Найти в плейлисте",
+    findInAlbum = "Найти в альбоме",
+    findInLibrarySongs = "Найти в треках медиатеки",
+    findInChart = "Найти в чарте",
+    findInDownloads = "Найти в загрузках",
+    searchingPlaylists = "Поиск в плейлистах…",
+    downloadSongAndLyrics = "Скачать трек и текст",
+    retryDownload = "Повторить загрузку",
+    loadingLyrics = "Загрузка текста…",
+    noLyricsAvailable = "Текст недоступен",
+    noLyricsMessage = "Apple Music и LRCLIB не нашли текст для этого трека.",
+    lyricsSavedOffline = "Сохранено офлайн",
+    lyricsTapToSeek = "Нажмите на строку для перемотки",
+
+    sectionAccount = "Аккаунт",
+    sectionAudioPlayback = "Аудио и воспроизведение",
+    sectionAppearancePlayer = "Оформление и плеер",
+    sectionCatalog = "Каталог",
+    sectionUpdatesAbout = "Обновления и о приложении",
+    signedIn = "Вход выполнен",
+    signInAccountPrompt = "Войдите для доступа к полным трекам, медиатеке и загрузкам",
+    signOutConfirmTitle = "Выйти из Apple Music?",
+    signOutConfirmMessage = "Сохранённая веб-сессия будет удалена с устройства. Загрузки и настройки сохранятся.",
+    subscription = "Подписка",
+    subActive = "Активна",
+    subInactive = "Неактивна",
+    subChecking = "Проверка…",
+    subUnavailable = "Недоступно",
+    subNotReported = "Не указано",
+    subIndividual = "Индивидуальная",
+    subFamily = "Семейная",
+    subStudent = "Студенческая",
+    catalogPlayback = "Воспроизведение каталога",
+    fullTracks = "Полные треки",
+    previewClipsOnly = "Только отрывки",
+    sessionSaved = "Сессия сохранена",
+    streamingQuality = "Качество стриминга",
+    downloadQuality = "Качество загрузок",
+    showDownloadQualityBadgeTitle = "Показывать качество загруженных треков",
+    showDownloadQualityBadgeSubtitle = "Отображать компактную метку качества (AAC 256k, FLAC) рядом со значком загрузки",
+    bestTag = "Лучшее",
+    theme = "Тема",
+    themeSystem = "Системная",
+    themeLight = "Светлая",
+    themeDark = "Тёмная",
+    language = "Язык",
+    languageSystemDefault = "Как в системе",
+    chooseLanguage = "Выберите язык",
+    dynamicColor = "Динамические цвета",
+    dynamicColorSubtitle = "Подстраивать цвета интерфейса под обои",
+    dynamicColorUnsupported = "Требуется Android 12 или новее",
+    artworkBgTitle = "Фон плеера под обложку",
+    artworkBgSubtitle = "Окрашивать полноэкранный плеер в цвета обложки трека",
+    animateBgTitle = "Анимация фона плеера",
+    animateBgSubtitle = "Плавные переливы цветов, подобранных из обложки",
+    progressBarTitle = "Шкала воспроизведения",
+    progressBarSubtitle = "Выберите стиль полосы прогресса в полноэкранном плеере, включая линейную и волнистую Material 3 Expressive.",
+    progressStyleSlider = "Ползунок",
+    progressStyleLinear = "Линия",
+    progressStyleWavy = "Волна",
+    appIcon = "Иконка приложения",
+    storefront = "Регион каталога",
+    storefrontRegionHint = "Регион чартов и каталога",
+    chooseStorefront = "Выберите регион",
+    checkUpdatesStartupTitle = "Проверять обновления при запуске",
+    checkUpdatesStartupSubtitle = "Автоматически проверять релизы на GitHub при открытии Sonora",
+    checkingReleases = "Проверка релизов на GitHub…",
+    upToDate = "Установлена последняя версия",
+    updateAvailableGeneric = "На GitHub доступна новая версия Sonora.",
+    readyToInstallTitle = "Готово к установке",
+    readyToInstallMessage = "APK-файл обновления успешно загружен.",
+    aboutFooter = "Нативный плеер для Apple Music в стиле Material 3 Expressive. Веб-вход проходит на странице Apple, сессии шифруются в Android Keystore. Не связано с Apple Inc.",
+
+    signInCardTitle = "Войдите с Apple ID",
+    signInCardMessage = "Слушайте полные треки Apple Music, открывайте свои плейлисты и сохраняйте музыку для офлайн-прослушивания.",
+    somethingWentWrong = "Что-то пошло не так",
+    syncFailedPrefix = "Ошибка синхронизации",
+    createNewPlaylist = "Создать новый плейлист",
+    createAndAdd = "Создать и добавить",
+    noLibraryPlaylistsHint = "Плейлистов пока нет. Создайте новый выше.",
+    playlistNameLabel = "Название плейлиста",
+    playlistDescriptionLabel = "Описание (необязательно)",
+    pickCover = "Выбрать обложку",
+    resetCover = "Сбросить обложку",
+    fileAndStorage = "Файл и хранилище",
+    trackCredits = "Участники и авторы",
+    trackDetails = "Детали трека",
+    statusLabel = "Статус",
+    sizeLabel = "Размер",
+    downloadedLabel = "Загружено",
+    protectionLabel = "Защита",
+    savedOfflineLabel = "Сохранено офлайн",
+    noteLabel = "Примечание",
+    locationOnDevice = "Расположение на устройстве",
+    mainFileLabel = "Основной файл",
+    notDownloadedStreamingOnly = "Не загружено (только стриминг)",
+    loadingCredits = "Загрузка сведений о треке…",
+    creditsOfflineUnavailable = "Сведения недоступны без сети.",
+    signInWithApple = "Вход с Apple ID",
+    secureWebSignIn = "music.apple.com · безопасный веб-вход",
+    loadingAppleSignIn = "Загрузка страницы входа Apple…",
+    verifyingWithApple = "Проверка сессии Apple Music…",
+    reloadPage = "Обновить страницу",
+
+    sortDefault = "По умолчанию",
+    sortRecentlyAdded = "Недавно добавленные",
+    sortLastModified = "По дате изменения",
+    sortTitle = "По названию",
+    sortArtist = "По исполнителю",
+    sortAlbum = "По альбому",
+    sortDuration = "По длительности",
+
+    qualityStandardLabel = "Стандартное",
+    qualityStandardDetail = "AAC · 128 кбит/с · баланс трафика и качества",
+    qualityHighLabel = "Высокое",
+    qualityHighDetail = "AAC 256 кбит/с · Быстро и совместимо",
+    qualityLosslessLabel = "Lossless",
+    qualityLosslessDetail = "ALAC до 24 бит / 48 кГц",
+    qualityHiResLabel = "Hi-Res Lossless",
+    qualityHiResDetail = "ALAC до 24 бит / 192 кГц",
+)
+
+val FrenchStrings = SonoraStrings(
+    languageCode = "fr",
+    tabHome = "Accueil",
+    tabSearch = "Rechercher",
+    tabLibrary = "Bibliothèque",
+    tabDownloads = "Téléchargements",
+    settings = "Paramètres",
+    back = "Retour",
+    close = "Fermer",
+    cancel = "Annuler",
+    save = "Enregistrer",
+    create = "Créer",
+    delete = "Supprimer",
+    retry = "Réessayer",
+    dismiss = "Fermer",
+    hide = "Masquer",
+    later = "Plus tard",
+    clear = "Effacer",
+    seeAll = "Tout voir",
+    moreOptions = "Plus d'options",
+    selected = "Sélectionné",
+    play = "Lire",
+    pause = "Pause",
+    shuffle = "Aléatoire",
+    previous = "Précédent",
+    next = "Suivant",
+    signIn = "Se connecter",
+    signOut = "Se déconnecter",
+    download = "Télécharger",
+    removeAll = "Tout supprimer",
+    removeDownload = "Supprimer le téléchargement",
+    removeAllDownloads = "Supprimer tous les téléchargements",
+    aboutSong = "À propos du titre",
+    addToLibrary = "Ajouter à la bibliothèque",
+    addToPlaylist = "Ajouter à une playlist",
+    newPlaylist = "Nouvelle playlist",
+    editPlaylist = "Modifier la playlist",
+    deletePlaylist = "Supprimer la playlist",
+    changeCover = "Changer la pochette",
+    copyPath = "Copier le chemin",
+    copied = "Copié",
+    openGitHub = "Ouvrir GitHub",
+    viewOnGitHub = "Voir sur GitHub",
+    installUpdate = "Installer la mise à jour",
+    checkForUpdates = "Rechercher des mises à jour",
+    checkAgain = "Vérifier à nouveau",
+
+    listenNow = "Écouter",
+    appleMusicCharts = "Classements Apple Music",
+    settingsSubtitle = "Audio, thème et mises à jour",
+    signInSubtitle = "Titres complets et bibliothèque",
+    loadingHome = "Chargement de l'accueil…",
+    topSongs = "Meilleurs titres",
+    topAlbums = "Meilleurs albums",
+    topPlaylists = "Meilleures playlists",
+    recentlyPlayed = "Écoutés récemment",
+    yourLibrary = "Votre bibliothèque",
+    chartRankOne = "N°1 DU CLASSEMENT",
+    playFullChart = "Lire le classement",
+    noChartsYet = "Aucun classement",
+    noChartsMessage = "Apple Music n'a renvoyé aucun classement pour cette région. Essayez une autre région dans les paramètres.",
+    syncHome = "Synchroniser l'accueil",
+    syncCharts = "Synchroniser les classements",
+
+    searchPlaceholder = "Titres, albums, playlists, artistes",
+    clearSearch = "Effacer la recherche",
+    searchingAppleMusic = "Recherche sur Apple Music…",
+    recentSearches = "Recherches récentes",
+    searchAppleMusicTitle = "Rechercher sur Apple Music",
+    searchAppleMusicMessage = "Trouvez des titres par nom ou artiste, puis écoutez-les en entier une fois connecté — ou en aperçu avant.",
+    songs = "Titres",
+    albums = "Albums",
+    playlists = "Playlists",
+    artists = "Artistes",
+    artist = "Artiste",
+    noResultsHint = "Essayez une autre orthographe, une recherche plus courte ou changez de région dans les paramètres.",
+
+    signInForLibraryTitle = "Connectez-vous pour voir votre bibliothèque",
+    signInForLibraryMessage = "Vos playlists, titres et albums enregistrés dans Apple Music apparaîtront ici après connexion.",
+    loadingLibrary = "Chargement de la bibliothèque…",
+    noPlaylistsYet = "Aucune playlist",
+    noPlaylistsMessage = "Créez une playlist ici ou ajoutez-en dans Apple Music pour les synchroniser.",
+    noLibrarySongsYet = "Aucun titre enregistré",
+    noLibrarySongsMessage = "Les titres ajoutés à votre bibliothèque Apple Music apparaîtront ici.",
+    noLibraryAlbumsYet = "Aucun album enregistré",
+    noLibraryAlbumsMessage = "Les albums ajoutés à votre bibliothèque Apple Music apparaîtront ici.",
+    downloadAllSongs = "Télécharger tous les titres",
+    sortBy = "Trier par",
+    restoreHiddenPlaylists = "Restaurer les playlists masquées",
+    createPlaylistCta = "Créer une playlist",
+
+    downloadsSubtitleSaved = "enregistrés",
+    removeAllDownloadsTitle = "Supprimer tous les téléchargements ?",
+    signInForOfflineTitle = "Connectez-vous pour le mode hors ligne complet",
+    signInForOfflineMessage = "Les titres complets hors ligne nécessitent une session Apple Music. Les aperçus peuvent être enregistrés sans connexion.",
+    inProgress = "En cours",
+    noDownloadsYet = "Aucun téléchargement",
+    noDownloadsMessage = "Appuyez sur l'icône de téléchargement sur n'importe quel titre pour l'enregistrer avec ses paroles.",
+    savedOnDevice = "Enregistré sur cet appareil",
+    offlineAudio = "Audio hors ligne",
+    downloadedAudio = "Audio téléchargé",
+    previewClip = "Aperçu",
+    lyricsLabel = "Paroles",
+    queued = "En attente",
+    downloading = "Téléchargement…",
+    downloadFailed = "Échec du téléchargement",
+
+    downloadPlaylist = "Télécharger la playlist",
+    downloadAlbum = "Télécharger l'album",
+    removeFromPlaylist = "Retirer de la playlist",
+    endOfQueue = "Fin de la file d'attente",
+    upNext = "À suivre",
+    tracksWord = "titres",
+
+    nowPlaying = "Lecture en cours",
+    nothingPlaying = "Aucune lecture en cours",
+    nothingPlayingMessage = "Choisissez un titre dans Accueil, Rechercher ou Bibliothèque pour commencer l'écoute.",
+    audioQualityTitle = "Qualité audio",
+    audioQualityInfo = "Infos sur la qualité audio",
+    audioQualityPending = "Les détails du flux s'afficheront dès le début du décodage.",
+    qualitySource = "Source",
+    qualityProcessing = "Traitement",
+    qualityTranscodedOnDevice = "Transcodé sur l'appareil",
+    qualityOriginalStream = "Flux d'origine",
+    qualityCodec = "Codec",
+    qualityBitrate = "Débit",
+    qualitySampleRate = "Échantillonnage",
+    qualityBitDepth = "Profondeur",
+    qualityChannels = "Canaux",
+    channelMono = "Mono",
+    channelStereo = "Stéréo",
+    findInPlaylist = "Trouver dans la playlist",
+    findInAlbum = "Trouver dans l'album",
+    findInLibrarySongs = "Trouver dans la bibliothèque",
+    findInChart = "Trouver dans le classement",
+    findInDownloads = "Trouver dans les téléchargements",
+    searchingPlaylists = "Recherche dans les playlists…",
+    downloadSongAndLyrics = "Télécharger titre et paroles",
+    retryDownload = "Réessayer le téléchargement",
+    loadingLyrics = "Chargement des paroles…",
+    noLyricsAvailable = "Aucune parole disponible",
+    noLyricsMessage = "Apple Music et LRCLIB n'ont renvoyé aucune parole pour ce titre.",
+    lyricsSavedOffline = "Enregistré hors ligne",
+    lyricsTapToSeek = "Appuyez sur une ligne pour avancer",
+
+    sectionAccount = "Compte",
+    sectionAudioPlayback = "Audio et lecture",
+    sectionAppearancePlayer = "Apparence et lecteur",
+    sectionCatalog = "Catalogue",
+    sectionUpdatesAbout = "Mises à jour et à propos",
+    signedIn = "Connecté",
+    signInAccountPrompt = "Connectez-vous pour les titres complets, la bibliothèque et les téléchargements",
+    signOutConfirmTitle = "Se déconnecter d'Apple Music ?",
+    signOutConfirmMessage = "Cela supprime la session web enregistrée sur cet appareil. Vos téléchargements et préférences sont conservés.",
+    subscription = "Abonnement",
+    subActive = "Actif",
+    subInactive = "Inactif",
+    subChecking = "Vérification…",
+    subUnavailable = "Indisponible",
+    subNotReported = "Non renseigné",
+    subIndividual = "Individuel",
+    subFamily = "Famille",
+    subStudent = "Étudiant",
+    catalogPlayback = "Lecture du catalogue",
+    fullTracks = "Titres complets",
+    previewClipsOnly = "Aperçus uniquement",
+    sessionSaved = "Session enregistrée",
+    streamingQuality = "Qualité de streaming",
+    downloadQuality = "Qualité de téléchargement",
+    showDownloadQualityBadgeTitle = "Afficher la qualité des titres téléchargés",
+    showDownloadQualityBadgeSubtitle = "Afficher une étiquette compacte (AAC 256k, FLAC) près de l'icône hors ligne",
+    bestTag = "Meilleure",
+    theme = "Thème",
+    themeSystem = "Système",
+    themeLight = "Clair",
+    themeDark = "Sombre",
+    language = "Langue",
+    languageSystemDefault = "Langue du système",
+    chooseLanguage = "Choisir la langue",
+    dynamicColor = "Couleurs dynamiques",
+    dynamicColorSubtitle = "Adapter les couleurs à votre fond d'écran",
+    dynamicColorUnsupported = "Nécessite Android 12 ou plus récent",
+    artworkBgTitle = "Arrière-plan assorti à la pochette",
+    artworkBgSubtitle = "Teinter le lecteur plein écran avec les couleurs de la pochette",
+    animateBgTitle = "Animer l'arrière-plan du lecteur",
+    animateBgSubtitle = "Transition lente et fluide entre les couleurs de la pochette",
+    progressBarTitle = "Barre de progression",
+    progressBarSubtitle = "Choisissez le style de la barre de lecture, y compris linéaire et ondulée Material 3 Expressive.",
+    progressStyleSlider = "Curseur",
+    progressStyleLinear = "Linéaire",
+    progressStyleWavy = "Ondulée",
+    appIcon = "Icône de l'application",
+    storefront = "Catalogue régional",
+    storefrontRegionHint = "Région des classements et du catalogue",
+    chooseStorefront = "Choisir la région",
+    checkUpdatesStartupTitle = "Vérifier les mises à jour au démarrage",
+    checkUpdatesStartupSubtitle = "Vérifier automatiquement GitHub Releases à l'ouverture de Sonora",
+    checkingReleases = "Vérification sur GitHub Releases…",
+    upToDate = "À jour",
+    updateAvailableGeneric = "Une nouvelle version de Sonora est disponible sur GitHub.",
+    readyToInstallTitle = "Prêt à installer",
+    readyToInstallMessage = "Le fichier APK de mise à jour est téléchargé.",
+    aboutFooter = "Lecteur natif Material 3 Expressive pour Apple Music. La connexion web reste sur la page d'Apple et les sessions sont chiffrées via Android Keystore. Non affilié à Apple Inc.",
+
+    signInCardTitle = "Se connecter avec l'identifiant Apple",
+    signInCardMessage = "Écoutez les titres complets Apple Music, parcourez vos playlists et téléchargez pour l'écoute hors ligne.",
+    somethingWentWrong = "Une erreur est survenue",
+    syncFailedPrefix = "Échec de la synchronisation",
+    createNewPlaylist = "Créer une nouvelle playlist",
+    createAndAdd = "Créer et ajouter",
+    noLibraryPlaylistsHint = "Aucune playlist pour le moment. Créez-en une ci-dessus.",
+    playlistNameLabel = "Nom de la playlist",
+    playlistDescriptionLabel = "Description (facultatif)",
+    pickCover = "Choisir une pochette",
+    resetCover = "Réinitialiser la pochette",
+    fileAndStorage = "Fichier et stockage",
+    trackCredits = "Crédits",
+    trackDetails = "Détails du titre",
+    statusLabel = "Statut",
+    sizeLabel = "Taille",
+    downloadedLabel = "Téléchargé",
+    protectionLabel = "Protection",
+    savedOfflineLabel = "Enregistré hors ligne",
+    noteLabel = "Note",
+    locationOnDevice = "Emplacement sur l'appareil",
+    mainFileLabel = "Fichier principal",
+    notDownloadedStreamingOnly = "Non téléchargé (streaming uniquement)",
+    loadingCredits = "Chargement des crédits…",
+    creditsOfflineUnavailable = "Crédits indisponibles hors ligne.",
+    signInWithApple = "Connexion avec Apple",
+    secureWebSignIn = "music.apple.com · connexion web sécurisée",
+    loadingAppleSignIn = "Chargement de la page de connexion Apple…",
+    verifyingWithApple = "Vérification avec Apple Music…",
+    reloadPage = "Recharger la page",
+
+    sortDefault = "Par défaut",
+    sortRecentlyAdded = "Ajoutés récemment",
+    sortLastModified = "Modifiés récemment",
+    sortTitle = "Titre",
+    sortArtist = "Artiste",
+    sortAlbum = "Album",
+    sortDuration = "Durée",
+
+    qualityStandardLabel = "Standard",
+    qualityStandardDetail = "AAC · 128 kbps · équilibre données et qualité",
+    qualityHighLabel = "Haute qualité",
+    qualityHighDetail = "AAC 256 kbps · Rapide et compatible",
+    qualityLosslessLabel = "Lossless",
+    qualityLosslessDetail = "ALAC jusqu'à 24 bits / 48 kHz",
+    qualityHiResLabel = "Hi-Res Lossless",
+    qualityHiResDetail = "ALAC jusqu'à 24 bits / 192 kHz",
+)
+
+val KoreanStrings = SonoraStrings(
+    languageCode = "ko",
+    tabHome = "홈",
+    tabSearch = "검색",
+    tabLibrary = "보관함",
+    tabDownloads = "다운로드",
+    settings = "설정",
+    back = "뒤로",
+    close = "닫기",
+    cancel = "취소",
+    save = "저장",
+    create = "만들기",
+    delete = "삭제",
+    retry = "다시 시도",
+    dismiss = "닫기",
+    hide = "숨기기",
+    later = "나중에",
+    clear = "지우기",
+    seeAll = "모두 보기",
+    moreOptions = "더보기",
+    selected = "선택됨",
+    play = "재생",
+    pause = "일시정지",
+    shuffle = "셔플",
+    previous = "이전",
+    next = "다음",
+    signIn = "로그인",
+    signOut = "로그아웃",
+    download = "다운로드",
+    removeAll = "모두 삭제",
+    removeDownload = "다운로드 삭제",
+    removeAllDownloads = "모든 다운로드 삭제",
+    aboutSong = "노래 정보",
+    addToLibrary = "보관함에 추가",
+    addToPlaylist = "플레이리스트에 추가",
+    newPlaylist = "새 플레이리스트",
+    editPlaylist = "플레이리스트 편집",
+    deletePlaylist = "플레이리스트 삭제",
+    changeCover = "커버 변경",
+    copyPath = "경로 복사",
+    copied = "복사됨",
+    openGitHub = "GitHub 열기",
+    viewOnGitHub = "GitHub에서 보기",
+    installUpdate = "업데이트 설치",
+    checkForUpdates = "업데이트 확인",
+    checkAgain = "다시 확인",
+
+    listenNow = "지금 듣기",
+    appleMusicCharts = "Apple Music 차트",
+    settingsSubtitle = "오디오, 테마 및 업데이트",
+    signInSubtitle = "전체 트랙 및 보관함 이용",
+    loadingHome = "홈 불러오는 중…",
+    topSongs = "인기 곡",
+    topAlbums = "인기 앨범",
+    topPlaylists = "인기 플레이리스트",
+    recentlyPlayed = "최근 재생한 항목",
+    yourLibrary = "내 보관함",
+    chartRankOne = "차트 1위",
+    playFullChart = "전체 차트 재생",
+    noChartsYet = "차트 없음",
+    noChartsMessage = "이 지역에 표시할 Apple Music 차트가 없습니다. 설정에서 다른 지역을 선택해 보세요.",
+    syncHome = "홈 동기화",
+    syncCharts = "차트 동기화",
+
+    searchPlaceholder = "노래, 앨범, 플레이리스트, 아티스트",
+    clearSearch = "검색어 지우기",
+    searchingAppleMusic = "Apple Music 검색 중…",
+    recentSearches = "최근 검색어",
+    searchAppleMusicTitle = "Apple Music 검색",
+    searchAppleMusicMessage = "제목이나 아티스트로 노래를 찾으세요. 로그인하면 전체 곡을, 로그인 전에는 미리듣기를 재생할 수 있습니다.",
+    songs = "노래",
+    albums = "앨범",
+    playlists = "플레이리스트",
+    artists = "아티스트",
+    artist = "아티스트",
+    noResultsHint = "철자를 확인하거나 더 짧은 검색어를 입력하거나 설정에서 지역을 변경해 보세요.",
+
+    signInForLibraryTitle = "보관함을 보려면 로그인하세요",
+    signInForLibraryMessage = "로그인하면 Apple Music 플레이리스트, 저장한 노래 및 앨범이 여기에 표시됩니다.",
+    loadingLibrary = "보관함 불러오는 중…",
+    noPlaylistsYet = "플레이리스트 없음",
+    noPlaylistsMessage = "여기에서 새 플레이리스트를 만들거나 Apple Music에서 추가해 보세요.",
+    noLibrarySongsYet = "보관함에 노래 없음",
+    noLibrarySongsMessage = "Apple Music 보관함에 추가한 노래가 여기에 표시됩니다.",
+    noLibraryAlbumsYet = "보관함에 앨범 없음",
+    noLibraryAlbumsMessage = "Apple Music 보관함에 저장한 앨범이 여기에 표시됩니다.",
+    downloadAllSongs = "모든 노래 다운로드",
+    sortBy = "정렬 기준",
+    restoreHiddenPlaylists = "숨긴 플레이리스트 복원",
+    createPlaylistCta = "플레이리스트 만들기",
+
+    downloadsSubtitleSaved = "저장됨",
+    removeAllDownloadsTitle = "모든 다운로드를 삭제할까요?",
+    signInForOfflineTitle = "전체 오프라인 트랙을 위해 로그인하세요",
+    signInForOfflineMessage = "전체 곡을 오프라인으로 저장하려면 Apple Music 웹 세션이 필요합니다. 미리듣기는 로그인 없이도 저장할 수 있습니다.",
+    inProgress = "진행 중",
+    noDownloadsYet = "다운로드한 항목 없음",
+    noDownloadsMessage = "노래 옆의 다운로드 아이콘을 누르면 가사와 함께 오프라인 재생용으로 저장됩니다.",
+    savedOnDevice = "이 기기에 저장됨",
+    offlineAudio = "오프라인 오디오",
+    downloadedAudio = "다운로드된 오디오",
+    previewClip = "미리듣기",
+    lyricsLabel = "가사",
+    queued = "대기 중",
+    downloading = "다운로드 중…",
+    downloadFailed = "다운로드 실패",
+
+    downloadPlaylist = "플레이리스트 다운로드",
+    downloadAlbum = "앨범 다운로드",
+    removeFromPlaylist = "플레이리스트에서 제거",
+    endOfQueue = "재생 목록의 끝",
+    upNext = "다음 재생",
+    tracksWord = "곡",
+
+    nowPlaying = "지금 재생 중",
+    nothingPlaying = "재생 중인 곡 없음",
+    nothingPlayingMessage = "홈, 검색 또는 보관함에서 노래를 선택해 재생하세요.",
+    audioQualityTitle = "오디오 음질",
+    audioQualityInfo = "오디오 음질 정보",
+    audioQualityPending = "오디오 디코딩이 시작되면 스트림 정보가 표시됩니다.",
+    qualitySource = "소스",
+    qualityProcessing = "처리",
+    qualityTranscodedOnDevice = "기기에서 변환됨",
+    qualityOriginalStream = "원본 스트림",
+    qualityCodec = "코덱",
+    qualityBitrate = "비트레이트",
+    qualitySampleRate = "샘플레이트",
+    qualityBitDepth = "비트 심도",
+    qualityChannels = "채널",
+    channelMono = "모노",
+    channelStereo = "스테레오",
+    findInPlaylist = "플레이리스트에서 찾기",
+    findInAlbum = "앨범에서 찾기",
+    findInLibrarySongs = "보관함 노래에서 찾기",
+    findInChart = "차트에서 찾기",
+    findInDownloads = "다운로드에서 찾기",
+    searchingPlaylists = "플레이리스트 검색 중…",
+    downloadSongAndLyrics = "노래 및 가사 다운로드",
+    retryDownload = "다운로드 다시 시도",
+    loadingLyrics = "가사 불러오는 중…",
+    noLyricsAvailable = "가사 없음",
+    noLyricsMessage = "Apple Music과 LRCLIB에서 이 노래의 가사를 찾지 못했습니다.",
+    lyricsSavedOffline = "오프라인 저장됨",
+    lyricsTapToSeek = "가사를 탭해 이동",
+
+    sectionAccount = "계정",
+    sectionAudioPlayback = "오디오 및 재생",
+    sectionAppearancePlayer = "외관 및 플레이어",
+    sectionCatalog = "카탈로그",
+    sectionUpdatesAbout = "업데이트 및 정보",
+    signedIn = "로그인됨",
+    signInAccountPrompt = "로그인하여 전체 곡, 보관함 및 다운로드를 이용하세요",
+    signOutConfirmTitle = "Apple Music에서 로그아웃할까요?",
+    signOutConfirmMessage = "이 기기에 저장된 웹 세션이 삭제됩니다. 다운로드한 파일과 설정은 유지됩니다.",
+    subscription = "구독",
+    subActive = "활성",
+    subInactive = "비활성",
+    subChecking = "확인 중…",
+    subUnavailable = "확인 불가",
+    subNotReported = "정보 없음",
+    subIndividual = "개인",
+    subFamily = "가족",
+    subStudent = "대학생",
+    catalogPlayback = "카탈로그 재생",
+    fullTracks = "전체 곡",
+    previewClipsOnly = "미리듣기만 가능",
+    sessionSaved = "세션 저장일",
+    streamingQuality = "스트리밍 음질",
+    downloadQuality = "다운로드 음질",
+    showDownloadQualityBadgeTitle = "다운로드된 음질 배지 표시",
+    showDownloadQualityBadgeSubtitle = "오프라인 아이콘 옆에 음질 태그(예: AAC 256k, FLAC)를 표시합니다",
+    bestTag = "최고",
+    theme = "테마",
+    themeSystem = "시스템",
+    themeLight = "라이트",
+    themeDark = "다크",
+    language = "언어",
+    languageSystemDefault = "시스템 기본값",
+    chooseLanguage = "언어 선택",
+    dynamicColor = "다이내믹 컬러",
+    dynamicColorSubtitle = "배경화면에 맞춰 앱 색상을 자동 조정",
+    dynamicColorUnsupported = "Android 12 이상 필요",
+    artworkBgTitle = "앨범 커버 맞춤 배경",
+    artworkBgSubtitle = "전체 화면 플레이어 배경을 앨범 커버 색상으로 채웁니다",
+    animateBgTitle = "플레이어 배경 애니메이션",
+    animateBgSubtitle = "앨범 커버 색상들을 부드럽게 전환하며 움직입니다",
+    progressBarTitle = "플레이어 진행 바",
+    progressBarSubtitle = "Material 3 Expressive 직선 및 물결 모양을 포함해 전체 화면 재생 바 스타일을 선택하세요.",
+    progressStyleSlider = "슬라이더",
+    progressStyleLinear = "직선",
+    progressStyleWavy = "물결",
+    appIcon = "앱 아이콘",
+    storefront = "스토어 지역",
+    storefrontRegionHint = "차트 및 카탈로그 지역",
+    chooseStorefront = "지역 선택",
+    checkUpdatesStartupTitle = "시작 시 업데이트 확인",
+    checkUpdatesStartupSubtitle = "Sonora 실행 시 자동으로 GitHub 릴리스를 확인합니다",
+    checkingReleases = "GitHub 릴리스 확인 중…",
+    upToDate = "최신 버전입니다",
+    updateAvailableGeneric = "GitHub에 새 버전의 Sonora가 있습니다.",
+    readyToInstallTitle = "설치 준비 완료",
+    readyToInstallMessage = "업데이트 APK 다운로드가 완료되었습니다.",
+    aboutFooter = "Apple Music용 네이티브 Material 3 Expressive 플레이어입니다. 웹 로그인은 Apple 페이지에서 진행되며 세션은 Android Keystore로 암호화됩니다. Apple Inc.와 제휴하지 않습니다.",
+
+    signInCardTitle = "Apple ID로 로그인",
+    signInCardMessage = "Apple Music 전체 곡을 재생하고, 보관함 플레이리스트를 탐색하며, 오프라인 감상을 위해 다운로드하세요.",
+    somethingWentWrong = "문제가 발생했습니다",
+    syncFailedPrefix = "동기화 실패",
+    createNewPlaylist = "새 플레이리스트 만들기",
+    createAndAdd = "만들고 추가",
+    noLibraryPlaylistsHint = "아직 플레이리스트가 없습니다. 위에서 새로 만드세요.",
+    playlistNameLabel = "플레이리스트 이름",
+    playlistDescriptionLabel = "설명 (선택 사항)",
+    pickCover = "커버 선택",
+    resetCover = "커버 초기화",
+    fileAndStorage = "파일 및 저장소",
+    trackCredits = "크레딧",
+    trackDetails = "트랙 세부 정보",
+    statusLabel = "상태",
+    sizeLabel = "크기",
+    downloadedLabel = "다운로드 날짜",
+    protectionLabel = "보호",
+    savedOfflineLabel = "오프라인 저장 항목",
+    noteLabel = "메모",
+    locationOnDevice = "기기 내 위치",
+    mainFileLabel = "기본 파일",
+    notDownloadedStreamingOnly = "다운로드되지 않음 (스트리밍 전용)",
+    loadingCredits = "노래 크레딧 불러오는 중…",
+    creditsOfflineUnavailable = "오프라인에서는 크레딧을 불러올 수 없습니다.",
+    signInWithApple = "Apple로 로그인",
+    secureWebSignIn = "music.apple.com · 보안 웹 로그인",
+    loadingAppleSignIn = "Apple 로그인 페이지 불러오는 중…",
+    verifyingWithApple = "Apple Music 세션 확인 중…",
+    reloadPage = "새로고침",
+
+    sortDefault = "기본값",
+    sortRecentlyAdded = "최근 추가된 순",
+    sortLastModified = "최근 수정된 순",
+    sortTitle = "제목순",
+    sortArtist = "아티스트순",
+    sortAlbum = "앨범순",
+    sortDuration = "재생 시간순",
+
+    qualityStandardLabel = "표준",
+    qualityStandardDetail = "AAC · 128 kbps · 데이터와 음질의 균형",
+    qualityHighLabel = "고음질",
+    qualityHighDetail = "AAC 256 kbps · 빠른 재생 및 높은 호환성",
+    qualityLosslessLabel = "무손실",
+    qualityLosslessDetail = "ALAC 최대 24비트 / 48 kHz",
+    qualityHiResLabel = "고해상도 무손실",
+    qualityHiResDetail = "ALAC 최대 24비트 / 192 kHz",
+)
+
+fun resolveAppLanguage(selected: AppLanguage, locale: Locale = Locale.getDefault()): AppLanguage {
+    if (selected != AppLanguage.SYSTEM) return selected
+    return when (locale.language.lowercase(Locale.US)) {
+        "ru" -> AppLanguage.RUSSIAN
+        "fr" -> AppLanguage.FRENCH
+        "ko" -> AppLanguage.KOREAN
+        else -> AppLanguage.ENGLISH
+    }
+}
+
+fun stringsFor(selected: AppLanguage, locale: Locale = Locale.getDefault()): SonoraStrings =
+    when (resolveAppLanguage(selected, locale)) {
+        AppLanguage.RUSSIAN -> RussianStrings
+        AppLanguage.FRENCH -> FrenchStrings
+        AppLanguage.KOREAN -> KoreanStrings
+        else -> EnglishStrings
+    }
+
+val LocalStrings = staticCompositionLocalOf { EnglishStrings }

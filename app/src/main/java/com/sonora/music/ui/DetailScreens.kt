@@ -566,10 +566,11 @@ private fun ReleaseScreen(
                     }
                 },
                 actions = {
+                    val strings = LocalStrings.current
                     if (detail != null) {
                         Box {
                             IconButton(onClick = { showSortMenu = true }) {
-                                Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort songs")
+                                Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = strings.sortBy)
                             }
                             DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                                 SongSortOption.entries.forEach { option ->
@@ -577,14 +578,12 @@ private fun ReleaseScreen(
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                if (option == SongSortOption.DEFAULT) {
-                                                    if (isAlbum) "Track Order" else "Playlist Order"
-                                                } else option.label,
+                                                strings.songSortLabel(option),
                                                 fontWeight = if (activeSort) FontWeight.SemiBold else FontWeight.Normal,
                                             )
                                         },
                                         trailingIcon = if (activeSort) {
-                                            { Icon(Icons.Rounded.Check, contentDescription = "Selected") }
+                                            { Icon(Icons.Rounded.Check, contentDescription = strings.selected) }
                                         } else null,
                                         onClick = {
                                             showSortMenu = false
@@ -597,32 +596,32 @@ private fun ReleaseScreen(
                         TopSyncAction(
                             syncing = syncing,
                             onSync = { if (!syncing) refreshTick++ },
-                            contentDescription = "Sync $kindLabel",
+                            contentDescription = strings.syncHome,
                         )
                         Box {
                             IconButton(onClick = { showMenu = true }) {
-                                Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist options")
+                                Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                                 if (!allDownloaded) {
                                     DropdownMenuItem(
-                                        text = { Text("Download entire $kindLabel") },
+                                        text = { Text(if (isAlbum) strings.downloadAlbum else strings.downloadPlaylist) },
                                         leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                                         enabled = displayedTracks.isNotEmpty(),
                                         onClick = {
                                             showMenu = false
                                             val queued = downloads.enqueueAll(displayedTracks)
                                             actionNotice = if (queued > 0) {
-                                                "Queued $queued song${if (queued == 1) "" else "s"} (with lyrics) for download"
+                                                "${strings.download}: $queued"
                                             } else {
-                                                "All songs are already downloaded or in progress"
+                                                strings.downloadedAudio
                                             }
                                         },
                                     )
                                 }
                                 if (editablePlaylist != null) {
                                     DropdownMenuItem(
-                                        text = { Text("Edit playlist & cover") },
+                                        text = { Text(strings.editPlaylist) },
                                         leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                                         onClick = {
                                             showMenu = false
@@ -630,7 +629,7 @@ private fun ReleaseScreen(
                                         },
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Change cover photo") },
+                                        text = { Text(strings.changeCover) },
                                         leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
                                         onClick = {
                                             showMenu = false
@@ -640,7 +639,7 @@ private fun ReleaseScreen(
                                         },
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Remove playlist") },
+                                        text = { Text(strings.deletePlaylist) },
                                         leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
                                         onClick = {
                                             showMenu = false
@@ -650,9 +649,9 @@ private fun ReleaseScreen(
                                 }
                                 if (downloadedCount > 0) {
                                     val removeLabel = if (allDownloaded) {
-                                        "Remove all downloads"
+                                        strings.removeAllDownloads
                                     } else {
-                                        "Remove all downloads ($downloadedCount)"
+                                        "${strings.removeAllDownloads} ($downloadedCount)"
                                     }
                                     RemoveDownloadMenuItem(
                                         text = removeLabel,
@@ -1101,12 +1100,12 @@ private fun ReleaseHeader(
             Button(onClick = onPlay, enabled = detail.tracks.isNotEmpty(), modifier = Modifier.weight(1f)) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.size(6.dp))
-                Text("Play")
+                Text(LocalStrings.current.play)
             }
             FilledTonalButton(onClick = onShuffle, enabled = detail.tracks.isNotEmpty(), modifier = Modifier.weight(1f)) {
                 Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.size(6.dp))
-                Text("Shuffle")
+                Text(LocalStrings.current.shuffle)
             }
         }
     }
@@ -1139,10 +1138,11 @@ fun ChartsScreen(
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
 ) {
+    val strings = LocalStrings.current
     val title = when (type) {
-        "songs" -> "Top Songs"
-        "albums" -> "Top Albums"
-        else -> "Top Playlists"
+        "songs" -> strings.topSongs
+        "albums" -> strings.topAlbums
+        else -> strings.topPlaylists
     }
     val cached = remember(type) { repo.peekCharts(type) }
     var data by remember(type) { mutableStateOf(cached) }

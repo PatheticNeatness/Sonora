@@ -109,11 +109,12 @@ fun SearchScreen(
     }
 
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    val strings = LocalStrings.current
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(title = { Text("Search", fontWeight = FontWeight.SemiBold) })
+            TopAppBar(title = { Text(strings.tabSearch, fontWeight = FontWeight.SemiBold) })
         },
     ) { padding ->
         Column(
@@ -127,12 +128,12 @@ fun SearchScreen(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                placeholder = { Text("Songs, albums, playlists, artists") },
+                placeholder = { Text(strings.searchPlaceholder) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotBlank()) {
                         IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                            Icon(Icons.Rounded.Close, contentDescription = strings.clearSearch)
                         }
                     }
                 },
@@ -143,7 +144,7 @@ fun SearchScreen(
             )
             when {
                 loading -> Box(Modifier.fillMaxSize()) {
-                    AppLoading(label = "Searching Apple Music…", modifier = Modifier.align(Alignment.Center))
+                    AppLoading(label = strings.searchingAppleMusic, modifier = Modifier.align(Alignment.Center))
                 }
                 error != null -> Box(Modifier.fillMaxSize()) {
                     ErrorState(
@@ -163,12 +164,12 @@ fun SearchScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    "Recent searches",
+                                    strings.recentSearches,
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f),
                                 )
-                                TextButton(onClick = { prefs.clearRecentSearches() }) { Text("Clear") }
+                                TextButton(onClick = { prefs.clearRecentSearches() }) { Text(strings.clear) }
                             }
                         }
                         item {
@@ -195,8 +196,8 @@ fun SearchScreen(
                     item {
                         EmptyState(
                             icon = Icons.Rounded.Search,
-                            title = "Search Apple Music",
-                            message = "Find songs by title or artist, then play them in full once signed in — or as preview clips before that.",
+                            title = strings.searchAppleMusicTitle,
+                            message = strings.searchAppleMusicMessage,
                             modifier = Modifier.padding(top = 24.dp),
                         )
                     }
@@ -232,6 +233,7 @@ private fun SearchResults(
     onOpenArtist: (Artist) -> Unit,
 ) {
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    val strings = LocalStrings.current
     val playbackState by playback.state.collectAsStateWithLifecycle()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -239,7 +241,7 @@ private fun SearchResults(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (data.songs.isNotEmpty()) {
-            item { SectionHeader(title = "Songs") }
+            item { SectionHeader(title = strings.songs) }
             itemsIndexed(data.songs.take(8), key = { index, t -> "song-${t.stableKey}-$index" }) { index, track ->
                 val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
                 TrackRow(
@@ -257,7 +259,7 @@ private fun SearchResults(
             }
         }
         if (data.albums.isNotEmpty()) {
-            item { SectionHeader(title = "Albums") }
+            item { SectionHeader(title = strings.albums) }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -270,7 +272,7 @@ private fun SearchResults(
             }
         }
         if (data.playlists.isNotEmpty()) {
-            item { SectionHeader(title = "Playlists") }
+            item { SectionHeader(title = strings.playlists) }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -283,7 +285,7 @@ private fun SearchResults(
             }
         }
         if (data.artists.isNotEmpty()) {
-            item { SectionHeader(title = "Artists") }
+            item { SectionHeader(title = strings.artists) }
             items(data.artists, key = { "artist-${it.id}" }) { artist ->
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { onOpenArtist(artist) }.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -300,7 +302,7 @@ private fun SearchResults(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(artist.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Artist", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(strings.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -310,8 +312,8 @@ private fun SearchResults(
             item {
                 EmptyState(
                     icon = Icons.Rounded.Album,
-                    title = "No results for \"$searchTerm\"",
-                    message = "Try a different spelling, a shorter query, or switch storefront in Settings.",
+                    title = strings.noResultsFor(searchTerm),
+                    message = strings.noResultsHint,
                 )
             }
         }

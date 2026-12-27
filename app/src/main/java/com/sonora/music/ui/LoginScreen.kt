@@ -62,6 +62,7 @@ fun LoginScreen(
     onSignedIn: () -> Unit,
 ) {
     val context = LocalContext.current
+    val strings = LocalStrings.current
     val container = (context.applicationContext as SonoraApp).container
     val scope = rememberCoroutineScope()
 
@@ -144,9 +145,9 @@ fun LoginScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Sign in with Apple", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text(strings.signInWithApple, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "music.apple.com · secure web sign-in",
+                            strings.secureWebSignIn,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -154,7 +155,7 @@ fun LoginScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onClose) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close sign-in")
+                        Icon(Icons.Rounded.Close, contentDescription = strings.close)
                     }
                 },
             )
@@ -173,7 +174,7 @@ fun LoginScreen(
                     ) {
                         Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                             AppLoading(
-                                label = "Verifying with Apple Music…",
+                                label = strings.verifyingWithApple,
                                 modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
                             )
                         }

@@ -419,7 +419,7 @@ class AppleMusicApi(
         val offsetMinutes = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000
         val sign = if (offsetMinutes >= 0) "+" else "-"
         val absoluteMinutes = kotlin.math.abs(offsetMinutes)
-        val timezone = "%s%02d:%02d".format(sign, absoluteMinutes / 60, absoluteMinutes % 60)
+        val timezone = "%s%02d:%02d".format(java.util.Locale.US, sign, absoluteMinutes / 60, absoluteMinutes % 60)
         val body = get(
             "/v1/me/recommendations",
             listOf(

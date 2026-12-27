@@ -9,6 +9,14 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+enum class AppLanguage(val tag: String, val nativeName: String) {
+    SYSTEM("system", "System"),
+    ENGLISH("en", "English"),
+    RUSSIAN("ru", "Русский"),
+    FRENCH("fr", "Français"),
+    KOREAN("ko", "한국어"),
+}
+
 enum class PlayerProgressBarStyle(val label: String) {
     SLIDER("Slider"),
     LINEAR("Linear"),
@@ -17,6 +25,7 @@ enum class PlayerProgressBarStyle(val label: String) {
 
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val language: AppLanguage = AppLanguage.SYSTEM,
     val dynamicColor: Boolean = true,
     val preferredStorefront: String = "",
     val streamingQuality: AudioQuality = AudioQuality.HIGH,
@@ -51,6 +60,7 @@ class AppPrefs(context: Context) {
             ?: systemThemeMode()
         return AppSettings(
             themeMode = theme,
+            language = readEnum(KEY_LANGUAGE, AppLanguage.SYSTEM),
             dynamicColor = prefs.getBoolean(KEY_DYNAMIC, true),
             preferredStorefront = prefs.getString(KEY_STOREFRONT, "") ?: "",
             streamingQuality = readQuality(KEY_STREAMING_QUALITY, AudioQuality.HIGH),
@@ -96,6 +106,11 @@ class AppPrefs(context: Context) {
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(KEY_THEME, mode.name).apply()
         _settings.value = _settings.value.copy(themeMode = mode)
+    }
+
+    fun setLanguage(language: AppLanguage) {
+        prefs.edit().putString(KEY_LANGUAGE, language.name).apply()
+        _settings.value = _settings.value.copy(language = language)
     }
 
     fun setDynamicColor(enabled: Boolean) {
@@ -195,6 +210,7 @@ class AppPrefs(context: Context) {
 
     private companion object {
         const val KEY_THEME = "theme_mode"
+        const val KEY_LANGUAGE = "app_language"
         const val KEY_DYNAMIC = "dynamic_color"
         const val KEY_STOREFRONT = "storefront"
         const val KEY_STREAMING_QUALITY = "streaming_quality"

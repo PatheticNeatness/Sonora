@@ -225,14 +225,14 @@ class DownloadRepository(
         if (key.isBlank()) return
         var trash: File? = null
         val shouldStart = synchronized(lock) {
+            val existing = _active.value[key]
+            if (existing != null && existing.status != DownloadStatus.FAILED) return@synchronized false
             val offline = _downloads.value.firstOrNull { it.track.stableKey == key }
             if (offline != null) {
                 if (offline.kind == OfflineKind.FULL) return@synchronized false
                 // Upgrading a preview clip to the full song: detach the preview before queueing.
                 trash = detachPreviewLocked(key)
             }
-            val existing = _active.value[key]
-            if (existing != null && existing.status != DownloadStatus.FAILED) return@synchronized false
             _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
             queue.trySend(track)
             true
@@ -250,14 +250,14 @@ class DownloadRepository(
             for (track in tracks) {
                 val key = track.stableKey
                 if (key.isBlank() || !seen.add(key)) continue
+                val existing = _active.value[key]
+                if (existing != null && existing.status != DownloadStatus.FAILED) continue
                 val offline = _downloads.value.firstOrNull { it.track.stableKey == key }
                 if (offline != null) {
                     if (offline.kind == OfflineKind.FULL) continue
                     // Preview entries get upgraded to the full download.
                     detachPreviewLocked(key)?.let { trashDirs += it }
                 }
-                val existing = _active.value[key]
-                if (existing != null && existing.status != DownloadStatus.FAILED) continue
                 _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
                 queue.trySend(track)
                 added++

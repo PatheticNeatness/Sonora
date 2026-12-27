@@ -78,6 +78,7 @@ fun AboutSongSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val strings = LocalStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val offlineList by downloads.downloads.collectAsStateWithLifecycle()
     val offlineEntry = remember(track.stableKey, offlineList) {
@@ -213,7 +214,7 @@ fun AboutSongSheet(
             // Section 1: File & Storage on Device
             AboutSectionCard(
                 icon = Icons.Rounded.Folder,
-                title = "File & Storage",
+                title = strings.fileAndStorage,
             ) {
                 if (offlineEntry != null) {
                     val isLocalTranscoded = offlineEntry.mainPssh == null &&
@@ -226,7 +227,7 @@ fun AboutSongSheet(
                         offlineEntry.mainKeySetId != null -> "Full track (offline)"
                         else -> "Full track (downloaded locally)"
                     }
-                    AboutInfoRow("Status", statusLabel)
+                    AboutInfoRow(strings.statusLabel, statusLabel)
 
                     val sizeBytes = localInfo?.totalBytes ?: offlineEntry.bytes
                     val formattedBytes = formatBytes(sizeBytes)
@@ -236,13 +237,13 @@ fun AboutSongSheet(
                         localInfo?.segmentCount?.takeIf { it > 0 }?.let { add("$it segments") }
                         localInfo?.fileCount?.takeIf { it > 0 }?.let { add("$it files") }
                     }.joinToString(" · ")
-                    AboutInfoRow("Size", "$formattedBytes ($breakdown)")
+                    AboutInfoRow(strings.sizeLabel, "$formattedBytes ($breakdown)")
 
                     val downloadedDate = remember(offlineEntry.downloadedAt) {
                         SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault())
                             .format(Date(offlineEntry.downloadedAt))
                     }
-                    AboutInfoRow("Downloaded", downloadedDate)
+                    AboutInfoRow(strings.downloadedLabel, downloadedDate)
 
                     val licenseText = when {
                         offlineEntry.kind == OfflineKind.PREVIEW -> "Unencrypted preview (.m4a)"
@@ -253,22 +254,22 @@ fun AboutSongSheet(
                         offlineEntry.mainKeySetId != null -> "Widevine offline license saved"
                         else -> "Widevine local HLS (license check on play)"
                     }
-                    AboutInfoRow("Protection", licenseText)
+                    AboutInfoRow(strings.protectionLabel, licenseText)
 
                     val savedExtras = buildList {
-                        if (localInfo?.hasLyricsFile == true || offlineEntry.hasLyrics) add("Lyrics")
-                        if (localInfo?.hasCreditsFile == true) add("Credits")
+                        if (localInfo?.hasLyricsFile == true || offlineEntry.hasLyrics) add(strings.lyricsLabel)
+                        if (localInfo?.hasCreditsFile == true) add(strings.trackCredits)
                     }.joinToString(", ").ifBlank { "Audio only" }
-                    AboutInfoRow("Saved offline", savedExtras)
+                    AboutInfoRow(strings.savedOfflineLabel, savedExtras)
 
                     if (!offlineEntry.note.isNullOrBlank()) {
-                        AboutInfoRow("Note", offlineEntry.note)
+                        AboutInfoRow(strings.noteLabel, offlineEntry.note)
                     }
 
                     val pathToShow = localInfo?.directoryPath ?: offlineEntry.dirName
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Location on device",
+                        text = strings.locationOnDevice,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -289,7 +290,7 @@ fun AboutSongSheet(
                             val mainFileName = offlineEntry.mainFile
                             if (!mainFileName.isNullOrBlank()) {
                                 Text(
-                                    text = "Main file: $mainFileName",
+                                    text = "${strings.mainFileLabel}: $mainFileName",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -311,13 +312,13 @@ fun AboutSongSheet(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (copiedPath) "Copied" else "Copy path")
+                                    Text(if (copiedPath) strings.copied else strings.copyPath)
                                 }
                             }
                         }
                     }
                 } else {
-                    AboutInfoRow("Status", "Not downloaded (streaming only)")
+                    AboutInfoRow(strings.statusLabel, strings.notDownloadedStreamingOnly)
                     Text(
                         text = "Download this song to store the audio, lyrics, and credits locally on your smartphone.",
                         style = MaterialTheme.typography.bodySmall,

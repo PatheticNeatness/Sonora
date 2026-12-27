@@ -61,6 +61,7 @@ fun AddToPlaylistDialog(
     onFeedback: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val strings = LocalStrings.current
     var playlists by remember { mutableStateOf(repo.peekLibrary()?.playlists.orEmpty()) }
     var loading by remember { mutableStateOf(playlists.isEmpty()) }
     var busy by remember { mutableStateOf(false) }
@@ -77,12 +78,12 @@ fun AddToPlaylistDialog(
 
     if (showCreate) {
         PlaylistEditorDialog(
-            title = "New playlist",
+            title = strings.newPlaylist,
             initialName = "",
             initialDescription = "",
             initialCoverUrl = track.artworkUrl,
             hasCustomCover = false,
-            confirmLabel = "Create & add",
+            confirmLabel = strings.createAndAdd,
             onDismiss = { showCreate = false },
             onSubmit = { name, desc, pickedCover, _ ->
                 busy = true
@@ -111,7 +112,7 @@ fun AddToPlaylistDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("Add to playlist") },
+        title = { Text(strings.addToPlaylist) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -128,7 +129,7 @@ fun AddToPlaylistDialog(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Create new playlist")
+                    Text(strings.createNewPlaylist)
                 }
                 if (error != null) {
                     Text(
@@ -145,7 +146,7 @@ fun AddToPlaylistDialog(
                         CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                     }
                     playlists.isEmpty() -> Text(
-                        text = "No library playlists yet. Create one above.",
+                        text = strings.noLibraryPlaylistsHint,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp),
@@ -207,7 +208,7 @@ fun AddToPlaylistDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss, enabled = !busy) { Text("Close") }
+            TextButton(onClick = onDismiss, enabled = !busy) { Text(strings.close) }
         },
     )
 }
@@ -226,6 +227,7 @@ fun PlaylistEditorDialog(
     onDismiss: () -> Unit,
     onSubmit: (name: String, description: String, pickedCover: Uri?, clearCover: Boolean) -> Unit,
 ) {
+    val strings = LocalStrings.current
     var name by remember(initialName) { mutableStateOf(initialName) }
     var description by remember(initialDescription) { mutableStateOf(initialDescription) }
     var pickedCover by remember { mutableStateOf<Uri?>(null) }
@@ -271,7 +273,7 @@ fun PlaylistEditorDialog(
                                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
                         ) {
-                            Text(if (previewUrl != null) "Change cover" else "Choose cover")
+                            Text(if (previewUrl != null) strings.changeCover else strings.pickCover)
                         }
                         if (pickedCover != null || (hasCustomCover && !clearCover)) {
                             TextButton(
@@ -280,7 +282,7 @@ fun PlaylistEditorDialog(
                                     clearCover = true
                                 },
                             ) {
-                                Text("Reset cover")
+                                Text(strings.resetCover)
                             }
                         }
                     }
@@ -293,14 +295,14 @@ fun PlaylistEditorDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Playlist name") },
+                    label = { Text(strings.playlistNameLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("Description (optional)") },
+                    label = { Text(strings.playlistDescriptionLabel) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -315,7 +317,7 @@ fun PlaylistEditorDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         },
     )
 }

@@ -368,6 +368,9 @@ class MusicRepository(
                 val title = rec.attributes.title.stringForDisplay
                     .ifBlank { rec.attributes.title.standard }
                     .ifBlank { rec.attributes.title.short }
+                    .ifBlank { rec.attributes.titleWithoutName.stringForDisplay }
+                    .ifBlank { rec.attributes.titleWithoutName.standard }
+                    .ifBlank { rec.attributes.titleWithoutName.short }
                     .trim()
                 if (title.isBlank()) return@mapNotNull null
                 val items = rec.relationships.contents.data.mapNotNull { resource ->

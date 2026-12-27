@@ -73,7 +73,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import java.util.Locale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -295,8 +297,12 @@ fun SonoraRoot() {
     val activeStorefront = settings.preferredStorefront.takeIf { it.isNotBlank() }
         ?: session?.storefront?.takeIf { it.isNotBlank() }
         ?: "us"
+    val configuration = LocalConfiguration.current
+    val activeLocale = remember(configuration) { configuration.locales[0] ?: Locale.getDefault() }
+    val strings = remember(settings.language, activeLocale) { stringsFor(settings.language, activeLocale) }
 
     SonoraTheme(settings) {
+        CompositionLocalProvider(LocalStrings provides strings) {
         val nowPlayingOpen = showNowPlaying && playbackState.nowPlaying != null
         LaunchedEffect(nowPlayingOpen) {
             if (!nowPlayingOpen) {
@@ -312,10 +318,10 @@ fun SonoraRoot() {
         // Layer tabs, detail, Settings, Now Playing and sign-in instead of replacing them, so the
         // Home/Search scroll position, search results and loaded detail pages survive navigation.
         val tabs = listOf(
-            TabSpec("Home", Icons.Rounded.Home),
-            TabSpec("Search", Icons.Rounded.Search),
-            TabSpec("Library", Icons.Rounded.LibraryMusic),
-            TabSpec("Downloads", Icons.Rounded.Download),
+            TabSpec(strings.tabHome, Icons.Rounded.Home),
+            TabSpec(strings.tabSearch, Icons.Rounded.Search),
+            TabSpec(strings.tabLibrary, Icons.Rounded.LibraryMusic),
+            TabSpec(strings.tabDownloads, Icons.Rounded.Download),
         )
         val safeTab = tab.coerceIn(0, tabs.lastIndex)
         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -567,7 +573,7 @@ fun SonoraRoot() {
                 is UpdateState.Available -> if (dismissedUpdateTag != u.release.tagName) {
                     AlertDialog(
                         onDismissRequest = { dismissedUpdateTag = u.release.tagName },
-                        title = { Text("Update available: v${u.release.version}") },
+                        title = { Text(strings.updateAvailableTitle(u.release.version)) },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (u.release.notes.isNotBlank()) {
@@ -577,7 +583,7 @@ fun SonoraRoot() {
                                     )
                                 } else {
                                     Text(
-                                        text = "A newer version of Sonora is available on GitHub.",
+                                        text = strings.updateAvailableGeneric,
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
                                 }
@@ -588,7 +594,7 @@ fun SonoraRoot() {
                                 Button(onClick = { container.updater.downloadApk(u.release) }) {
                                     val sizeHint = u.release.apkSizeBytes.takeIf { it > 0L }
                                         ?.let { " (${formatBytes(it)})" }.orEmpty()
-                                    Text("Download$sizeHint")
+                                    Text("${strings.download}$sizeHint")
                                 }
                             } else if (u.release.htmlUrl.isNotBlank()) {
                                 Button(onClick = {
@@ -598,13 +604,13 @@ fun SonoraRoot() {
                                     } catch (_: Exception) {
                                     }
                                 }) {
-                                    Text("Open GitHub")
+                                    Text(strings.openGitHub)
                                 }
                             }
                         },
                         dismissButton = {
                             TextButton(onClick = { dismissedUpdateTag = u.release.tagName }) {
-                                Text("Later")
+                                Text(strings.later)
                             }
                         },
                     )
@@ -612,7 +618,7 @@ fun SonoraRoot() {
                 is UpdateState.Downloading -> if (dismissedUpdateTag != u.release.tagName) {
                     AlertDialog(
                         onDismissRequest = { dismissedUpdateTag = u.release.tagName },
-                        title = { Text("Downloading v${u.release.version}") },
+                        title = { Text(strings.downloadingVersionTitle(u.release.version)) },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 LinearProgressIndicator(
@@ -628,7 +634,7 @@ fun SonoraRoot() {
                         },
                         confirmButton = {
                             TextButton(onClick = { dismissedUpdateTag = u.release.tagName }) {
-                                Text("Hide")
+                                Text(strings.hide)
                             }
                         },
                     )
@@ -636,8 +642,8 @@ fun SonoraRoot() {
                 is UpdateState.ReadyToInstall -> if (dismissedUpdateTag != u.release.tagName) {
                     AlertDialog(
                         onDismissRequest = { dismissedUpdateTag = u.release.tagName },
-                        title = { Text("Ready to install v${u.release.version}") },
-                        text = { Text("The update APK has finished downloading.") },
+                        title = { Text(strings.readyToInstallVersion(u.release.version)) },
+                        text = { Text(strings.readyToInstallMessage) },
                         confirmButton = {
                             Button(onClick = {
                                 dismissedUpdateTag = u.release.tagName
@@ -646,18 +652,19 @@ fun SonoraRoot() {
                                 } catch (_: Exception) {
                                 }
                             }) {
-                                Text("Install")
+                                Text(strings.installUpdate)
                             }
                         },
                         dismissButton = {
                             TextButton(onClick = { dismissedUpdateTag = u.release.tagName }) {
-                                Text("Later")
+                                Text(strings.later)
                             }
                         },
                     )
                 }
                 else -> Unit
             }
+        }
         }
     }
 }

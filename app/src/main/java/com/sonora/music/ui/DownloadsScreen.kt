@@ -77,22 +77,23 @@ fun DownloadsScreen(
     var showRemoveAllConfirm by remember { mutableStateOf(false) }
 
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    val strings = LocalStrings.current
 
     if (showRemoveAllConfirm) {
         AlertDialog(
             onDismissRequest = { showRemoveAllConfirm = false },
-            title = { Text("Remove all downloads?") },
+            title = { Text(strings.removeAllDownloadsTitle) },
             text = {
-                Text("Delete all ${saved.size} downloaded song${if (saved.size == 1) "" else "s"} (${formatBytes(totalBytes)}) and their offline lyrics from this device?")
+                Text(strings.removeAllDownloadsConfirmText(saved.size, formatBytes(totalBytes)))
             },
             confirmButton = {
                 Button(onClick = {
                     showRemoveAllConfirm = false
                     downloads.removeAll(saved.map { it.track })
-                }) { Text("Remove all") }
+                }) { Text(strings.removeAll) }
             },
             dismissButton = {
-                TextButton(onClick = { showRemoveAllConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showRemoveAllConfirm = false }) { Text(strings.cancel) }
             },
         )
     }
@@ -113,10 +114,10 @@ fun DownloadsScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Downloads", fontWeight = FontWeight.SemiBold)
+                        Text(strings.tabDownloads, fontWeight = FontWeight.SemiBold)
                         if (saved.isNotEmpty()) {
                             Text(
-                                "${saved.size} saved · ${formatBytes(totalBytes)}",
+                                strings.savedCountSummary(saved.size, formatBytes(totalBytes)),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -127,11 +128,11 @@ fun DownloadsScreen(
                     if (saved.isNotEmpty()) {
                         Box {
                             IconButton(onClick = { showMenu = true }) {
-                                Icon(Icons.Rounded.MoreVert, contentDescription = "Download options")
+                                Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                                 RemoveDownloadMenuItem(
-                                    text = "Remove all downloads",
+                                    text = strings.removeAllDownloads,
                                     showDividerAbove = false,
                                     onClick = {
                                         showMenu = false
@@ -155,14 +156,14 @@ fun DownloadsScreen(
                 item {
                     SignInPromptCard(
                         onSignIn = onSignIn,
-                        title = "Sign in for full offline tracks",
-                        message = "Full Widevine offline tracks need an Apple Music web session. Preview clips can already be saved without signing in.",
+                        title = strings.signInForOfflineTitle,
+                        message = strings.signInForOfflineMessage,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
             }
             if (active.isNotEmpty()) {
-                item { SectionHeader(title = "In progress") }
+                item { SectionHeader(title = strings.inProgress) }
                 items(active, key = { "active-${it.trackKey}" }) { item ->
                     DownloadActiveCard(
                         item = item,
@@ -175,14 +176,14 @@ fun DownloadsScreen(
                 item {
                     EmptyState(
                         icon = Icons.Rounded.Download,
-                        title = "No downloads yet",
-                        message = "Tap the download icon on any song. Sonora tries to save the full Widevine-encrypted stream and offline license; if Apple won't issue one, it saves the preview clip and labels it clearly.",
+                        title = strings.noDownloadsYet,
+                        message = strings.noDownloadsMessage,
                         modifier = Modifier.padding(top = 24.dp),
                     )
                 }
             }
             if (saved.isNotEmpty()) {
-                item { SectionHeader(title = "Saved on this device") }
+                item { SectionHeader(title = strings.savedOnDevice) }
                 itemsIndexed(saved, key = { _, entry -> "saved-${entry.track.stableKey}" }) { index, entry ->
                     val isCurrent = playbackState.nowPlaying?.track?.stableKey == entry.track.stableKey
                     Row(
@@ -217,18 +218,18 @@ fun DownloadsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val qualityTag = entry.quality?.shortTag()?.takeIf { it.isNotBlank() }
-                            val lyricsTag = if (entry.hasLyrics) "Lyrics" else null
+                            val lyricsTag = if (entry.hasLyrics) strings.lyricsLabel else null
                             val isLocalOffline = entry.mainKeySetId != null ||
                                 (entry.mainPssh == null &&
                                     (entry.quality?.transcoded == true ||
                                         entry.mainFile?.endsWith(".flac", ignoreCase = true) == true ||
                                         entry.mainFile?.endsWith(".wav", ignoreCase = true) == true))
-                            val fullLabel = if (isLocalOffline) "Offline audio" else "Downloaded audio"
+                            val fullLabel = if (isLocalOffline) strings.offlineAudio else strings.downloadedAudio
                             Text(
                                 text = if (entry.kind == OfflineKind.FULL) {
                                     listOfNotNull(fullLabel, qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
                                 } else {
-                                    listOfNotNull("Preview clip", qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
+                                    listOfNotNull(strings.previewClip, qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (entry.kind == OfflineKind.FULL) {
@@ -252,14 +253,14 @@ fun DownloadsScreen(
                         }
                         if (entry.kind == OfflineKind.PREVIEW) {
                             IconButton(onClick = { downloads.enqueue(entry.track) }) {
-                                Icon(Icons.Rounded.Download, contentDescription = "Download full song")
+                                Icon(Icons.Rounded.Download, contentDescription = strings.download)
                             }
                         }
                         IconButton(onClick = { playback.playQueue(saved.map { it.track }, index, origin = PlaybackOrigin.DownloadsOrigin) }) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play offline")
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = strings.play)
                         }
                         IconButton(onClick = { downloads.remove(entry.track.stableKey) }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete download")
+                            Icon(Icons.Rounded.Delete, contentDescription = strings.removeDownload)
                         }
                     }
                 }
@@ -274,6 +275,7 @@ private fun DownloadActiveCard(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         shape = RoundedCornerShape(22.dp),
@@ -300,7 +302,7 @@ private fun DownloadActiveCard(
                 }
             }
             when (item.status) {
-                DownloadStatus.QUEUED -> Text("Queued…", style = MaterialTheme.typography.labelMedium)
+                DownloadStatus.QUEUED -> Text("${strings.queued}…", style = MaterialTheme.typography.labelMedium)
                 DownloadStatus.RUNNING -> {
                     val progress = item.progress.coerceIn(0f, 1f)
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
@@ -312,13 +314,13 @@ private fun DownloadActiveCard(
                 }
                 DownloadStatus.FAILED -> {
                     Text(
-                        item.message ?: "Download failed",
+                        item.message ?: strings.downloadFailed,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onRetry) { Text("Retry") }
-                        TextButton(onClick = onDismiss) { Text("Dismiss") }
+                        Button(onClick = onRetry) { Text(strings.retry) }
+                        TextButton(onClick = onDismiss) { Text(strings.dismiss) }
                     }
                 }
             }

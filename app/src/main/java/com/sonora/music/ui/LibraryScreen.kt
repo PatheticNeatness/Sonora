@@ -98,6 +98,7 @@ fun LibraryScreen(
 ) {
     val token = session?.mediaUserToken
     val scope = rememberCoroutineScope()
+    val strings = LocalStrings.current
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val cached = remember(token) { if (token != null) repo.peekLibrary() else null }
     var data by remember(token) { mutableStateOf(cached) }
@@ -322,7 +323,7 @@ fun LibraryScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Your Library", fontWeight = FontWeight.SemiBold)
+                        Text(strings.yourLibrary, fontWeight = FontWeight.SemiBold)
                         if (session != null) {
                             Text(
                                 "Apple Music · ${storefrontName(storefront)}",
@@ -336,7 +337,7 @@ fun LibraryScreen(
                     if (session != null) {
                         Box {
                             IconButton(onClick = { showSortMenu = true }) {
-                                Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort")
+                                Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = strings.sortBy)
                             }
                             DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                                 when (selectedTab) {
@@ -345,12 +346,12 @@ fun LibraryScreen(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    option.label,
+                                                    strings.playlistSortLabel(option),
                                                     fontWeight = if (activeSort) FontWeight.SemiBold else FontWeight.Normal,
                                                 )
                                             },
                                             trailingIcon = if (activeSort) {
-                                                { Icon(Icons.Rounded.Check, contentDescription = "Selected") }
+                                                { Icon(Icons.Rounded.Check, contentDescription = strings.selected) }
                                             } else null,
                                             onClick = {
                                                 showSortMenu = false
@@ -363,12 +364,12 @@ fun LibraryScreen(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    option.label,
+                                                    strings.songSortLabel(option),
                                                     fontWeight = if (activeSort) FontWeight.SemiBold else FontWeight.Normal,
                                                 )
                                             },
                                             trailingIcon = if (activeSort) {
-                                                { Icon(Icons.Rounded.Check, contentDescription = "Selected") }
+                                                { Icon(Icons.Rounded.Check, contentDescription = strings.selected) }
                                             } else null,
                                             onClick = {
                                                 showSortMenu = false
@@ -381,12 +382,12 @@ fun LibraryScreen(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    option.label,
+                                                    strings.albumSortLabel(option),
                                                     fontWeight = if (activeSort) FontWeight.SemiBold else FontWeight.Normal,
                                                 )
                                             },
                                             trailingIcon = if (activeSort) {
-                                                { Icon(Icons.Rounded.Check, contentDescription = "Selected") }
+                                                { Icon(Icons.Rounded.Check, contentDescription = strings.selected) }
                                             } else null,
                                             onClick = {
                                                 showSortMenu = false
@@ -399,18 +400,18 @@ fun LibraryScreen(
                         }
                         if (selectedTab == 0) {
                             IconButton(onClick = { showCreatePlaylist = true }) {
-                                Icon(Icons.Rounded.Add, contentDescription = "New playlist")
+                                Icon(Icons.Rounded.Add, contentDescription = strings.newPlaylist)
                             }
                         }
                         TopSyncAction(
                             syncing = syncing,
                             onSync = { if (!syncing) refreshTick++ },
-                            contentDescription = "Sync library",
+                            contentDescription = strings.syncHome,
                         )
                         if (selectedTab == 1 && uniqueLibrarySongs.isNotEmpty()) {
                             Box {
                                 IconButton(onClick = { showSongsMenu = true }) {
-                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Songs options")
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
                                 }
                                 DropdownMenu(
                                     expanded = showSongsMenu,
@@ -418,24 +419,24 @@ fun LibraryScreen(
                                 ) {
                                     if (!allLibrarySongsDownloaded) {
                                         DropdownMenuItem(
-                                            text = { Text("Download all songs") },
+                                            text = { Text(strings.downloadAllSongs) },
                                             leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                                             onClick = {
                                                 showSongsMenu = false
                                                 val queued = downloads.enqueueAll(uniqueLibrarySongs)
                                                 actionNotice = if (queued > 0) {
-                                                    "Queued $queued song${if (queued == 1) "" else "s"} (with lyrics) for download"
+                                                    "${strings.download}: $queued"
                                                 } else {
-                                                    "All library songs are already downloaded or in progress"
+                                                    strings.downloadedAudio
                                                 }
                                             },
                                         )
                                     }
                                     if (downloadedLibrarySongsCount > 0) {
                                         val removeLabel = if (allLibrarySongsDownloaded) {
-                                            "Remove all downloads"
+                                            strings.removeAllDownloads
                                         } else {
-                                            "Remove all downloads ($downloadedLibrarySongsCount)"
+                                            "${strings.removeAllDownloads} ($downloadedLibrarySongsCount)"
                                         }
                                         RemoveDownloadMenuItem(
                                             text = removeLabel,
@@ -459,13 +460,13 @@ fun LibraryScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     SignInPromptCard(
                         onSignIn = onSignIn,
-                        title = "Your Apple Music library",
-                        message = "Sign in with your Apple ID to see your playlists, saved songs and albums, then stream or download them.",
+                        title = strings.signInForLibraryTitle,
+                        message = strings.signInForLibraryMessage,
                     )
                     EmptyState(
                         icon = Icons.Rounded.LibraryMusic,
-                        title = "Nothing to show yet",
-                        message = "Once signed in, your library appears here.",
+                        title = strings.yourLibrary,
+                        message = strings.signInForLibraryMessage,
                     )
                 }
             }
@@ -476,7 +477,7 @@ fun LibraryScreen(
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                val tabs = listOf("Playlists", "Songs", "Albums")
+                val tabs = listOf(strings.playlists, strings.songs, strings.albums)
                 tabs.forEachIndexed { index, label ->
                     SegmentedButton(
                         selected = selectedTab == index,
@@ -502,7 +503,7 @@ fun LibraryScreen(
             val library = data
             when {
                 loading && library == null -> Box(Modifier.fillMaxSize()) {
-                    AppLoading(label = "Loading your library…", modifier = Modifier.align(Alignment.Center))
+                    AppLoading(label = strings.loadingLibrary, modifier = Modifier.align(Alignment.Center))
                 }
                 error != null && library == null -> Box(Modifier.fillMaxSize()) {
                     ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
@@ -605,6 +606,7 @@ private fun keyedLibraryContent(
     onSync: () -> Unit,
 ) {
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    val strings = LocalStrings.current
     PullToRefreshBox(
         isRefreshing = syncing,
         onRefresh = { if (!syncing) onSync() },
@@ -625,8 +627,8 @@ private fun keyedLibraryContent(
                     item {
                         EmptyState(
                             icon = Icons.Rounded.LibraryMusic,
-                            title = "No library playlists",
-                            message = "Create a playlist with the button at the top right or save one to your Apple Music library.",
+                            title = strings.noPlaylistsYet,
+                            message = strings.noPlaylistsMessage,
                         )
                     }
                 }
@@ -647,7 +649,7 @@ private fun keyedLibraryContent(
                             contentAlignment = Alignment.Center,
                         ) {
                             TextButton(onClick = onRestoreHidden) {
-                                Text("Restore $hiddenCount hidden playlist${if (hiddenCount == 1) "" else "s"}")
+                                Text("${strings.restoreHiddenPlaylists} ($hiddenCount)")
                             }
                         }
                     }
@@ -667,8 +669,8 @@ private fun keyedLibraryContent(
                     item {
                         EmptyState(
                             icon = Icons.Rounded.LibraryMusic,
-                            title = "No saved songs",
-                            message = "Songs added to your library will be listed here.",
+                            title = strings.noLibrarySongsYet,
+                            message = strings.noLibrarySongsMessage,
                         )
                     }
                 }
@@ -709,7 +711,7 @@ private fun keyedLibraryContent(
                                 onDismissRequest = { trackMenuOpen = false },
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("About song") },
+                                    text = { Text(strings.aboutSong) },
                                     leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
                                     onClick = {
                                         trackMenuOpen = false
@@ -724,9 +726,8 @@ private fun keyedLibraryContent(
                                         text = {
                                             Text(
                                                 when (dlState) {
-                                                    TrackDownloadState.FAILED -> "Retry download"
-                                                    TrackDownloadState.OFFLINE_PREVIEW -> "Download full song & lyrics"
-                                                    else -> "Download song & lyrics"
+                                                    TrackDownloadState.FAILED -> strings.retryDownload
+                                                    else -> strings.downloadSongAndLyrics
                                                 },
                                             )
                                         },
@@ -738,7 +739,7 @@ private fun keyedLibraryContent(
                                     )
                                 }
                                 DropdownMenuItem(
-                                    text = { Text("Add to playlist") },
+                                    text = { Text(strings.addToPlaylist) },
                                     leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
                                     onClick = {
                                         trackMenuOpen = false
@@ -747,7 +748,7 @@ private fun keyedLibraryContent(
                                 )
                                 if (isOffline) {
                                     RemoveDownloadMenuItem(
-                                        text = "Remove download",
+                                        text = strings.removeDownload,
                                         onClick = {
                                             trackMenuOpen = false
                                             onRemoveSongDownload(track)
@@ -773,15 +774,15 @@ private fun keyedLibraryContent(
                     item {
                         EmptyState(
                             icon = Icons.Rounded.Album,
-                            title = "No saved albums",
-                            message = "Albums added to your Apple Music library will appear here.",
+                            title = strings.noLibraryAlbumsYet,
+                            message = strings.noLibraryAlbumsMessage,
                         )
                     }
                 }
                 itemsIndexed(data.albums, key = { index, a -> "${a.id}-$index" }) { _, album ->
                     SimpleLibraryRow(
                         title = album.title,
-                        subtitle = listOf(album.artist, album.trackCount.takeIf { it > 0 }?.let { "$it tracks" })
+                        subtitle = listOf(album.artist, album.trackCount.takeIf { it > 0 }?.let { strings.trackCountText(it) })
                             .filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
                         artworkUrl = album.artworkUrl,
                         onClick = { onOpenAlbum(album) },
@@ -801,10 +802,11 @@ private fun LibraryPlaylistRow(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     var menuOpen by remember { mutableStateOf(false) }
     val subtitle = listOf(
         playlist.curator.takeIf { it.isNotBlank() },
-        playlist.trackCount.takeIf { it > 0 }?.let { "$it tracks" },
+        playlist.trackCount.takeIf { it > 0 }?.let { strings.trackCountText(it) },
     ).filterNotNull().joinToString(" · ")
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
@@ -827,11 +829,11 @@ private fun LibraryPlaylistRow(
         }
         Box {
             IconButton(onClick = { menuOpen = true }) {
-                Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist options")
+                Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(
-                    text = { Text("Download entire playlist") },
+                    text = { Text(strings.downloadPlaylist) },
                     leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                     onClick = {
                         menuOpen = false
@@ -839,7 +841,7 @@ private fun LibraryPlaylistRow(
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("Edit playlist & cover") },
+                    text = { Text(strings.editPlaylist) },
                     leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                     onClick = {
                         menuOpen = false
@@ -847,7 +849,7 @@ private fun LibraryPlaylistRow(
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("Remove playlist") },
+                    text = { Text(strings.deletePlaylist) },
                     leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
                     onClick = {
                         menuOpen = false
@@ -855,7 +857,7 @@ private fun LibraryPlaylistRow(
                     },
                 )
                 RemoveDownloadMenuItem(
-                    text = "Remove all downloads",
+                    text = strings.removeAllDownloads,
                     onClick = {
                         menuOpen = false
                         onRemoveDownloads()

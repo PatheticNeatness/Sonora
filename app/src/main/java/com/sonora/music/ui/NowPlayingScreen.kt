@@ -276,6 +276,7 @@ fun NowPlayingScreen(
     val fgPrimary = if (useArtworkBg) Color.White else MaterialTheme.colorScheme.onSurface
     val fgSecondary = if (useArtworkBg) Color.White.copy(alpha = 0.74f) else MaterialTheme.colorScheme.onSurfaceVariant
     val fgSubtle = if (useArtworkBg) Color.White.copy(alpha = 0.62f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+    val strings = LocalStrings.current
 
     if (showAboutSong && now != null) {
         AboutSongSheet(
@@ -300,41 +301,37 @@ fun NowPlayingScreen(
         val q = now.quality
         AlertDialog(
             onDismissRequest = { showQualityDialog = false },
-            title = { Text("Audio Quality") },
+            title = { Text(strings.audioQualityTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QualityDetailRow("Source", now.sourceLabel)
+                    QualityDetailRow(strings.qualitySource, now.sourceLabel)
                     if (q != null && q.hasAnyInfo) {
                         if (q.transcoded) {
-                            QualityDetailRow("Processing", "Transcoded on device")
+                            QualityDetailRow(strings.qualityProcessing, strings.qualityTranscodedOnDevice)
                             if (q.sourceSummary.isNotBlank()) {
-                                QualityDetailRow("Original stream", q.sourceSummary)
+                                QualityDetailRow(strings.qualityOriginalStream, q.sourceSummary)
                             }
                         }
                         if (q.codec.isNotBlank()) {
                             val tier = when {
-                                q.isHiRes -> "${q.codec} (Hi-Res Lossless)"
-                                q.isLossless -> "${q.codec} (Lossless)"
+                                q.isHiRes -> "${q.codec} (${strings.qualityHiResLabel})"
+                                q.isLossless -> "${q.codec} (${strings.qualityLosslessLabel})"
                                 else -> q.codec
                             }
-                            QualityDetailRow("Codec", tier)
+                            QualityDetailRow(strings.qualityCodec, tier)
                         }
-                        if (q.bitrateKbps > 0) QualityDetailRow("Bitrate", "${q.bitrateKbps} kbps")
-                        if (q.sampleRateHz > 0) QualityDetailRow("Sample rate", AudioQualityInfo.formatSampleRate(q.sampleRateHz))
-                        if (q.bitDepth > 0) QualityDetailRow("Bit depth", "${q.bitDepth}-bit")
+                        if (q.bitrateKbps > 0) QualityDetailRow(strings.qualityBitrate, "${q.bitrateKbps} kbps")
+                        if (q.sampleRateHz > 0) QualityDetailRow(strings.qualitySampleRate, AudioQualityInfo.formatSampleRate(q.sampleRateHz))
+                        if (q.bitDepth > 0) QualityDetailRow(strings.qualityBitDepth, "${q.bitDepth}-bit")
                         if (q.channels > 0) {
                             QualityDetailRow(
-                                "Channels",
-                                when (q.channels) {
-                                    1 -> "Mono"
-                                    2 -> "Stereo"
-                                    else -> "${q.channels} channels"
-                                },
+                                strings.qualityChannels,
+                                strings.channelsText(q.channels),
                             )
                         }
                     } else {
                         Text(
-                            "Stream details will appear once audio starts decoding.",
+                            strings.audioQualityPending,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -342,7 +339,7 @@ fun NowPlayingScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showQualityDialog = false }) { Text("Close") }
+                TextButton(onClick = { showQualityDialog = false }) { Text(strings.close) }
             },
         )
     }
@@ -401,7 +398,7 @@ fun NowPlayingScreen(
                                     label = "nowPlayingHeaderTitle",
                                 ) { lyricsOpen ->
                                     Text(
-                                        if (lyricsOpen) "Lyrics" else "Now Playing",
+                                        if (lyricsOpen) strings.lyricsLabel else strings.nowPlaying,
                                         fontWeight = FontWeight.SemiBold,
                                         color = fgPrimary,
                                     )
@@ -444,15 +441,15 @@ fun NowPlayingScreen(
                                         onDismissRequest = { showMenu = false },
                                     ) {
                                         val findLabel = when (val origin = state.origin) {
-                                            is PlaybackOrigin.PlaylistOrigin -> "Find in \"${origin.playlist.title}\""
-                                            is PlaybackOrigin.AlbumOrigin -> "Find in album"
-                                            PlaybackOrigin.LibrarySongsOrigin -> "Find in Library songs"
-                                            is PlaybackOrigin.ChartsOrigin -> "Find in chart"
-                                            PlaybackOrigin.DownloadsOrigin -> "Find in Downloads"
-                                            PlaybackOrigin.None -> "Find in playlist"
+                                            is PlaybackOrigin.PlaylistOrigin -> strings.findInNamedPlaylist(origin.playlist.title)
+                                            is PlaybackOrigin.AlbumOrigin -> strings.findInAlbum
+                                            PlaybackOrigin.LibrarySongsOrigin -> strings.findInLibrarySongs
+                                            is PlaybackOrigin.ChartsOrigin -> strings.findInChart
+                                            PlaybackOrigin.DownloadsOrigin -> strings.findInDownloads
+                                            PlaybackOrigin.None -> strings.findInPlaylist
                                         }
                                         DropdownMenuItem(
-                                            text = { Text(if (findingInPlaylist) "Searching playlists…" else findLabel) },
+                                            text = { Text(if (findingInPlaylist) strings.searchingPlaylists else findLabel) },
                                             leadingIcon = { Icon(Icons.Rounded.FindInPage, contentDescription = null) },
                                             enabled = !findingInPlaylist,
                                             onClick = {
@@ -477,7 +474,7 @@ fun NowPlayingScreen(
                                             },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Add to library") },
+                                            text = { Text(strings.addToLibrary) },
                                             leadingIcon = { Icon(Icons.Rounded.LibraryAdd, contentDescription = null) },
                                             onClick = {
                                                 showMenu = false
@@ -487,13 +484,13 @@ fun NowPlayingScreen(
                                                 }
                                                 scope.launch {
                                                     runCatching { repo.addSongToLibrary(now.track) }
-                                                        .onSuccess { actionFeedback = "Added \"${now.track.title}\" to your library" }
-                                                        .onFailure { actionFeedback = it.message ?: "Could not add song to library." }
+                                                        .onSuccess { actionFeedback = "${strings.addToLibrary}: \"${now.track.title}\"" }
+                                                        .onFailure { actionFeedback = it.message ?: strings.somethingWentWrong }
                                                 }
                                             },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Add to playlist") },
+                                            text = { Text(strings.addToPlaylist) },
                                             leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
                                             onClick = {
                                                 showMenu = false
@@ -508,10 +505,9 @@ fun NowPlayingScreen(
                                         val isOffline = dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW
                                         if (dlState != TrackDownloadState.OFFLINE_FULL) {
                                             val dlLabel = when (dlState) {
-                                                TrackDownloadState.DOWNLOADING, TrackDownloadState.QUEUED -> "Downloading…"
-                                                TrackDownloadState.FAILED -> "Retry download"
-                                                TrackDownloadState.OFFLINE_PREVIEW -> "Download full song & lyrics"
-                                                else -> "Download song & lyrics"
+                                                TrackDownloadState.DOWNLOADING, TrackDownloadState.QUEUED -> strings.downloading
+                                                TrackDownloadState.FAILED -> strings.retryDownload
+                                                else -> strings.downloadSongAndLyrics
                                             }
                                             DropdownMenuItem(
                                                 text = { Text(dlLabel) },
@@ -522,12 +518,12 @@ fun NowPlayingScreen(
                                                 onClick = {
                                                     showMenu = false
                                                     handleTrackDownload(now.track, downloads, offline, activeDownloads)
-                                                    actionFeedback = "Downloading song & lyrics…"
+                                                    actionFeedback = strings.downloading
                                                 },
                                             )
                                         }
                                         DropdownMenuItem(
-                                            text = { Text("About song") },
+                                            text = { Text(strings.aboutSong) },
                                             leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
                                             onClick = {
                                                 showMenu = false
@@ -535,7 +531,7 @@ fun NowPlayingScreen(
                                             },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Audio quality info") },
+                                            text = { Text(strings.audioQualityInfo) },
                                             leadingIcon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
                                             onClick = {
                                                 showMenu = false
@@ -544,11 +540,11 @@ fun NowPlayingScreen(
                                         )
                                         if (isOffline) {
                                             RemoveDownloadMenuItem(
-                                                text = "Remove download",
+                                                text = strings.removeDownload,
                                                 onClick = {
                                                     showMenu = false
                                                     downloads.remove(now.track.stableKey)
-                                                    actionFeedback = "Removed download for \"${now.track.title}\""
+                                                    actionFeedback = "${strings.removeDownload}: \"${now.track.title}\""
                                                 },
                                             )
                                         }
@@ -563,8 +559,8 @@ fun NowPlayingScreen(
                     Box(Modifier.fillMaxSize().padding(padding)) {
                         EmptyState(
                             icon = Icons.Rounded.PlayArrow,
-                            title = "Nothing playing",
-                            message = "Pick a song from Home, Search or your Library to start listening.",
+                            title = strings.nothingPlaying,
+                            message = strings.nothingPlayingMessage,
                             modifier = Modifier.align(Alignment.Center),
                         )
                     }
@@ -727,7 +723,7 @@ fun NowPlayingScreen(
                                                 modifier = Modifier.weight(1f),
                                             )
                                             TextButton(onClick = { playback.dismissNotice() }) {
-                                                Text("Dismiss", color = if (useArtworkBg) Color.White else MaterialTheme.colorScheme.onTertiaryContainer)
+                                                Text(strings.dismiss, color = if (useArtworkBg) Color.White else MaterialTheme.colorScheme.onTertiaryContainer)
                                             }
                                         }
                                     }
@@ -757,7 +753,7 @@ fun NowPlayingScreen(
                                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                                 modifier = Modifier.weight(1f),
                                             )
-                                            TextButton(onClick = { playback.clearError() }) { Text("Dismiss") }
+                                            TextButton(onClick = { playback.clearError() }) { Text(strings.dismiss) }
                                         }
                                     }
                                 }
@@ -840,7 +836,7 @@ fun NowPlayingScreen(
 
                             item {
                                 Text(
-                                    text = "Up next",
+                                    text = strings.upNext,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = fgPrimary,
@@ -875,7 +871,7 @@ fun NowPlayingScreen(
                             } else {
                                 item {
                                     Text(
-                                        text = "End of queue",
+                                        text = strings.endOfQueue,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = fgSecondary,
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -897,6 +893,7 @@ private fun SeekProgressBar(
     style: PlayerProgressBarStyle,
     sliderValue: Float,
     durationMs: Long,
+    isPlaying: Boolean,
     onDragChange: (Float) -> Unit,
     onDragFinished: () -> Unit,
     useArtworkBg: Boolean,
@@ -934,6 +931,12 @@ private fun SeekProgressBar(
         return
     }
 
+    val waveAmplitude by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "wavyAmplitude",
+    )
+
     Box(
         modifier = modifier.height(48.dp),
         contentAlignment = Alignment.Center,
@@ -944,6 +947,7 @@ private fun SeekProgressBar(
                 modifier = Modifier.fillMaxWidth(),
                 color = activeColor,
                 trackColor = trackColor,
+                amplitude = { waveAmplitude },
             )
         } else {
             LinearProgressIndicator(
@@ -1014,6 +1018,7 @@ private fun PlayerTransportSection(
             style = progressBarStyle,
             sliderValue = sliderValue,
             durationMs = durationMs,
+            isPlaying = isPlaying,
             onDragChange = onDragChange,
             onDragFinished = onDragFinished,
             useArtworkBg = useArtworkBg,
@@ -1169,8 +1174,8 @@ private fun PlayerTransportSection(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Icon(Icons.Rounded.Lyrics, contentDescription = "Lyrics", modifier = Modifier.size(13.dp))
-                    Text("Lyrics", style = MaterialTheme.typography.labelSmall)
+                    Icon(Icons.Rounded.Lyrics, contentDescription = LocalStrings.current.lyricsLabel, modifier = Modifier.size(13.dp))
+                    Text(LocalStrings.current.lyricsLabel, style = MaterialTheme.typography.labelSmall)
                 }
             }
             if (quality != null && quality.hasAnyInfo) {
@@ -1359,7 +1364,7 @@ private fun LyricsPanel(
                 },
         ) {
             when {
-                loading -> AppLoading(label = "Loading lyrics…", modifier = Modifier.align(Alignment.Center))
+                loading -> AppLoading(label = LocalStrings.current.loadingLyrics, modifier = Modifier.align(Alignment.Center))
                 lyrics == null || lyrics.lines.isEmpty() -> Column(
                     modifier = Modifier.align(Alignment.Center).padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1372,13 +1377,13 @@ private fun LyricsPanel(
                         modifier = Modifier.size(44.dp),
                     )
                     Text(
-                        text = "No lyrics available",
+                        text = LocalStrings.current.noLyricsAvailable,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = fgPrimary,
                     )
                     Text(
-                        text = "Apple Music and LRCLIB did not return lyrics for this song.",
+                        text = LocalStrings.current.noLyricsMessage,
                         style = MaterialTheme.typography.bodyMedium,
                         color = fgSecondary,
                         textAlign = TextAlign.Center,
@@ -1469,11 +1474,11 @@ private fun LyricsPanel(
                         )
                     }
                     item {
-                        val sourceNote = buildString {
-                            append("Lyrics via ${lyrics.source}")
-                            if (lyrics.isOffline) append(" · Saved offline")
-                            if (lyrics.isSynced) append(" · Tap any line to seek")
-                        }
+                        val sourceNote = LocalStrings.current.lyricsSourceNote(
+                            source = lyrics.source,
+                            isOffline = lyrics.isOffline,
+                            isSynced = lyrics.isSynced,
+                        )
                         Text(
                             text = sourceNote,
                             style = MaterialTheme.typography.labelSmall,

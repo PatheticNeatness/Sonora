@@ -81,12 +81,14 @@ fun HomeScreen(
     onOpenArtist: (Artist) -> Unit,
     onOpenCharts: (String) -> Unit,
 ) {
-    val cached = remember { repo.peekHome() }
-    var data by remember { mutableStateOf(cached) }
-    var loading by remember { mutableStateOf(cached == null) }
-    var syncing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var refreshTick by remember { mutableIntStateOf(0) }
+    val strings = LocalStrings.current
+    val cacheKey = "${session?.mediaUserToken.orEmpty()}:$storefront"
+    val cached = remember(cacheKey) { repo.peekHome() }
+    var data by remember(cacheKey) { mutableStateOf(cached) }
+    var loading by remember(cacheKey) { mutableStateOf(cached == null) }
+    var syncing by remember(cacheKey) { mutableStateOf(false) }
+    var error by remember(cacheKey) { mutableStateOf<String?>(null) }
+    var refreshTick by remember(cacheKey) { mutableIntStateOf(0) }
     var showMenu by remember { mutableStateOf(false) }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val active by downloads.active.collectAsStateWithLifecycle()
@@ -123,9 +125,9 @@ fun HomeScreen(
                         Text("Sonora", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
                             text = if (hasPersonalizedHome) {
-                                "Listen Now · ${storefrontName(storefront)}"
+                                "${strings.listenNow} · ${storefrontName(storefront)}"
                             } else {
-                                "Apple Music charts · ${storefrontName(storefront)}"
+                                "${strings.appleMusicCharts} · ${storefrontName(storefront)}"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -136,11 +138,11 @@ fun HomeScreen(
                     TopSyncAction(
                         syncing = syncing,
                         onSync = { if (!syncing) refreshTick++ },
-                        contentDescription = if (hasPersonalizedHome) "Sync home" else "Sync charts",
+                        contentDescription = if (hasPersonalizedHome) strings.syncHome else strings.syncCharts,
                     )
                     Box {
                         IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
+                            Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
                         }
                         DropdownMenu(
                             expanded = showMenu,
@@ -184,13 +186,13 @@ fun HomeScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Settings",
+                                            text = strings.settings,
                                             style = MaterialTheme.typography.bodyLarge,
                                             fontWeight = FontWeight.Medium,
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
                                         Text(
-                                            text = "Audio, theme & updates",
+                                            text = strings.settingsSubtitle,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -237,13 +239,13 @@ fun HomeScreen(
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Sign in",
+                                                text = strings.signIn,
                                                 style = MaterialTheme.typography.bodyLarge,
                                                 fontWeight = FontWeight.Medium,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                             )
                                             Text(
-                                                text = "Unlock full tracks & library",
+                                                text = strings.signInSubtitle,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -268,7 +270,7 @@ fun HomeScreen(
         val home = data
         when {
             loading && home == null -> Box(Modifier.fillMaxSize().padding(padding)) {
-                AppLoading(label = "Loading Home…", modifier = Modifier.align(Alignment.Center))
+                AppLoading(label = strings.loadingHome, modifier = Modifier.align(Alignment.Center))
             }
             error != null && home == null -> Box(Modifier.fillMaxSize().padding(padding)) {
                 ErrorState(
@@ -344,7 +346,7 @@ fun HomeScreen(
                             )
                         }
                         item {
-                            SectionHeader(title = "Top Songs", onSeeAll = { onOpenCharts("songs") })
+                            SectionHeader(title = strings.topSongs, onSeeAll = { onOpenCharts("songs") })
                         }
                         itemsIndexed(topSongs.drop(1).take(6)) { index, track ->
                             val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
@@ -364,7 +366,7 @@ fun HomeScreen(
                         }
                     }
                     if (home.topAlbums.isNotEmpty()) {
-                        item { SectionHeader(title = "Top Albums", onSeeAll = { onOpenCharts("albums") }) }
+                        item { SectionHeader(title = strings.topAlbums, onSeeAll = { onOpenCharts("albums") }) }
                         item {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -377,7 +379,7 @@ fun HomeScreen(
                         }
                     }
                     if (home.topPlaylists.isNotEmpty()) {
-                        item { SectionHeader(title = "Top Playlists", onSeeAll = { onOpenCharts("playlists") }) }
+                        item { SectionHeader(title = strings.topPlaylists, onSeeAll = { onOpenCharts("playlists") }) }
                         item {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -390,7 +392,7 @@ fun HomeScreen(
                         }
                     }
                     if (signedIn && home.recentlyPlayed.isNotEmpty()) {
-                        item { SectionHeader(title = "Recently Played") }
+                        item { SectionHeader(title = strings.recentlyPlayed) }
                         itemsIndexed(home.recentlyPlayed.take(6), key = { index, track -> "recent-${track.stableKey}-$index" }) { _, track ->
                             val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
                             TrackRow(
@@ -408,7 +410,7 @@ fun HomeScreen(
                         }
                     }
                     if (signedIn && home.libraryPlaylists.isNotEmpty()) {
-                        item { SectionHeader(title = "Your Library") }
+                        item { SectionHeader(title = strings.yourLibrary) }
                         item {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -424,8 +426,8 @@ fun HomeScreen(
                         item {
                             EmptyState(
                                 icon = Icons.Rounded.Album,
-                                title = "No charts yet",
-                                message = "Apple Music returned no charts for this storefront. Try another storefront in Settings.",
+                                title = strings.noChartsYet,
+                                message = strings.noChartsMessage,
                             )
                         }
                     }
@@ -445,6 +447,7 @@ fun HeroSongCard(
     modifier: Modifier = Modifier,
     downloadProgress: Float? = null,
 ) {
+    val strings = LocalStrings.current
     Card(
         modifier = modifier.fillMaxWidth().clickable(onClick = onPlay),
         shape = RoundedCornerShape(32.dp),
@@ -462,7 +465,7 @@ fun HeroSongCard(
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "CHART #1",
+                        text = strings.chartRankOne,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
@@ -488,7 +491,7 @@ fun HeroSongCard(
                 Button(onClick = onPlay, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Play full chart")
+                    Text(strings.playFullChart)
                 }
                 TrackDownloadButton(state = downloadState, onClick = onDownload, progress = downloadProgress)
             }

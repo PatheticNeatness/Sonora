@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -69,6 +70,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,7 +81,9 @@ import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import java.util.Locale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -93,6 +97,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.BuildConfig
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.AppIconOption
+import com.sonora.music.core.AppLanguage
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.PlayerProgressBarStyle
@@ -121,6 +126,11 @@ fun SettingsScreen(
     onSignIn: () -> Unit,
 ) {
     val context = LocalContext.current
+    val strings = LocalStrings.current
+    val configuration = LocalConfiguration.current
+    val systemLanguage = remember(configuration) {
+        resolveAppLanguage(AppLanguage.SYSTEM, configuration.locales[0] ?: Locale.getDefault())
+    }
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val session by sessionStore.session.collectAsStateWithLifecycle()
     val updateState by updater.state.collectAsStateWithLifecycle()
@@ -149,6 +159,7 @@ fun SettingsScreen(
     var confirmSignOut by remember { mutableStateOf(false) }
     var confirmNativeSignOut by remember { mutableStateOf(false) }
     var showStorefrontPicker by remember { mutableStateOf(false) }
+    var showLanguagePicker by remember { mutableStateOf(false) }
     var iconChangedNote by remember { mutableStateOf<String?>(null) }
     var showNativeLogin by remember { mutableStateOf(false) }
     var nativeBusy by remember { mutableStateOf(false) }
@@ -162,7 +173,7 @@ fun SettingsScreen(
     var nativeResending by remember { mutableStateOf(false) }
     var subscriptionChecking by remember { mutableStateOf(false) }
     var subscriptionError by remember { mutableStateOf(false) }
-    var subscriptionRefreshTick by remember { mutableStateOf(0) }
+    var subscriptionRefreshTick by remember { mutableIntStateOf(0) }
 
     // Refresh the Apple Music subscription state whenever Settings opens or the account changes.
     // Apple exposes this on /v1/me/account?meta=subscription as meta.subscription.active.
@@ -194,18 +205,68 @@ fun SettingsScreen(
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
-            title = { Text("Sign out of Apple Music?") },
+            title = { Text(strings.signOutConfirmTitle) },
             text = {
-                Text("This removes the saved web session and scraped developer token from this device. Downloads and preferences stay.")
+                Text(strings.signOutConfirmMessage)
             },
             confirmButton = {
                 Button(onClick = {
                     confirmSignOut = false
                     sessionStore.clear()
-                }) { Text("Sign out") }
+                }) { Text(strings.signOut) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmSignOut = false }) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    if (showLanguagePicker) {
+        AlertDialog(
+            onDismissRequest = { showLanguagePicker = false },
+            title = { Text(strings.chooseLanguage) },
+            text = {
+                Column {
+                    AppLanguage.entries.forEach { lang ->
+                        val selected = settings.language == lang
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    prefs.setLanguage(lang)
+                                    showLanguagePicker = false
+                                }
+                                .padding(horizontal = 4.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (lang == AppLanguage.SYSTEM) strings.languageSystemDefault else lang.nativeName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (lang == AppLanguage.SYSTEM) {
+                                    Text(
+                                        text = systemLanguage.nativeName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (selected) {
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = strings.selected,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguagePicker = false }) { Text(strings.close) }
             },
         )
     }
@@ -213,7 +274,7 @@ fun SettingsScreen(
     if (showStorefrontPicker) {
         AlertDialog(
             onDismissRequest = { showStorefrontPicker = false },
-            title = { Text("Choose storefront") },
+            title = { Text(strings.chooseStorefront) },
             text = {
                 LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
                     items(STOREFRONTS, key = { it.first }) { (code, name) ->
@@ -244,7 +305,7 @@ fun SettingsScreen(
                             if (selected) {
                                 Icon(
                                     Icons.Rounded.Check,
-                                    contentDescription = "Selected",
+                                    contentDescription = strings.selected,
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
@@ -253,7 +314,7 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showStorefrontPicker = false }) { Text("Close") }
+                TextButton(onClick = { showStorefrontPicker = false }) { Text(strings.close) }
             },
         )
     }
@@ -499,10 +560,10 @@ fun SettingsScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text("Settings", fontWeight = FontWeight.SemiBold) },
+                title = { Text(strings.settings, fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
                     }
                 },
             )
@@ -514,7 +575,7 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // ── Account ──────────────────────────────────────────────
-            item { SettingsSectionLabel("Account") }
+            item { SettingsSectionLabel(strings.sectionAccount) }
             item {
                 SettingsGroupCard {
                     val currentSession = session
@@ -531,13 +592,13 @@ fun SettingsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (currentSession == null) "Apple Music" else "Signed in",
+                                text = if (currentSession == null) "Apple Music" else strings.signedIn,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
                                 text = if (currentSession == null) {
-                                    "Sign in to unlock full tracks, library & downloads"
+                                    strings.signInAccountPrompt
                                 } else {
                                     "${storefrontName(currentSession.storefront)} (${currentSession.storefront.uppercase()})"
                                 },
@@ -546,9 +607,9 @@ fun SettingsScreen(
                             )
                         }
                         if (currentSession == null) {
-                            Button(onClick = onSignIn) { Text("Sign in") }
+                            Button(onClick = onSignIn) { Text(strings.signIn) }
                         } else {
-                            OutlinedButton(onClick = { confirmSignOut = true }) { Text("Sign out") }
+                            OutlinedButton(onClick = { confirmSignOut = true }) { Text(strings.signOut) }
                         }
                     }
                     if (currentSession != null) {
@@ -560,11 +621,11 @@ fun SettingsScreen(
                             onRetry = { subscriptionRefreshTick++ },
                         )
                         KeyValueRow(
-                            label = "Catalog playback",
-                            value = if (currentSession.canPlayCatalog) "Full tracks" else "Preview clips only",
+                            label = strings.catalogPlayback,
+                            value = if (currentSession.canPlayCatalog) strings.fullTracks else strings.previewClipsOnly,
                         )
                         KeyValueRow(
-                            label = "Session saved",
+                            label = strings.sessionSaved,
                             value = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
                                 .format(java.util.Date(currentSession.savedAt)),
                         )
@@ -630,11 +691,11 @@ fun SettingsScreen(
             }
 
             // ── Audio & Playback ─────────────────────────────────────
-            item { SettingsSectionLabel("Audio & Playback") }
+            item { SettingsSectionLabel(strings.sectionAudioPlayback) }
             item {
                 SettingsGroupCard {
                     QualitySelectorBlock(
-                        title = "Streaming quality",
+                        title = strings.streamingQuality,
                         selected = effectiveStreaming,
                         losslessPlayable = losslessPlayable,
                         nativeFairPlaySignedIn = nativeFairPlaySignedIn,
@@ -645,7 +706,7 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     QualitySelectorBlock(
-                        title = "Download quality",
+                        title = strings.downloadQuality,
                         selected = effectiveDownload,
                         losslessPlayable = losslessPlayable,
                         nativeFairPlaySignedIn = nativeFairPlaySignedIn,
@@ -656,8 +717,8 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SettingsSwitchRow(
-                        title = "Show downloaded quality on songs",
-                        subtitle = "Display a compact quality tag (e.g. AAC 256k, FLAC) next to the offline icon",
+                        title = strings.showDownloadQualityBadgeTitle,
+                        subtitle = strings.showDownloadQualityBadgeSubtitle,
                         checked = settings.showDownloadQualityBadge,
                         onCheckedChange = { prefs.setShowDownloadQualityBadge(it) },
                     )
@@ -698,15 +759,44 @@ fun SettingsScreen(
             }
 
             // ── Appearance & Now Playing ─────────────────────────────
-            item { SettingsSectionLabel("Appearance & Player") }
+            item { SettingsSectionLabel(strings.sectionAppearancePlayer) }
             item {
                 SettingsGroupCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showLanguagePicker = true }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.language, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = strings.languageDisplayName(settings.language, systemLanguage),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = strings.chooseLanguage,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Theme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(strings.theme, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         val modes = ThemeMode.entries
@@ -717,11 +807,7 @@ fun SettingsScreen(
                                 shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
                             ) {
                                 Text(
-                                    when (mode) {
-                                        ThemeMode.SYSTEM -> "System"
-                                        ThemeMode.LIGHT -> "Light"
-                                        ThemeMode.DARK -> "Dark"
-                                    },
+                                    strings.themeLabel(mode),
                                     maxLines = 1,
                                 )
                             }
@@ -731,11 +817,11 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                     SettingsSwitchRow(
-                        title = "Dynamic color",
+                        title = strings.dynamicColor,
                         subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            "Adapt app colors to your wallpaper"
+                            strings.dynamicColorSubtitle
                         } else {
-                            "Requires Android 12 or newer"
+                            strings.dynamicColorUnsupported
                         },
                         checked = settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
                         enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
@@ -745,15 +831,15 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                     SettingsSwitchRow(
-                        title = "Artwork-matched player background",
-                        subtitle = "Tint the fullscreen player with colors from the song cover",
+                        title = strings.artworkBgTitle,
+                        subtitle = strings.artworkBgSubtitle,
                         checked = settings.nowPlayingArtworkBackground,
                         onCheckedChange = { prefs.setNowPlayingArtworkBackground(it) },
                     )
 
                     SettingsSwitchRow(
-                        title = "Animate player background",
-                        subtitle = "Slowly transform and blend across the song cover's colors",
+                        title = strings.animateBgTitle,
+                        subtitle = strings.animateBgSubtitle,
                         checked = settings.nowPlayingArtworkBackground && settings.nowPlayingAnimateBackground,
                         enabled = settings.nowPlayingArtworkBackground,
                         onCheckedChange = { prefs.setNowPlayingAnimateBackground(it) },
@@ -768,12 +854,12 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                "Player progress bar",
+                                strings.progressBarTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = settings.nowPlayingProgressBarStyle.label,
+                                text = strings.progressBarStyleLabel(settings.nowPlayingProgressBarStyle),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -786,12 +872,12 @@ fun SettingsScreen(
                                     onClick = { prefs.setNowPlayingProgressBarStyle(style) },
                                     shape = SegmentedButtonDefaults.itemShape(index = index, count = styles.size),
                                 ) {
-                                    Text(style.label, maxLines = 1)
+                                    Text(strings.progressBarStyleLabel(style), maxLines = 1)
                                 }
                             }
                         }
                         Text(
-                            "Choose the seek bar style in the fullscreen player, including Material 3 Expressive linear and wavy progress.",
+                            strings.progressBarSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -805,7 +891,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("App icon", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(strings.appIcon, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
                                 text = "${settings.appIcon.label} · ${settings.appIcon.styleTag}",
                                 style = MaterialTheme.typography.labelSmall,
@@ -840,7 +926,7 @@ fun SettingsScreen(
             }
 
             // ── Catalog ──────────────────────────────────────────────
-            item { SettingsSectionLabel("Catalog") }
+            item { SettingsSectionLabel(strings.sectionCatalog) }
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -857,9 +943,9 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Storefront", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text(strings.storefront, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                             Text(
-                                "${storefrontName(activeStorefront)} (${activeStorefront.uppercase()}) · Charts & catalog region",
+                                "${storefrontName(activeStorefront)} (${activeStorefront.uppercase()}) · ${strings.storefrontRegionHint}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -868,7 +954,7 @@ fun SettingsScreen(
                         }
                         Icon(
                             Icons.Rounded.ChevronRight,
-                            contentDescription = "Change storefront",
+                            contentDescription = strings.chooseStorefront,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -876,7 +962,7 @@ fun SettingsScreen(
             }
 
             // ── Updates & About ──────────────────────────────────────
-            item { SettingsSectionLabel("Updates & About") }
+            item { SettingsSectionLabel(strings.sectionUpdatesAbout) }
             item {
                 SettingsGroupCard {
                     Row(
@@ -898,8 +984,8 @@ fun SettingsScreen(
                     }
 
                     SettingsSwitchRow(
-                        title = "Check for updates on startup",
-                        subtitle = "Automatically check GitHub Releases when Sonora opens",
+                        title = strings.checkUpdatesStartupTitle,
+                        subtitle = strings.checkUpdatesStartupSubtitle,
                         checked = settings.checkUpdatesOnStartup,
                         onCheckedChange = { prefs.setCheckUpdatesOnStartup(it) },
                     )
@@ -907,11 +993,11 @@ fun SettingsScreen(
                     when (val state = updateState) {
                         UpdateState.Idle -> {
                             OutlinedButton(onClick = { updater.checkForUpdates(manual = true) }) {
-                                Text("Check for updates")
+                                Text(strings.checkForUpdates)
                             }
                         }
                         UpdateState.Checking -> {
-                            InlineLoading(label = "Checking GitHub Releases…")
+                            InlineLoading(label = strings.checkingReleases)
                         }
                         is UpdateState.UpToDate -> {
                             Row(
@@ -920,18 +1006,18 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    "Up to date (v${state.currentVersion})",
+                                    strings.upToDateText(state.currentVersion),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                                 TextButton(onClick = { updater.checkForUpdates(manual = true) }) {
-                                    Text("Check again")
+                                    Text(strings.checkAgain)
                                 }
                             }
                         }
                         is UpdateState.Available -> {
                             Text(
-                                "Update available: ${state.release.title} (v${state.release.version})",
+                                "${strings.updateAvailableTitle(state.release.version)} (${state.release.title})",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -948,7 +1034,7 @@ fun SettingsScreen(
                                     Button(onClick = { updater.downloadApk(state.release) }) {
                                         val sizeHint = state.release.apkSizeBytes.takeIf { it > 0L }
                                             ?.let { " (${formatBytes(it)})" }.orEmpty()
-                                        Text("Download APK$sizeHint")
+                                        Text("${strings.download} APK$sizeHint")
                                     }
                                 }
                                 if (state.release.htmlUrl.isNotBlank()) {
@@ -958,14 +1044,14 @@ fun SettingsScreen(
                                         } catch (_: Exception) {
                                         }
                                     }) {
-                                        Text("View on GitHub")
+                                        Text(strings.viewOnGitHub)
                                     }
                                 }
                             }
                         }
                         is UpdateState.Downloading -> {
                             Text(
-                                "Downloading ${state.release.tagName}… ${(state.progress * 100).toInt()}%",
+                                "${strings.downloadingVersionTitle(state.release.version)}… ${(state.progress * 100).toInt()}%",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             LinearProgressIndicator(
@@ -975,7 +1061,7 @@ fun SettingsScreen(
                         }
                         is UpdateState.ReadyToInstall -> {
                             Text(
-                                "Downloaded ${state.release.tagName}. Ready to install.",
+                                "${strings.readyToInstallVersion(state.release.version)}.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -985,7 +1071,7 @@ fun SettingsScreen(
                                 } catch (_: Exception) {
                                 }
                             }) {
-                                Text("Install update")
+                                Text(strings.installUpdate)
                             }
                         }
                         is UpdateState.Error -> {
@@ -996,7 +1082,7 @@ fun SettingsScreen(
                             )
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { updater.checkForUpdates(manual = true) }) {
-                                    Text("Retry")
+                                    Text(strings.retry)
                                 }
                                 updater.releasesPageUrl?.let { url ->
                                     TextButton(onClick = {
@@ -1005,7 +1091,7 @@ fun SettingsScreen(
                                         } catch (_: Exception) {
                                         }
                                     }) {
-                                        Text("Open GitHub")
+                                        Text(strings.openGitHub)
                                     }
                                 }
                             }
@@ -1025,7 +1111,7 @@ fun SettingsScreen(
                             modifier = Modifier.size(18.dp).padding(top = 2.dp),
                         )
                         Text(
-                            "Native Material 3 Expressive player for Apple Music. Web sign-in stays on Apple's page and sessions are encrypted with Android Keystore. Not affiliated with Apple Inc.",
+                            strings.aboutFooter,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1048,6 +1134,7 @@ private fun QualitySelectorBlock(
     bestSupported: AudioQuality,
     onSelect: (AudioQuality) -> Unit,
 ) {
+    val strings = LocalStrings.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1116,8 +1203,9 @@ private fun QualitySelectorBlock(
                         else -> null
                     },
                     label = {
+                        val label = strings.audioQualityLabel(quality)
                         Text(
-                            if (isBest) "${quality.label} · Best" else quality.label,
+                            if (isBest) "$label · ${strings.bestTag}" else label,
                             maxLines = 1,
                         )
                     },
@@ -1126,9 +1214,9 @@ private fun QualitySelectorBlock(
         }
         Text(
             text = if (selected.wantsLossless && transcodesLossless) {
-                "${selected.detail} · Transcoded on device from ALAC to $transcodeOutput"
+                "${strings.audioQualityDetail(selected)} · ${strings.qualityTranscodedOnDevice} → $transcodeOutput"
             } else {
-                selected.detail
+                strings.audioQualityDetail(selected)
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1280,15 +1368,16 @@ private fun SubscriptionStatusRow(
     failed: Boolean,
     onRetry: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     val normalized = subscriptionType.lowercase()
     val hasKnownStatus = normalized.isNotBlank()
     val active = normalized == "active"
     val inactive = normalized == "inactive"
     val label = when {
-        hasKnownStatus -> subscriptionLabel(normalized)
-        checking -> "Checking…"
-        failed -> "Unavailable"
-        else -> "Not reported"
+        hasKnownStatus -> strings.subscriptionLabel(normalized)
+        checking -> strings.subChecking
+        failed -> strings.subUnavailable
+        else -> strings.subNotReported
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1296,7 +1385,7 @@ private fun SubscriptionStatusRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "Subscription",
+            strings.subscription,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1332,7 +1421,7 @@ private fun SubscriptionStatusRow(
                     onClick = onRetry,
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                 ) {
-                    Text("Retry")
+                    Text(strings.retry)
                 }
             }
         }
