@@ -36,8 +36,10 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -84,7 +86,7 @@ import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.ThemeMode
 import com.sonora.music.core.formatBytes
 import com.sonora.music.data.MusicRepository
-import com.sonora.music.playback.AppleHlsResolver
+import com.sonora.music.transcode.TranscodeCapabilities
 import com.sonora.music.update.UpdateChecker
 import com.sonora.music.update.UpdateState
 
@@ -102,15 +104,18 @@ fun SettingsScreen(
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val session by sessionStore.session.collectAsStateWithLifecycle()
     val updateState by updater.state.collectAsStateWithLifecycle()
-    val alacSupported = remember { AppleHlsResolver.hasDeviceAlacDecoder() }
+    val caps = remember { TranscodeCapabilities.current() }
+    val losslessPlayable = caps.losslessPlayable
+    val transcodesLossless = !caps.nativeAlacDecoder && caps.supportsLosslessTranscode
+    val transcodeOutput = caps.preferredOutput?.label ?: "FLAC"
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val activeStorefront = settings.preferredStorefront.takeIf { it.isNotBlank() }
         ?: session?.storefront?.takeIf { it.isNotBlank() }
         ?: "us"
 
-    val effectiveStreaming = settings.streamingQuality.effectiveForDevice(alacSupported)
-    val effectiveDownload = settings.downloadQuality.effectiveForDevice(alacSupported)
-    val bestSupported = AudioQuality.bestSupported(alacSupported)
+    val effectiveStreaming = settings.streamingQuality.effectiveForDevice(losslessPlayable)
+    val effectiveDownload = settings.downloadQuality.effectiveForDevice(losslessPlayable)
+    val bestSupported = AudioQuality.bestSupported(losslessPlayable)
 
     var confirmSignOut by remember { mutableStateOf(false) }
     var showStorefrontPicker by remember { mutableStateOf(false) }
@@ -261,7 +266,9 @@ fun SettingsScreen(
                     QualitySelectorBlock(
                         title = "Streaming quality",
                         selected = effectiveStreaming,
-                        alacSupported = alacSupported,
+                        losslessPlayable = losslessPlayable,
+                        transcodesLossless = transcodesLossless,
+                        transcodeOutput = transcodeOutput,
                         bestSupported = bestSupported,
                         onSelect = { prefs.setStreamingQuality(it) },
                     )
@@ -269,24 +276,32 @@ fun SettingsScreen(
                     QualitySelectorBlock(
                         title = "Download quality",
                         selected = effectiveDownload,
-                        alacSupported = alacSupported,
+                        losslessPlayable = losslessPlayable,
+                        transcodesLossless = transcodesLossless,
+                        transcodeOutput = transcodeOutput,
                         bestSupported = bestSupported,
                         onSelect = { prefs.setDownloadQuality(it) },
                     )
-                    if (!alacSupported) {
+                    if (!losslessPlayable || transcodesLossless) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         Row(
                             verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.Memory,
+                                if (transcodesLossless) Icons.Rounded.SyncAlt else Icons.Rounded.Memory,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp).padding(top = 2.dp),
                             )
                             Text(
-                                text = "Grayed-out options require a device hardware/platform ALAC decoder for Widevine DRM. Highest supported on this device: ${bestSupported.label} (${bestSupported.shortLabel}).",
+                                text = when {
+                                    transcodesLossless ->
+                                        "Lossless options are transcoded on this device: Apple's Widevine ALAC stream is decrypted and converted to $transcodeOutput (shown as \"Transcoded\" next to the quality indicator while playing and in downloads)."
+                                    !losslessPlayable ->
+                                        "Lossless playback is unavailable on this device. Highest supported: ${bestSupported.label} (${bestSupported.shortLabel})."
+                                    else -> ""
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -601,7 +616,9 @@ fun SettingsScreen(
 private fun QualitySelectorBlock(
     title: String,
     selected: AudioQuality,
-    alacSupported: Boolean,
+    losslessPlayable: Boolean,
+    transcodesLossless: Boolean,
+    transcodeOutput: String,
     bestSupported: AudioQuality,
     onSelect: (AudioQuality) -> Unit,
 ) {
@@ -640,21 +657,34 @@ private fun QualitySelectorBlock(
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             AudioQuality.entries.forEach { quality ->
-                val hardwareUnsupported = quality.wantsLossless && !alacSupported
-                val isBest = quality == bestSupported && !alacSupported
+                val supported = !quality.wantsLossless || losslessPlayable
+                val isTranscodedTier = quality.wantsLossless && transcodesLossless
+                val isBest = quality == bestSupported
                 FilterChip(
                     selected = selected == quality,
-                    enabled = !hardwareUnsupported,
+                    enabled = supported,
                     onClick = { onSelect(quality) },
-                    leadingIcon = if (hardwareUnsupported) {
-                        {
-                            Icon(
-                                Icons.Rounded.Memory,
-                                contentDescription = "Requires hardware ALAC decoder",
-                                modifier = Modifier.size(15.dp),
-                            )
+                    leadingIcon = when {
+                        !supported -> {
+                            {
+                                Icon(
+                                    Icons.Rounded.Lock,
+                                    contentDescription = "Unavailable on this device",
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
                         }
-                    } else null,
+                        isTranscodedTier -> {
+                            {
+                                Icon(
+                                    Icons.Rounded.SyncAlt,
+                                    contentDescription = "Transcoded on device",
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                        else -> null
+                    },
                     label = {
                         Text(
                             if (isBest) "${quality.label} · Best" else quality.label,
@@ -665,7 +695,11 @@ private fun QualitySelectorBlock(
             }
         }
         Text(
-            text = selected.detail,
+            text = if (selected.wantsLossless && transcodesLossless) {
+                "${selected.detail} · Transcoded on device from ALAC to $transcodeOutput"
+            } else {
+                selected.detail
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

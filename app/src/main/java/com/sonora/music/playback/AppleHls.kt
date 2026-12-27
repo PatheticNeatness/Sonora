@@ -4,9 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import com.sonora.music.api.AppleMusicApi
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
@@ -14,11 +12,19 @@ import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.Track
+import com.sonora.music.transcode.EncryptedPart
+import com.sonora.music.transcode.LosslessOutputFormat
+import com.sonora.music.transcode.LosslessTranscoder
+import com.sonora.music.transcode.TranscodeCapabilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.URI
 import java.util.Base64
@@ -72,6 +78,15 @@ data class OfflinePrepared(
     val bytes: Long,
     val quality: AudioQualityInfo = AudioQualityInfo(),
     val fallbackNote: String? = null,
+    /** Unpatched init segment (its tenc boxes still carry Apple's zero KIDs). */
+    val rawInitFile: File? = null,
+)
+
+/** A lossless file produced on-device by transcoding Apple's Widevine ALAC stream. */
+data class TranscodedAudio(
+    val file: File,
+    val quality: AudioQualityInfo,
+    val fallbackNote: String? = null,
 )
 
 class FullPlaybackUnavailable(message: String) : Exception(message)
@@ -92,7 +107,9 @@ class AppleHlsResolver(
     private val http: OkHttpClient,
     private val sessionStore: SessionStore,
     private val prefs: AppPrefs,
+    private val authManager: AppleAuthManager,
 ) {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
     private data class VariantResult(
         val playlistUrl: String,
         val playlistBody: String,
@@ -149,6 +166,236 @@ class AppleHlsResolver(
     ): OfflinePrepared = withContext(Dispatchers.IO) {
         val requested = qualityOverride ?: prefs.settings.value.downloadQuality
         val variant = resolveVariant(track, requested) ?: throw FullPlaybackUnavailable("No Widevine HLS asset")
+        downloadVariant(variant, workDir, onProgress)
+    }
+
+    /**
+     * Downloads and transcodes Apple's Widevine ALAC stream into app storage for offline playback.
+     * The HLS downloads live in a cache work directory; only the final FLAC/WAV lands in [outDir].
+     */
+    suspend fun downloadAndTranscode(
+        track: Track,
+        outDir: File,
+        quality: AudioQuality,
+        onProgress: (Float, String) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): TranscodedAudio = withContext(Dispatchers.IO) {
+        val variant = resolveVariant(track, quality)
+            ?: throw FullPlaybackUnavailable("No Widevine HLS asset")
+        if (!variant.quality.isLossless) {
+            throw IOException("Apple did not return a Widevine lossless stream")
+        }
+        val workDir = File(
+            context.cacheDir,
+            "transcode_work/${track.stableKey.safeName()}_${System.currentTimeMillis()}",
+        ).apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val prepared = downloadVariant(variant, workDir) { fraction, _ ->
+                onProgress(fraction * 0.35f, "Downloading ALAC segments")
+            }
+            outDir.mkdirs()
+            transcodePrepared(
+                track = track,
+                prepared = prepared,
+                workDir = workDir,
+                outDir = outDir,
+                outBaseName = "audio",
+                progressFrom = 0.35f,
+                progressTo = 1f,
+                onProgress = onProgress,
+                isCancelled = isCancelled,
+            )
+        } finally {
+            runCatching { workDir.deleteRecursively() }
+        }
+    }
+
+    /** Returns a previously transcoded online copy for this track + quality tier, if cached. */
+    suspend fun cachedTranscoded(track: Track, quality: AudioQuality): TranscodedAudio? = withContext(Dispatchers.IO) {
+        val dir = transcodedCacheDir()
+        val metaFile = File(dir, "${transcodeCacheKey(track, quality)}.json")
+        if (!metaFile.exists()) return@withContext null
+        val meta = runCatching { json.decodeFromString<TranscodeCacheMeta>(metaFile.readText()) }.getOrNull()
+            ?: return@withContext null
+        val audio = File(dir, meta.file)
+        if (!audio.exists() || audio.length() <= 0L) return@withContext null
+        val now = System.currentTimeMillis()
+        audio.setLastModified(now)
+        metaFile.setLastModified(now)
+        TranscodedAudio(audio, meta.quality, meta.fallbackNote)
+    }
+
+    /**
+     * Resolves, downloads and transcodes the requested lossless variant on demand for streaming.
+     * Returns null when Apple's master playlist has no Widevine ALAC variant for [quality] so the
+     * caller can fall back to the normal AAC stream.
+     */
+    suspend fun transcodeOnline(
+        track: Track,
+        quality: AudioQuality,
+        onProgress: (Float, String) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): TranscodedAudio? = withContext(Dispatchers.IO) {
+        val variant = resolveVariant(track, quality) ?: return@withContext null
+        if (!variant.quality.isLossless) return@withContext null
+        val cacheDir = transcodedCacheDir()
+        val key = transcodeCacheKey(track, quality)
+        val workDir = File(
+            context.cacheDir,
+            "transcode_work/${key}_${System.currentTimeMillis()}",
+        ).apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val prepared = downloadVariant(variant, workDir) { fraction, _ ->
+                onProgress(fraction * 0.30f, "Downloading lossless…")
+            }
+            if (!prepared.quality.isLossless) return@withContext null
+            val staging = File(workDir, "out").apply { mkdirs() }
+            val result = transcodePrepared(
+                track = track,
+                prepared = prepared,
+                workDir = workDir,
+                outDir = staging,
+                outBaseName = "audio",
+                progressFrom = 0.30f,
+                progressTo = 1f,
+                onProgress = onProgress,
+                isCancelled = isCancelled,
+            )
+            clearTranscodeCacheKey(key)
+            val finalFile = File(cacheDir, "$key.${result.file.extension}")
+            if (!result.file.renameTo(finalFile)) {
+                result.file.copyTo(finalFile, overwrite = true)
+            }
+            val meta = TranscodeCacheMeta(finalFile.name, result.quality, result.fallbackNote)
+            runCatching { File(cacheDir, "$key.json").writeText(json.encodeToString(meta)) }
+            pruneTranscodeCache(cacheDir)
+            TranscodedAudio(finalFile, result.quality, result.fallbackNote)
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            throw error
+        } finally {
+            runCatching { workDir.deleteRecursively() }
+        }
+    }
+
+    private suspend fun transcodePrepared(
+        track: Track,
+        prepared: OfflinePrepared,
+        workDir: File,
+        outDir: File,
+        outBaseName: String,
+        progressFrom: Float,
+        progressTo: Float,
+        onProgress: (Float, String) -> Unit,
+        isCancelled: () -> Boolean,
+    ): TranscodedAudio = withContext(Dispatchers.IO) {
+        val adamId = track.playableCatalogId ?: throw IOException("Not a catalog track")
+        val parts = buildEncryptedParts(prepared, workDir)
+        val transcoder = LosslessTranscoder(sessionStore, authManager, http)
+        val result = transcoder.transcode(
+            adamId = adamId,
+            isLibrary = track.isLibrary,
+            sourceQuality = prepared.quality,
+            parts = parts,
+            outDir = outDir,
+            outBaseName = outBaseName,
+            preferredOutput = TranscodeCapabilities.current().preferredOutput,
+            onProgress = { fraction, stage ->
+                val mapped = progressFrom + (progressTo - progressFrom) * fraction.coerceIn(0f, 1f)
+                onProgress(mapped, stage)
+            },
+            isCancelled = isCancelled,
+        )
+        parts.forEach { runCatching { it.file.delete() } }
+        TranscodedAudio(result.file, result.quality, prepared.fallbackNote)
+    }
+
+    private fun buildEncryptedParts(prepared: OfflinePrepared, workDir: File): List<EncryptedPart> {
+        val rawInit = prepared.rawInitFile?.takeIf { it.exists() }?.readBytes()
+            ?: throw IOException("Downloaded HLS init segment is missing")
+        val mainKid = widevineKeyId(prepared.mainPssh)
+            ?: throw IOException("Widevine PSSH has no key ID")
+        val introKid = prepared.introPssh?.let { widevineKeyId(it) }
+        val parts = mutableListOf<EncryptedPart>()
+
+        fun addPart(playlistFile: File?, pssh: String?, kid: ByteArray?, name: String) {
+            if (playlistFile == null || pssh == null || kid == null) return
+            val segments = runCatching { playlistFile.readLines() }.getOrNull().orEmpty()
+                .map { it.trim() }
+                .filter { it.isNotBlank() && !it.startsWith("#") }
+            if (segments.isEmpty()) return
+            val out = File(workDir, name)
+            FileOutputStream(out).use { fos ->
+                // Every tenc box in this per-part init gets the key ID this part's license uses.
+                fos.write(patchInitSegmentKids(rawInit, listOf(kid)))
+                for (segment in segments) {
+                    val segFile = File(workDir, segment)
+                    if (!segFile.exists()) throw IOException("Missing downloaded segment $segment")
+                    segFile.inputStream().use { it.copyTo(fos, 256 * 1024) }
+                }
+            }
+            parts += EncryptedPart(out, pssh)
+        }
+
+        addPart(prepared.introFile, prepared.introPssh, introKid, "part_intro.mp4")
+        addPart(prepared.mainFile, prepared.mainPssh, mainKid, "part_main.mp4")
+        if (parts.isEmpty()) throw IOException("No HLS media segments were downloaded")
+        return parts
+    }
+
+    private fun transcodedCacheDir(): File = File(context.cacheDir, "transcoded").apply { mkdirs() }
+
+    private fun transcodeCacheKey(track: Track, quality: AudioQuality): String =
+        "${track.stableKey.safeName()}_${quality.name.lowercase()}"
+
+    private fun clearTranscodeCacheKey(key: String) {
+        val dir = transcodedCacheDir()
+        dir.listFiles()?.filter { it.name.startsWith("$key.") }?.forEach { runCatching { it.delete() } }
+    }
+
+    private fun pruneTranscodeCache(dir: File) {
+        runCatching {
+            val now = System.currentTimeMillis()
+            val maxAge = 7L * 24 * 60 * 60 * 1000
+            dir.listFiles()?.filter { it.isFile && now - it.lastModified() > maxAge }?.forEach { it.delete() }
+            val audio = dir.listFiles()?.filter { it.isFile && (it.extension == "flac" || it.extension == "wav") }
+                ?: return
+            val maxBytes = 600L * 1024 * 1024
+            var total = audio.sumOf { it.length() }
+            if (total > maxBytes) {
+                for (file in audio.sortedBy { it.lastModified() }) {
+                    if (total <= maxBytes * 3 / 4) break
+                    val size = file.length()
+                    val meta = File(dir, file.nameWithoutExtension + ".json")
+                    val stale = runCatching {
+                        val parsed = json.decodeFromString<TranscodeCacheMeta>(meta.readText())
+                        parsed.file == file.name
+                    }.getOrDefault(false)
+                    if (file.delete()) total -= size
+                    if (stale || !file.exists()) meta.delete()
+                }
+            }
+        }
+    }
+
+    @Serializable
+    private data class TranscodeCacheMeta(
+        val file: String,
+        val quality: AudioQualityInfo,
+        val fallbackNote: String? = null,
+    )
+
+    private suspend fun downloadVariant(
+        variant: VariantResult,
+        workDir: File,
+        onProgress: (Float, Long) -> Unit,
+    ): OfflinePrepared {
         workDir.deleteRecursively()
         workDir.mkdirs()
 
@@ -212,7 +459,7 @@ class AppleHlsResolver(
         val mainPssh = widevinePssh(split.main) ?: variant.pssh
         val introPssh = split.intro?.let { widevinePssh(it) }
 
-        OfflinePrepared(
+        return OfflinePrepared(
             mainFile = mainResult.first,
             introFile = introResult?.first,
             mainPssh = mainPssh,
@@ -220,6 +467,7 @@ class AppleHlsResolver(
             bytes = totalBytes,
             quality = variant.quality,
             fallbackNote = variant.fallbackNote,
+            rawInitFile = File(workDir, "init_raw.mp4").takeIf { it.exists() },
         )
     }
 
@@ -244,9 +492,10 @@ class AppleHlsResolver(
             track.enhancedHls?.takeIf { it.isNotBlank() },
             refetched,
         ).distinct()
-        val alacSupported = hasDeviceAlacDecoder()
-        val effectiveQuality = quality.effectiveForDevice(alacSupported)
-        val allowAlac = effectiveQuality.wantsLossless && alacSupported
+        val caps = TranscodeCapabilities.current()
+        val losslessAvailable = caps.losslessPlayable
+        val effectiveQuality = quality.effectiveForDevice(losslessAvailable)
+        val allowAlac = effectiveQuality.wantsLossless && losslessAvailable
         for (masterUrl in candidates) {
             val master = runCatching { fetchText(masterUrl) }.getOrNull() ?: continue
             val variants = preferredVariants(master, quality = effectiveQuality, allowAlac = allowAlac)
@@ -264,9 +513,13 @@ class AppleHlsResolver(
                     if (variant.isLossless) skippedLosslessNoWidevine = true
                     continue
                 }
-                val note = if (effectiveQuality.wantsLossless && !variant.isLossless && skippedLosslessNoWidevine) {
-                    "Lossless stream has no Widevine key — using ${variant.toQualityInfo().shortTag()}"
-                } else null
+                val note = when {
+                    effectiveQuality.wantsLossless && !variant.isLossless && skippedLosslessNoWidevine ->
+                        "Lossless stream has no Widevine key — using ${variant.toQualityInfo().shortTag()}"
+                    quality.wantsLossless && !effectiveQuality.wantsLossless && !variant.isLossless ->
+                        "Lossless playback unavailable on this device — using ${variant.toQualityInfo().shortTag()}"
+                    else -> null
+                }
                 return VariantResult(playlistUrl, media, pssh, variant.toQualityInfo(), note)
             }
         }
@@ -296,6 +549,8 @@ class AppleHlsResolver(
             val uri = attrs["URI"] ?: return null
             val range = attrs["BYTERANGE"]?.let { parseByteRange(it) }
             val init = fetchBytes(uri, range)
+            // Keep the original init (zero KIDs) so per-part transcoding can patch one KID at a time.
+            File(outFile.parentFile, "init_raw.mp4").writeBytes(init)
             outFile.writeBytes(if (kids.isNotEmpty()) patchInitSegmentKids(init, kids) else init)
             outFile
         }.getOrNull()
@@ -372,12 +627,6 @@ class AppleHlsResolver(
         private val STREAM_INF = Regex("""#EXT-X-STREAM-INF:([^\n]*)\r?\n([^\r\n#]+)""")
         private val ATTR = Regex("""([A-Z0-9-]+)=("[^"]*"|[^,]*)""")
         private val ALAC_GROUP = Regex("""audio-alac-stereo-(\d+)-(\d+)""", RegexOption.IGNORE_CASE)
-
-        @OptIn(UnstableApi::class)
-        fun hasDeviceAlacDecoder(): Boolean = runCatching {
-            MediaCodecUtil.getDecoderInfos(MimeTypes.AUDIO_ALAC, /* secure = */ false, /* tunneling = */ false)
-                .isNotEmpty()
-        }.getOrDefault(false)
 
         fun preferredVariants(
             master: String,

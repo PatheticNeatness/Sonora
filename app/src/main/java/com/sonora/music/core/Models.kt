@@ -236,12 +236,16 @@ enum class AudioQuality(
     val wantsLossless: Boolean
         get() = this == LOSSLESS || this == HI_RES_LOSSLESS
 
-    fun effectiveForDevice(alacSupported: Boolean): AudioQuality =
-        if (wantsLossless && !alacSupported) HIGH else this
+    /**
+     * Lossless tiers stay selected whenever the device can play lossless at all: either through a
+     * platform ALAC decoder or through Sonora's on-device Widevine decrypt + ALAC → FLAC transcode.
+     */
+    fun effectiveForDevice(losslessAvailable: Boolean): AudioQuality =
+        if (wantsLossless && !losslessAvailable) HIGH else this
 
     companion object {
-        fun bestSupported(alacSupported: Boolean): AudioQuality =
-            if (alacSupported) HI_RES_LOSSLESS else HIGH
+        fun bestSupported(losslessAvailable: Boolean): AudioQuality =
+            if (losslessAvailable) HI_RES_LOSSLESS else HIGH
     }
 }
 
@@ -255,11 +259,40 @@ data class AudioQualityInfo(
     val isLossless: Boolean = false,
     val isHiRes: Boolean = false,
     val group: String = "",
+    /** True when this stream was produced on-device from Apple's Widevine ALAC stream. */
+    val transcoded: Boolean = false,
+    /** Codec of the original Apple stream a transcoded output came from (e.g. "ALAC"). */
+    val sourceCodec: String = "",
+    val sourceBitDepth: Int = 0,
+    val sourceSampleRateHz: Int = 0,
+    val sourceBitrateKbps: Int = 0,
 ) {
     val hasAnyInfo: Boolean
         get() = codec.isNotBlank() || bitrateKbps > 0 || sampleRateHz > 0
 
-    fun badgeLabel(): String {
+    val transcodeLabel: String
+        get() = when {
+            !transcoded -> ""
+            sourceCodec.isNotBlank() -> "Transcoded from $sourceCodec"
+            else -> "Transcoded"
+        }
+
+    /** Description of the original Apple stream feeding a transcode, e.g. "ALAC · 24-bit/48 kHz · 1950 kbps". */
+    val sourceSummary: String
+        get() {
+            if (!transcoded) return ""
+            val parts = mutableListOf<String>()
+            if (sourceCodec.isNotBlank()) parts += sourceCodec
+            if (sourceBitDepth > 0 && sourceSampleRateHz > 0) {
+                parts += "$sourceBitDepth-bit/${formatSampleRate(sourceSampleRateHz)}"
+            } else if (sourceSampleRateHz > 0) {
+                parts += formatSampleRate(sourceSampleRateHz)
+            }
+            if (sourceBitrateKbps > 0) parts += "$sourceBitrateKbps kbps"
+            return parts.joinToString(" · ")
+        }
+
+    fun badgeLabel(includeTranscode: Boolean = true): String {
         val parts = mutableListOf<String>()
         val codecLabel = when {
             isHiRes -> if (codec.isNotBlank()) "$codec Hi-Res" else "Hi-Res Lossless"
@@ -276,22 +309,27 @@ data class AudioQualityInfo(
         if (bitrateKbps > 0) {
             parts += "$bitrateKbps kbps"
         }
+        if (transcoded && includeTranscode) {
+            parts += transcodeLabel
+        }
         return parts.joinToString(" · ")
     }
 
     fun shortTag(): String {
-        if (isLossless && bitDepth > 0 && sampleRateHz > 0) {
+        val base = if (isLossless && bitDepth > 0 && sampleRateHz > 0) {
             val khz = if (sampleRateHz % 1000 == 0) {
                 "${sampleRateHz / 1000}k"
             } else {
                 String.format(java.util.Locale.US, "%.1fk", sampleRateHz / 1000.0)
             }
-            return "${codec.ifBlank { "ALAC" }} ${bitDepth}b/$khz"
+            "${codec.ifBlank { "ALAC" }} ${bitDepth}b/$khz"
+        } else {
+            val parts = mutableListOf<String>()
+            if (codec.isNotBlank()) parts += codec
+            if (bitrateKbps > 0) parts += "${bitrateKbps}k"
+            parts.joinToString(" ")
         }
-        val parts = mutableListOf<String>()
-        if (codec.isNotBlank()) parts += codec
-        if (bitrateKbps > 0) parts += "${bitrateKbps}k"
-        return parts.joinToString(" ")
+        return if (transcoded) "$base (transcoded)" else base
     }
 
     companion object {

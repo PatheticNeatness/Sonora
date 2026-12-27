@@ -21,8 +21,10 @@ import androidx.media3.session.SessionToken
 import com.sonora.music.api.AppleApiException
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.Album
+import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.AudioQualityInfo
+import com.sonora.music.transcode.TranscodeCapabilities
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
@@ -93,6 +95,7 @@ class PlaybackCoordinator(
     private val sessionStore: SessionStore,
     private val hls: AppleHlsResolver,
     private val downloads: DownloadRepository,
+    private val prefs: AppPrefs,
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -625,6 +628,19 @@ class PlaybackCoordinator(
                 val mainPssh = offline.mainPssh
                 val mainKeySet = offline.mainKeySetId?.let { decodeBase64(it) }
                 val adamId = track.playableCatalogId
+                if (mainPssh == null &&
+                    (offline.quality?.transcoded == true ||
+                        file.extension.equals("flac", ignoreCase = true) ||
+                        file.extension.equals("wav", ignoreCase = true))
+                ) {
+                    // On-device transcoded (FLAC/WAV) download: plain local file, no DRM.
+                    return Resolved(
+                        item = buildMediaItem(track, Uri.fromFile(file)),
+                        sourceLabel = "Offline",
+                        isOffline = true,
+                        quality = offline.quality,
+                    )
+                }
                 if (mainPssh != null && adamId != null) {
                     val drmBuilder = MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
                         .setLicenseUri(AppleWidevineDrmCallback.licenseUri(adamId, mainPssh, track.isLibrary))
@@ -655,7 +671,69 @@ class PlaybackCoordinator(
         val session = sessionStore.current
         val catalogId = track.playableCatalogId
         if (session != null && catalogId != null) {
-            val prepared = runCatching { hls.prepareOnline(track, qualityOverride = qualityOverride) }
+            val requested = qualityOverride ?: prefs.settings.value.streamingQuality
+            val caps = TranscodeCapabilities.current()
+            var extraNote: String? = null
+            var streamQualityOverride: AudioQuality? = qualityOverride
+            if (qualityOverride == null && requested.wantsLossless && !caps.nativeAlacDecoder) {
+                if (caps.supportsLosslessTranscode) {
+                    val cached = runCatching { hls.cachedTranscoded(track, requested) }.getOrNull()
+                    if (cached != null) {
+                        return Resolved(
+                            item = buildMediaItem(track, Uri.fromFile(cached.file)),
+                            sourceLabel = "Streaming",
+                            usedFullOnline = true,
+                            quality = cached.quality,
+                            notice = cached.fallbackNote,
+                        )
+                    }
+                    val genAtStart = generation
+                    val updateProgress: (Float, String) -> Unit = { fraction, stage ->
+                        if (generation == genAtStart) {
+                            val percent = (fraction * 100f).toInt().coerceIn(0, 100)
+                            _state.update { current ->
+                                val now = current.nowPlaying
+                                if (now != null && now.track.stableKey == track.stableKey) {
+                                    current.copy(nowPlaying = now.copy(sourceLabel = "$stage $percent%"))
+                                } else current
+                            }
+                        }
+                    }
+                    val transcoded = try {
+                        hls.transcodeOnline(
+                            track = track,
+                            quality = requested,
+                            onProgress = updateProgress,
+                            isCancelled = { generation != genAtStart },
+                        )
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (error: Throwable) {
+                        Log.w(TAG, "Lossless transcode failed; falling back to AAC", error)
+                        extraNote = "Lossless transcode failed (${shortReason(error)}) — playing AAC 256 kbps"
+                        streamQualityOverride = AudioQuality.HIGH
+                        null
+                    }
+                    if (generation != genAtStart) throw kotlinx.coroutines.CancellationException("Superseded")
+                    if (transcoded != null) {
+                        return Resolved(
+                            item = buildMediaItem(track, Uri.fromFile(transcoded.file)),
+                            sourceLabel = "Streaming",
+                            usedFullOnline = true,
+                            quality = transcoded.quality,
+                            notice = transcoded.fallbackNote,
+                        )
+                    }
+                    if (extraNote == null) {
+                        extraNote = "Apple offered no Widevine ALAC stream — playing AAC 256 kbps"
+                        streamQualityOverride = AudioQuality.HIGH
+                    }
+                } else {
+                    extraNote = "Lossless transcode is not supported on this device — using AAC 256 kbps"
+                    streamQualityOverride = AudioQuality.HIGH
+                }
+            }
+            val prepared = runCatching { hls.prepareOnline(track, qualityOverride = streamQualityOverride) }
             val stream = prepared.getOrNull()
             if (stream != null) {
                 val drm = MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
@@ -670,7 +748,7 @@ class PlaybackCoordinator(
                     sourceLabel = "Streaming",
                     usedFullOnline = true,
                     quality = stream.quality.takeIf { it.hasAnyInfo },
-                    notice = stream.fallbackNote,
+                    notice = listOfNotNull(extraNote, stream.fallbackNote).takeIf { it.isNotEmpty() }?.joinToString(" · "),
                 )
             }
             val reason = prepared.exceptionOrNull()?.let { shortReason(it) } ?: "Apple did not return a Widevine stream"
@@ -818,6 +896,11 @@ class PlaybackCoordinator(
             channels = channels,
             isLossless = isLossless,
             isHiRes = existing.isHiRes || (isLossless && sampleRate > 48_000),
+            transcoded = existing.transcoded,
+            sourceCodec = existing.sourceCodec,
+            sourceBitDepth = existing.sourceBitDepth,
+            sourceSampleRateHz = existing.sourceSampleRateHz,
+            sourceBitrateKbps = existing.sourceBitrateKbps,
         )
     }
 

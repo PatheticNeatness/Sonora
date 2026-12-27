@@ -370,13 +370,39 @@ class PlaybackLogicTest {
     }
 
     @Test
-    fun hardwareAlacGatingFallsBackToBestSupportedTier() {
-        assertEquals(AudioQuality.HIGH, AudioQuality.LOSSLESS.effectiveForDevice(alacSupported = false))
-        assertEquals(AudioQuality.HIGH, AudioQuality.HI_RES_LOSSLESS.effectiveForDevice(alacSupported = false))
-        assertEquals(AudioQuality.STANDARD, AudioQuality.STANDARD.effectiveForDevice(alacSupported = false))
-        assertEquals(AudioQuality.HI_RES_LOSSLESS, AudioQuality.HI_RES_LOSSLESS.effectiveForDevice(alacSupported = true))
-        assertEquals(AudioQuality.HIGH, AudioQuality.bestSupported(alacSupported = false))
-        assertEquals(AudioQuality.HI_RES_LOSSLESS, AudioQuality.bestSupported(alacSupported = true))
+    fun losslessAvailabilityGatingFallsBackToBestSupportedTier() {
+        assertEquals(AudioQuality.HIGH, AudioQuality.LOSSLESS.effectiveForDevice(losslessAvailable = false))
+        assertEquals(AudioQuality.HIGH, AudioQuality.HI_RES_LOSSLESS.effectiveForDevice(losslessAvailable = false))
+        assertEquals(AudioQuality.STANDARD, AudioQuality.STANDARD.effectiveForDevice(losslessAvailable = false))
+        assertEquals(AudioQuality.HI_RES_LOSSLESS, AudioQuality.HI_RES_LOSSLESS.effectiveForDevice(losslessAvailable = true))
+        assertEquals(AudioQuality.HIGH, AudioQuality.bestSupported(losslessAvailable = false))
+        assertEquals(AudioQuality.HI_RES_LOSSLESS, AudioQuality.bestSupported(losslessAvailable = true))
+    }
+
+    @Test
+    fun transcodedQualityKeepsOutputAndSourceIndications() {
+        val transcoded = AudioQualityInfo(
+            codec = "FLAC",
+            bitrateKbps = 1200,
+            sampleRateHz = 96_000,
+            bitDepth = 24,
+            channels = 2,
+            isLossless = true,
+            isHiRes = true,
+            transcoded = true,
+            sourceCodec = "ALAC",
+            sourceBitDepth = 24,
+            sourceSampleRateHz = 96_000,
+            sourceBitrateKbps = 2600,
+        )
+        assertEquals("FLAC Hi-Res · 24-bit/96 kHz · 1200 kbps · Transcoded from ALAC", transcoded.badgeLabel())
+        assertEquals("FLAC Hi-Res · 24-bit/96 kHz · 1200 kbps", transcoded.badgeLabel(includeTranscode = false))
+        assertTrue(transcoded.shortTag().contains("transcoded"))
+        assertEquals("Transcoded from ALAC", transcoded.transcodeLabel)
+        assertTrue(transcoded.sourceSummary.contains("ALAC"))
+        assertTrue(transcoded.sourceSummary.contains("24-bit/96 kHz"))
+        assertTrue(transcoded.sourceSummary.contains("2600 kbps"))
+        assertTrue(transcoded.copy(transcoded = false, sourceCodec = "").badgeLabel().contains("FLAC Hi-Res"))
     }
 
     @Test

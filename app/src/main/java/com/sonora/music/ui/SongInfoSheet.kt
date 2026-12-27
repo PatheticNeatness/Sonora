@@ -216,8 +216,13 @@ fun AboutSongSheet(
                 title = "File & Storage",
             ) {
                 if (offlineEntry != null) {
+                    val isLocalTranscoded = offlineEntry.mainPssh == null &&
+                        (offlineEntry.quality?.transcoded == true ||
+                            offlineEntry.mainFile?.endsWith(".flac", ignoreCase = true) == true ||
+                            offlineEntry.mainFile?.endsWith(".wav", ignoreCase = true) == true)
                     val statusLabel = when {
                         offlineEntry.kind == OfflineKind.PREVIEW -> "Preview clip (offline)"
+                        isLocalTranscoded -> "Full track (offline, transcoded)"
                         offlineEntry.mainKeySetId != null -> "Full track (offline)"
                         else -> "Full track (downloaded locally)"
                     }
@@ -241,6 +246,10 @@ fun AboutSongSheet(
 
                     val licenseText = when {
                         offlineEntry.kind == OfflineKind.PREVIEW -> "Unencrypted preview (.m4a)"
+                        isLocalTranscoded -> {
+                            val ext = offlineEntry.mainFile?.substringAfterLast('.', "")?.uppercase().orEmpty()
+                            if (ext.isNotBlank()) "Unencrypted local $ext (100% offline)" else "Unencrypted local audio (100% offline)"
+                        }
                         offlineEntry.mainKeySetId != null -> "Widevine offline license saved"
                         else -> "Widevine local HLS (license check on play)"
                     }
@@ -323,6 +332,12 @@ fun AboutSongSheet(
                 title = "Audio Quality",
             ) {
                 if (effectiveQuality != null && effectiveQuality.hasAnyInfo) {
+                    if (effectiveQuality.transcoded) {
+                        AboutInfoRow("Processing", "Transcoded on device")
+                        if (effectiveQuality.sourceSummary.isNotBlank()) {
+                            AboutInfoRow("Original stream", effectiveQuality.sourceSummary)
+                        }
+                    }
                     if (effectiveQuality.codec.isNotBlank()) {
                         val codecText = when {
                             effectiveQuality.isHiRes -> "${effectiveQuality.codec} (Hi-Res Lossless)"

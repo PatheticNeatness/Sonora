@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -205,6 +206,12 @@ fun NowPlayingScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     QualityDetailRow("Source", now.sourceLabel)
                     if (q != null && q.hasAnyInfo) {
+                        if (q.transcoded) {
+                            QualityDetailRow("Processing", "Transcoded on device")
+                            if (q.sourceSummary.isNotBlank()) {
+                                QualityDetailRow("Original stream", q.sourceSummary)
+                            }
+                        }
                         if (q.codec.isNotBlank()) {
                             val tier = when {
                                 q.isHiRes -> "${q.codec} (Hi-Res Lossless)"
@@ -783,12 +790,20 @@ fun NowPlayingScreen(
                                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
                                         Icon(
-                                            imageVector = if (quality.isLossless) Icons.Rounded.GraphicEq else Icons.Rounded.HighQuality,
-                                            contentDescription = "Audio quality",
+                                            imageVector = when {
+                                                quality.transcoded -> Icons.Rounded.SyncAlt
+                                                quality.isLossless -> Icons.Rounded.GraphicEq
+                                                else -> Icons.Rounded.HighQuality
+                                            },
+                                            contentDescription = if (quality.transcoded) "Audio quality · transcoded" else "Audio quality",
                                             modifier = Modifier.size(13.dp),
                                         )
                                         Text(
-                                            text = quality.badgeLabel(),
+                                            text = if (quality.transcoded) {
+                                                "${quality.transcodeLabel} · ${quality.badgeLabel(includeTranscode = false)}"
+                                            } else {
+                                                quality.badgeLabel(includeTranscode = false)
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,

@@ -19,6 +19,7 @@ import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.AudioQualityInfo
+import com.sonora.music.transcode.TranscodeCapabilities
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Track
@@ -134,7 +135,10 @@ class DownloadRepository(
         val files = dir.walkTopDown().filter { it.isFile }.toList()
         val totalBytes = files.sumOf { it.length() }
         val audioBytes = files
-            .filter { it.name.endsWith(".m4s") || it.name.endsWith(".mp4") || it.name.endsWith(".m4a") }
+            .filter {
+                it.name.endsWith(".m4s") || it.name.endsWith(".mp4") || it.name.endsWith(".m4a") ||
+                    it.name.endsWith(".flac") || it.name.endsWith(".wav")
+            }
             .sumOf { it.length() }
         val segmentCount = files.count { it.name.endsWith(".m4s") }
         val mainPath = entry.mainFile?.let { File(dir, it).absolutePath } ?: dir.absolutePath
@@ -142,7 +146,9 @@ class DownloadRepository(
         val hasCreditsFile = File(dir, MusicRepository.CREDITS_FILE_NAME).exists()
 
         val probeFile = listOf(
-            entry.mainFile?.takeIf { it.endsWith(".m4a") || it.endsWith(".mp4") }?.let { File(dir, it) },
+            entry.mainFile?.takeIf {
+                it.endsWith(".m4a") || it.endsWith(".mp4") || it.endsWith(".flac") || it.endsWith(".wav")
+            }?.let { File(dir, it) },
             File(dir, "init.mp4"),
             files.firstOrNull { it.name.endsWith(".m4a") || it.name.endsWith(".mp4") },
         ).firstOrNull { it != null && it.exists() }
@@ -297,9 +303,15 @@ class DownloadRepository(
         var note: String? = null
         val fullError: Throwable? = if (sessionStore.current != null && track.playableCatalogId != null) {
             val requestedQuality = prefs.settings.value.downloadQuality
-            val effectiveQuality = requestedQuality.effectiveForDevice(AppleHlsResolver.hasDeviceAlacDecoder())
+            val caps = TranscodeCapabilities.current()
+            val effectiveQuality = requestedQuality.effectiveForDevice(caps.losslessPlayable)
+            val transcodeLossless = effectiveQuality.wantsLossless && !caps.nativeAlacDecoder && caps.supportsLosslessTranscode
             val primaryAttempt = runCatching {
-                saveFull(track, key, dir, effectiveQuality)
+                if (transcodeLossless) {
+                    saveTranscoded(track, key, dir, requestedQuality)
+                } else {
+                    saveFull(track, key, dir, effectiveQuality)
+                }
             }
             if (primaryAttempt.isFailure && effectiveQuality.wantsLossless) {
                 dir.deleteRecursively()
@@ -414,6 +426,40 @@ class DownloadRepository(
             bytes = bytes,
             note = combinedNote,
             quality = prepared.quality.takeIf { it.hasAnyInfo },
+            hasLyrics = hasLyrics,
+        )
+        addOrReplace(entry)
+    }
+
+    private suspend fun saveTranscoded(track: Track, key: String, dir: File, quality: AudioQuality) {
+        updateActive(key) { it?.copy(progress = 0.08f, message = "Downloading lossless") }
+        val result = hls.downloadAndTranscode(
+            track = track,
+            outDir = dir,
+            quality = quality,
+            onProgress = { fraction, stage ->
+                updateActive(key) {
+                    it?.copy(
+                        progress = (0.05f + fraction * 0.85f).coerceIn(0.05f, 0.90f),
+                        message = stage,
+                    )
+                }
+            },
+        )
+        updateActive(key) { it?.copy(progress = 0.93f, message = "Downloading lyrics & info") }
+        val hasLyrics = runCatching { lyrics.downloadForOffline(track, dir) }.getOrDefault(false)
+        runCatching { repo.fetchSongCredits(track, offlineDir = dir) }
+        dir.listFiles()?.filter {
+            it.isFile && it.name != result.file.name && it.name != "lyrics.json" && it.name != MusicRepository.CREDITS_FILE_NAME
+        }?.forEach { runCatching { it.delete() } }
+        val entry = OfflineTrack(
+            track = track,
+            kind = OfflineKind.FULL,
+            dirName = dir.name,
+            mainFile = result.file.name,
+            bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() },
+            note = result.fallbackNote,
+            quality = result.quality.takeIf { it.hasAnyInfo },
             hasLyrics = hasLyrics,
         )
         addOrReplace(entry)
