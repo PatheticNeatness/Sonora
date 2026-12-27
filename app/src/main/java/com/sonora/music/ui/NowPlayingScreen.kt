@@ -423,16 +423,19 @@ fun NowPlayingScreen(
                                         )
                                         val dlState = computeDownloadState(now.track, offline, activeDownloads)
                                         val isOffline = dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW
-                                        if (!isOffline) {
+                                        if (dlState != TrackDownloadState.OFFLINE_FULL) {
                                             val dlLabel = when (dlState) {
                                                 TrackDownloadState.DOWNLOADING, TrackDownloadState.QUEUED -> "Downloading…"
                                                 TrackDownloadState.FAILED -> "Retry download"
+                                                TrackDownloadState.OFFLINE_PREVIEW -> "Download full song & lyrics"
                                                 else -> "Download song & lyrics"
                                             }
                                             DropdownMenuItem(
                                                 text = { Text(dlLabel) },
                                                 leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                                                enabled = dlState == TrackDownloadState.NONE || dlState == TrackDownloadState.FAILED,
+                                                enabled = dlState == TrackDownloadState.NONE ||
+                                                    dlState == TrackDownloadState.FAILED ||
+                                                    dlState == TrackDownloadState.OFFLINE_PREVIEW,
                                                 onClick = {
                                                     showMenu = false
                                                     handleTrackDownload(now.track, downloads, offline, activeDownloads)

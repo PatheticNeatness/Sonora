@@ -247,6 +247,11 @@ fun DownloadsScreen(
                                 )
                             }
                         }
+                        if (entry.kind == OfflineKind.PREVIEW) {
+                            IconButton(onClick = { downloads.enqueue(entry.track) }) {
+                                Icon(Icons.Rounded.Download, contentDescription = "Download full song")
+                            }
+                        }
                         IconButton(onClick = { playback.playQueue(saved.map { it.track }, index, origin = PlaybackOrigin.DownloadsOrigin) }) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = "Play offline")
                         }

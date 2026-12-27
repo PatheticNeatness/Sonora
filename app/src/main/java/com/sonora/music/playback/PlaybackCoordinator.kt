@@ -2,6 +2,8 @@ package com.sonora.music.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.util.Base64
@@ -671,19 +673,28 @@ class PlaybackCoordinator(
         ignoreOffline: Boolean = false,
         qualityOverride: AudioQuality? = null,
     ): Resolved {
+        var savedPreviewFile: java.io.File? = null
         val offline = if (ignoreOffline) null else downloads.readyFor(track.stableKey)
         if (offline != null) {
             val file = downloads.offlineFile(offline)
             if (file != null) {
                 if (offline.kind == OfflineKind.PREVIEW) {
-                    return Resolved(
-                        item = buildMediaItem(track, Uri.fromFile(file)),
-                        sourceLabel = "Offline preview",
-                        isPreview = true,
-                        isOffline = true,
-                        quality = offline.quality,
-                    )
-                }
+                    // A saved preview shouldn't permanently block full streaming. When signed in
+                    // and online, try the full stream first and keep this preview as the fallback.
+                    val canTryFull = sessionStore.current != null &&
+                        track.playableCatalogId != null &&
+                        isNetworkAvailable()
+                    if (!canTryFull) {
+                        return Resolved(
+                            item = buildMediaItem(track, Uri.fromFile(file)),
+                            sourceLabel = "Offline preview",
+                            isPreview = true,
+                            isOffline = true,
+                            quality = offline.quality,
+                        )
+                    }
+                    savedPreviewFile = file
+                } else {
                 val mainPssh = offline.mainPssh
                 val mainKeySet = offline.mainKeySetId?.let { decodeBase64(it) }
                 val adamId = offline.licenseAdamId?.takeIf { it.isNotBlank() } ?: track.playableCatalogId
@@ -724,6 +735,7 @@ class PlaybackCoordinator(
                         isOffline = true,
                         quality = offline.quality,
                     )
+                }
                 }
             }
         }
@@ -861,6 +873,16 @@ class PlaybackCoordinator(
                 )
             }
             val reason = prepared.exceptionOrNull()?.let { shortReason(it) } ?: "Apple did not return a Widevine stream"
+            val savedPreview = savedPreviewFile
+            if (savedPreview != null) {
+                return Resolved(
+                    item = buildMediaItem(track, Uri.fromFile(savedPreview)),
+                    sourceLabel = "Offline preview",
+                    isPreview = true,
+                    isOffline = true,
+                    notice = "Full stream unavailable ($reason) — playing saved preview clip",
+                )
+            }
             if (!track.previewUrl.isNullOrBlank()) {
                 return Resolved(
                     item = buildMediaItem(track, Uri.parse(track.previewUrl)),
@@ -884,6 +906,14 @@ class PlaybackCoordinator(
             if (session == null) "Sign in with your Apple ID to stream full tracks."
             else "Apple did not return a playable stream for this track.",
         )
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private fun buildMediaItem(

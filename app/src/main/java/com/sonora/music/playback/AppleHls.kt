@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.sonora.music.api.AppleMusicApi
+import com.sonora.music.api.AppleResource
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.AppPrefs
@@ -821,18 +822,35 @@ class AppleHlsResolver(
 
     private suspend fun resolveVariant(track: Track, quality: AudioQuality): VariantResult? {
         val catalogId = track.playableCatalogId ?: return null
-        val preferred = prefs.settings.value.preferredStorefront
-        val storefront = preferred.takeIf { it.matches(Regex("^[a-z]{2}$")) }
-            ?: sessionStore.current?.storefront?.takeIf { it.matches(Regex("^[a-z]{2}$")) }
-            ?: "us"
+        val storefronts = buildList {
+            add(track.storefront.lowercase())
+            add(prefs.settings.value.preferredStorefront.lowercase())
+            add(sessionStore.current?.storefront.orEmpty().lowercase())
+            add("us")
+        }.filter { it.matches(Regex("^[a-z]{2}$")) }.distinct()
+        var lookupStorefront = storefronts.firstOrNull() ?: "us"
         val assetUrl = if (sessionStore.current != null) {
             runCatching { api.playAssetUrl(catalogId) }.getOrNull()
         } else null
         // A track's inline enhancedHls can be missing (older library rows) or FairPlay-only; a fresh
         // catalog song read is the last URL source before looking for another catalog edition.
-        val refetchedResource = if (sessionStore.current != null) {
-            runCatching { api.catalogSong(storefront, catalogId) }.getOrNull()
-        } else null
+        var refetchedResource: AppleResource? = null
+        if (sessionStore.current != null) {
+            for (sf in storefronts) {
+                val resource = runCatching { api.catalogSong(sf, catalogId) }.getOrNull() ?: continue
+                if (refetchedResource == null) {
+                    refetchedResource = resource
+                    lookupStorefront = sf
+                }
+                if (resource.attributes.isrc.isNotBlank() ||
+                    resource.attributes.extendedAssetUrls.enhancedHls.isNotBlank()
+                ) {
+                    refetchedResource = resource
+                    lookupStorefront = sf
+                    break
+                }
+            }
+        }
         val refetched = refetchedResource?.attributes?.extendedAssetUrls?.enhancedHls
             ?.takeIf { it.isNotBlank() }
         var candidates = buildList {
@@ -861,28 +879,62 @@ class AppleHlsResolver(
                 if (alternatesLoaded || aacFallback != null) break
                 alternatesLoaded = true
                 val isrc = refetchedResource?.attributes?.isrc?.takeIf { it.isNotBlank() }
-                val extras = mutableListOf<AssetCandidate>()
-                if (isrc != null && sessionStore.current != null) {
-                    val byIsrc = runCatching { api.catalogSongsByIsrc(storefront, isrc) }
-                        .getOrDefault(emptyList())
-                    val alternates = if (byIsrc.isNotEmpty()) {
-                        byIsrc
-                    } else {
-                        runCatching {
-                            api.search(storefront, "${track.title} ${track.artist}".trim(), limit = 25)
-                        }.getOrNull()?.songs?.data.orEmpty()
-                            .filter { it.attributes.isrc.equals(isrc, ignoreCase = true) }
+                val lookupStorefronts = (listOf(lookupStorefront) + storefronts).distinct()
+                val alternates = mutableListOf<AppleResource>()
+                if (sessionStore.current != null) {
+                    if (isrc != null) {
+                        for (sf in lookupStorefronts) {
+                            val byIsrc = runCatching { api.catalogSongsByIsrc(sf, isrc) }
+                                .getOrDefault(emptyList())
+                            if (byIsrc.isNotEmpty()) {
+                                alternates += byIsrc
+                            } else {
+                                val searched = runCatching {
+                                    api.search(sf, "${track.title} ${track.artist}".trim(), limit = 25)
+                                }.getOrNull()?.songs?.data.orEmpty()
+                                alternates += searched.filter {
+                                    it.attributes.isrc.equals(isrc, ignoreCase = true)
+                                }
+                            }
+                        }
                     }
-                    for (resource in alternates.take(25)) {
-                        val url = resource.attributes.extendedAssetUrls.enhancedHls
-                            .takeIf { it.isNotBlank() } ?: continue
-                        if (resource.id.isBlank() || resource.id == catalogId) continue
-                        extras += AssetCandidate(url, resource.id, isLibrary = false)
+                    if (alternates.isEmpty()) {
+                        for (sf in lookupStorefronts) {
+                            val searched = runCatching {
+                                api.search(sf, "${track.title} ${track.artist}".trim(), limit = 25)
+                            }.getOrNull()?.songs?.data.orEmpty()
+                            val matched = searched.filter { resource ->
+                                val attr = resource.attributes
+                                val isrcMatch = isrc != null && attr.isrc.equals(isrc, ignoreCase = true)
+                                val titleMatch = normalizedSongTitle(attr.name) ==
+                                    normalizedSongTitle(track.title) &&
+                                    (attr.artistName.equals(track.artist, ignoreCase = true) ||
+                                        attr.artistName.contains(track.artist, ignoreCase = true) ||
+                                        track.artist.contains(attr.artistName, ignoreCase = true)) &&
+                                    (track.durationMs <= 0L ||
+                                        kotlin.math.abs(attr.durationInMillis - track.durationMs) <= 5000L)
+                                isrcMatch || titleMatch
+                            }
+                            if (matched.isNotEmpty()) alternates += matched
+                        }
                     }
                 }
-                candidates = candidates + extras
+                val extras = alternates
+                    .distinctBy { it.id }
+                    .filter { it.id.isNotBlank() && it.id != catalogId }
+                    .mapNotNull { resource ->
+                        val url = resource.attributes.extendedAssetUrls.enhancedHls
+                            .takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        AssetCandidate(url, resource.id, isLibrary = false)
+                    }
                     .filterNot { extra -> candidates.any { it.url == extra.url } }
                     .distinctBy { it.url }
+                Log.i(
+                    TAG,
+                    "No Widevine on primary assets for ${track.stableKey}; " +
+                        "isrc=${isrc ?: "none"} storefronts=$lookupStorefronts alternates=${extras.map { it.adamId }}",
+                )
+                candidates = candidates + extras
                 continue
             }
             val candidate = candidates[candidateIndex++]
@@ -919,6 +971,13 @@ class AppleHlsResolver(
                     val note = if (quality.wantsLossless && !effectiveQuality.wantsLossless && !variant.isLossless) {
                         "Lossless playback unavailable on this device — using ${variant.toQualityInfo().shortTag()}"
                     } else null
+                    if (candidate.adamId != catalogId) {
+                        Log.i(
+                            TAG,
+                            "Using alternate catalog edition ${candidate.adamId} for ${track.stableKey} " +
+                                "(${variant.toQualityInfo().group})",
+                        )
+                    }
                     return VariantResult(
                         playlistUrl = playlistUrl,
                         playlistBody = media,
@@ -941,6 +1000,14 @@ class AppleHlsResolver(
                 }
             }
         }
+        if (aacFallback == null) {
+            Log.w(
+                TAG,
+                "No Widevine HLS variant for ${track.stableKey} (catalogId=$catalogId, " +
+                    "storefront=$lookupStorefront, hasIsrc=${refetchedResource?.attributes?.isrc?.isNotBlank() == true}, " +
+                    "candidates=${candidates.size})",
+            )
+        }
         return aacFallback?.let { fb ->
             val note = when {
                 allowAlac && skippedLosslessNoWidevine ->
@@ -953,6 +1020,13 @@ class AppleHlsResolver(
             }
             fb.copy(fallbackNote = note)
         }
+    }
+
+    private fun normalizedSongTitle(raw: String): String {
+        var value = raw.lowercase()
+        value = value.replace(Regex("""\s*[\(\[]\s*(feat\.?|ft\.?|featuring|with)\b.*?[\)\]]"""), "")
+        value = value.replace(Regex("""\s+-\s+.*$"""), "")
+        return value.replace(Regex("""[^a-z0-9]"""), "")
     }
 
     private fun patchInitSegment(playlist: String, kids: List<ByteArray>, outFile: File): String {

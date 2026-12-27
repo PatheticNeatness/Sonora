@@ -223,14 +223,21 @@ class DownloadRepository(
     fun enqueue(track: Track) {
         val key = track.stableKey
         if (key.isBlank()) return
+        var trash: File? = null
         val shouldStart = synchronized(lock) {
-            if (readyFor(key) != null) return@synchronized false
+            val offline = _downloads.value.firstOrNull { it.track.stableKey == key }
+            if (offline != null) {
+                if (offline.kind == OfflineKind.FULL) return@synchronized false
+                // Upgrading a preview clip to the full song: detach the preview before queueing.
+                trash = detachPreviewLocked(key)
+            }
             val existing = _active.value[key]
             if (existing != null && existing.status != DownloadStatus.FAILED) return@synchronized false
             _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
             queue.trySend(track)
             true
         }
+        trash?.let { dir -> scope.launch { runCatching { dir.deleteRecursively() } } }
         if (shouldStart) DownloadForegroundService.ensureRunning(appContext)
     }
 
@@ -238,11 +245,17 @@ class DownloadRepository(
     fun enqueueAll(tracks: List<Track>): Int {
         var added = 0
         val seen = HashSet<String>()
+        val trashDirs = mutableListOf<File>()
         synchronized(lock) {
             for (track in tracks) {
                 val key = track.stableKey
                 if (key.isBlank() || !seen.add(key)) continue
-                if (readyFor(key) != null) continue
+                val offline = _downloads.value.firstOrNull { it.track.stableKey == key }
+                if (offline != null) {
+                    if (offline.kind == OfflineKind.FULL) continue
+                    // Preview entries get upgraded to the full download.
+                    detachPreviewLocked(key)?.let { trashDirs += it }
+                }
                 val existing = _active.value[key]
                 if (existing != null && existing.status != DownloadStatus.FAILED) continue
                 _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
@@ -250,8 +263,24 @@ class DownloadRepository(
                 added++
             }
         }
+        if (trashDirs.isNotEmpty()) {
+            scope.launch {
+                for (dir in trashDirs) runCatching { dir.deleteRecursively() }
+            }
+        }
         if (added > 0) DownloadForegroundService.ensureRunning(appContext)
         return added
+    }
+
+    /** Must be called while holding [lock]. Removes a preview entry so it can be replaced by a full download. */
+    private fun detachPreviewLocked(key: String): File? {
+        val preview = _downloads.value.firstOrNull {
+            it.track.stableKey == key && it.kind == OfflineKind.PREVIEW
+        } ?: return null
+        _downloads.value = _downloads.value.filterNot { it.track.stableKey == key }
+        val trash = moveToTrashLocked(preview.dirName)
+        persistLocked()
+        return trash
     }
 
     fun retry(track: Track) {

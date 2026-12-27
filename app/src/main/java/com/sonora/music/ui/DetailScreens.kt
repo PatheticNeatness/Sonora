@@ -657,9 +657,20 @@ private fun ReleaseScreen(
                                                 aboutSongTrack = track
                                             },
                                         )
-                                        if (!isOffline && (dlState == TrackDownloadState.NONE || dlState == TrackDownloadState.FAILED)) {
+                                        if (dlState == TrackDownloadState.NONE ||
+                                            dlState == TrackDownloadState.FAILED ||
+                                            dlState == TrackDownloadState.OFFLINE_PREVIEW
+                                        ) {
                                             DropdownMenuItem(
-                                                text = { Text(if (dlState == TrackDownloadState.FAILED) "Retry download" else "Download song & lyrics") },
+                                                text = {
+                                                    Text(
+                                                        when (dlState) {
+                                                            TrackDownloadState.FAILED -> "Retry download"
+                                                            TrackDownloadState.OFFLINE_PREVIEW -> "Download full song & lyrics"
+                                                            else -> "Download song & lyrics"
+                                                        },
+                                                    )
+                                                },
                                                 leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                                                 onClick = {
                                                     trackMenuOpen = false
@@ -866,6 +877,7 @@ fun handleTrackDownload(
     when (computeDownloadState(track, offline, active)) {
         TrackDownloadState.NONE -> downloads.enqueue(track)
         TrackDownloadState.FAILED -> downloads.retry(track)
+        TrackDownloadState.OFFLINE_PREVIEW -> downloads.enqueue(track)
         else -> Unit
     }
 }
