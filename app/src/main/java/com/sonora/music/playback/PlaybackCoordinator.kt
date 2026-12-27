@@ -748,6 +748,7 @@ class PlaybackCoordinator(
             var extraNote: String? = null
             var streamQualityOverride: AudioQuality? = qualityOverride
             var nativeAttempted = false
+            var nativeInitialError: Throwable? = null
             val nativeTranscode = hls.nativeFairPlaySignedIn && caps.preferredOutput != null
             val canTranscodeLossless = hls.nativeFairPlaySignedIn &&
                 (nativeTranscode || (!caps.nativeAlacDecoder && caps.supportsLosslessTranscode))
@@ -818,6 +819,7 @@ class PlaybackCoordinator(
                     } catch (cancel: kotlinx.coroutines.CancellationException) {
                         throw cancel
                     } catch (error: Throwable) {
+                        nativeInitialError = error
                         Log.w(TAG, "Lossless transcode failed; falling back to AAC", error)
                         extraNote = if (error is LosslessLicenseUnavailable) {
                             val reason = error.message.orEmpty()
@@ -877,9 +879,18 @@ class PlaybackCoordinator(
             }
             val preparedError = prepared.exceptionOrNull()
             var fairPlayFailureReason: String? = null
+            var fallbackNativeSignedIn = hls.nativeFairPlaySignedIn
+            if (!fallbackNativeSignedIn &&
+                preparedError is FairPlayOnlyHlsAsset &&
+                !nativeAttempted &&
+                caps.preferredOutput != null
+            ) {
+                fallbackNativeSignedIn = runCatching { hls.refreshNativeFairPlaySignedIn() }
+                    .getOrDefault(false)
+            }
             if (preparedError is FairPlayOnlyHlsAsset &&
                 !nativeAttempted &&
-                hls.nativeFairPlaySignedIn &&
+                fallbackNativeSignedIn &&
                 caps.preferredOutput != null
             ) {
                 val genAtStart = generation
@@ -926,8 +937,18 @@ class PlaybackCoordinator(
                 }
             }
             val reason = fairPlayFailureReason
-                ?: preparedError?.let { shortReason(it) }
-                ?: "Apple did not return a Widevine stream"
+                ?: when {
+                    preparedError is FairPlayOnlyHlsAsset &&
+                        nativeAttempted &&
+                        nativeInitialError != null ->
+                        "FairPlay-only track — Native FairPlay failed (${shortReason(nativeInitialError)})"
+                    preparedError is FairPlayOnlyHlsAsset &&
+                        hls.nativeFairPlaySignedIn &&
+                        caps.preferredOutput == null ->
+                        "FairPlay-only track — no supported lossless audio output on this device"
+                    else -> preparedError?.let { shortReason(it) }
+                        ?: "Apple did not return a Widevine stream"
+                }
             val savedPreview = savedPreviewFile
             if (savedPreview != null) {
                 return Resolved(

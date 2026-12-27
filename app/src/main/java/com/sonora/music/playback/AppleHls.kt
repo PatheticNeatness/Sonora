@@ -143,6 +143,11 @@ class AppleHlsResolver(
 
     /** True when the bundled native FairPlay helper has a signed-in Apple ID. */
     val nativeFairPlaySignedIn: Boolean get() = nativeFairPlay.isSignedIn
+
+    suspend fun refreshNativeFairPlaySignedIn(): Boolean {
+        runCatching { nativeFairPlay.refresh() }
+        return nativeFairPlay.isSignedIn
+    }
     @Volatile
     private var rejectedAlacSessionHash: Int? = null
     private val nativeOnlineLocks = ConcurrentHashMap<String, Mutex>()
@@ -375,11 +380,39 @@ class AppleHlsResolver(
                 throw cancel
             } catch (error: Throwable) {
                 if (nativeReady) throw nativeLosslessFailure(error)
-                nativeError = error
                 Log.w(
                     TAG,
-                    "Native FairPlay streaming transcode failed; trying Widevine path: ${error.message ?: error.javaClass.simpleName}",
+                    "Native FairPlay streaming transcode failed; retrying via native download: ${error.message ?: error.javaClass.simpleName}",
                 )
+                try {
+                    val cacheDir = transcodedCacheDir()
+                    val key = transcodeCacheKey(track, quality)
+                    clearTranscodeCacheKey(key)
+                    val fallback = transcodeNative(
+                        track = track,
+                        quality = quality,
+                        outDir = cacheDir,
+                        outBaseName = key,
+                        progressFrom = 0f,
+                        progressTo = 1f,
+                        onProgress = onProgress,
+                        isCancelled = isCancelled,
+                    )
+                    val meta = TranscodeCacheMeta(fallback.file.name, fallback.quality, fallback.fallbackNote)
+                    runCatching { File(cacheDir, "$key.json").writeText(json.encodeToString(meta)) }
+                    pruneTranscodeCache(cacheDir)
+                    return@withContext fallback
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (downloadError: Throwable) {
+                    val streamReason = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+                    val downloadReason = downloadError.message?.takeIf { it.isNotBlank() }
+                        ?: downloadError.javaClass.simpleName
+                    nativeError = IOException(
+                        "stream failed ($streamReason); download failed ($downloadReason)",
+                        downloadError,
+                    )
+                }
             }
         }
         try {

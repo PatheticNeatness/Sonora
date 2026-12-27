@@ -34,6 +34,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -68,6 +72,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -93,7 +98,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -235,10 +242,26 @@ private fun ReleaseScreen(
     val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
 
     val sortOption = settings.playlistTrackSort
-    val displayedTracks = remember(detail?.tracks, sortOption) {
+    var playlistSearchQuery by remember(loadKey) { mutableStateOf("") }
+    val sortedTracks = remember(detail?.tracks, sortOption) {
         detail?.tracks.orEmpty().sortedByOption(sortOption)
     }
-    val uniqueTracks = remember(displayedTracks) { displayedTracks.distinctBy { it.stableKey } }
+    val displayedTracks = remember(sortedTracks, playlistSearchQuery, isAlbum) {
+        if (isAlbum || playlistSearchQuery.isBlank()) {
+            sortedTracks
+        } else {
+            val terms = playlistSearchQuery.trim().lowercase()
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+            sortedTracks.filter { track ->
+                val haystack = listOf(track.title, track.album, track.artist)
+                    .joinToString(" ")
+                    .lowercase()
+                terms.all { haystack.contains(it) }
+            }
+        }
+    }
+    val uniqueTracks = remember(sortedTracks) { sortedTracks.distinctBy { it.stableKey } }
     val downloadedCount = uniqueTracks.count { t ->
         val st = computeDownloadState(t, offline, active)
         st == TrackDownloadState.OFFLINE_FULL || st == TrackDownloadState.OFFLINE_PREVIEW
@@ -270,7 +293,7 @@ private fun ReleaseScreen(
         }
     }
 
-    val headerItemsCount = 1 +
+    val headerItemsCount = (if (isAlbum) 1 else 2) +
         (if (!actionNotice.isNullOrBlank()) 1 else 0) +
         (if (syncError != null) 1 else 0)
 
@@ -420,7 +443,7 @@ private fun ReleaseScreen(
             confirmButton = {
                 Button(onClick = {
                     showRemoveDownloadsConfirm = false
-                    val removed = downloads.removeAll(displayedTracks)
+                    val removed = downloads.removeAll(sortedTracks)
                     actionNotice = "Removed $removed download${if (removed == 1) "" else "s"} from this $kindLabel"
                 }) { Text("Remove all") }
             },
@@ -646,6 +669,31 @@ private fun ReleaseScreen(
                                 TopSyncErrorBanner(error = syncError.orEmpty(), onRetry = { if (!syncing) refreshTick++ })
                             }
                         }
+                        if (!isAlbum) {
+                            item(key = "playlist-search") {
+                                val focusManager = LocalFocusManager.current
+                                OutlinedTextField(
+                                    value = playlistSearchQuery,
+                                    onValueChange = { playlistSearchQuery = it },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    placeholder = { Text("Find song, album, or artist") },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (playlistSearchQuery.isNotBlank()) {
+                                            IconButton(onClick = { playlistSearchQuery = "" }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = CircleShape,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                                )
+                            }
+                        }
                         item {
                             ReleaseHeader(
                                 detail = release,
@@ -678,11 +726,19 @@ private fun ReleaseScreen(
                         }
                         if (displayedTracks.isEmpty()) {
                             item {
-                                EmptyState(
-                                    icon = Icons.Rounded.Album,
-                                    title = "No playable tracks",
-                                    message = "This release did not include any tracks Apple can play in this storefront.",
-                                )
+                                if (!isAlbum && playlistSearchQuery.isNotBlank() && sortedTracks.isNotEmpty()) {
+                                    EmptyState(
+                                        icon = Icons.Rounded.Search,
+                                        title = "No matching songs",
+                                        message = "No songs match \"${playlistSearchQuery.trim()}\" in this playlist.",
+                                    )
+                                } else {
+                                    EmptyState(
+                                        icon = Icons.Rounded.Album,
+                                        title = "No playable tracks",
+                                        message = "This release did not include any tracks Apple can play in this storefront.",
+                                    )
+                                }
                             }
                         }
                         itemsIndexed(displayedTracks, key = { index, track -> "${track.stableKey}-$index" }) { index, track ->

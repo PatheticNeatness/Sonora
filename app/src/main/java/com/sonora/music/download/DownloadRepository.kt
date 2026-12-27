@@ -373,11 +373,21 @@ class DownloadRepository(
                 }
             }
             val primaryError = primaryAttempt.exceptionOrNull()
+            var fairPlayDownloadFallback = primaryAttempt.isFailure &&
+                primaryError is com.sonora.music.playback.FairPlayOnlyHlsAsset &&
+                !transcodeLossless &&
+                caps.preferredOutput != null &&
+                nativeTranscode
             if (primaryAttempt.isFailure &&
                 primaryError is com.sonora.music.playback.FairPlayOnlyHlsAsset &&
                 !transcodeLossless &&
-                nativeTranscode
+                caps.preferredOutput != null &&
+                !fairPlayDownloadFallback
             ) {
+                fairPlayDownloadFallback = runCatching { hls.refreshNativeFairPlaySignedIn() }
+                    .getOrDefault(false)
+            }
+            if (fairPlayDownloadFallback) {
                 dir.deleteRecursively()
                 dir.mkdirs()
                 runCatching {
