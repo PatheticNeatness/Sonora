@@ -748,8 +748,11 @@ class PlaybackCoordinator(
                 } else {
                 val mainPssh = offline.mainPssh
                 val mainKeySet = offline.mainKeySetId?.let { decodeBase64(it) }
-                val adamId = offline.licenseAdamId?.takeIf { it.isNotBlank() } ?: track.streamableId
+                val storedAdamId = offline.licenseAdamId?.takeIf { it.isNotBlank() } ?: track.streamableId
                 val licenseIsLibrary = offline.licenseIsLibrary ?: track.isLibrary
+                val adamId = storedAdamId?.let {
+                    hls.resolveLicenseAdamId(track, it, licenseIsLibrary)
+                }
                 if (mainPssh.isNullOrBlank()) {
                     // Plain local download (on-device FLAC/WAV transcode or uploaded progressive file).
                     return Resolved(

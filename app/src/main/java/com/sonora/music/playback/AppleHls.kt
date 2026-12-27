@@ -195,6 +195,7 @@ class AppleHlsResolver(
     )
 
     private val webPlaybackCache = ConcurrentHashMap<String, CachedWebPlayback>()
+    private val licenseCatalogIdCache = ConcurrentHashMap<String, String>()
 
     // Long progressive downloads must not inherit the API client's 45-second callTimeout.
     private val progressiveHttp: OkHttpClient by lazy {
@@ -421,6 +422,83 @@ class AppleHlsResolver(
             temp.delete()
             throw error
         }
+    }
+
+    /**
+     * Apple's license endpoint rejects library-only IDs (for example `i.7PJ03vNt0bK9lpL`) with
+     * status -1003. Resolve the matching numeric catalog song ID once and use it for licensing.
+     */
+    suspend fun resolveLicenseAdamId(track: Track, currentAdamId: String, isLibrary: Boolean): String {
+        if (isNumericAdamId(currentAdamId)) return currentAdamId
+        licenseCatalogIdCache[track.stableKey]?.let { return it }
+        // webPlayback echoes the numeric catalog songId the returned assets belong to, which
+        // is the ID Apple's license endpoint expects even when we requested a library ID.
+        val playbackId = runCatching {
+            loadWebPlayback(currentAdamId, isLibrary || currentAdamId.startsWith("i.")).songId
+        }.getOrNull()?.takeIf { isNumericAdamId(it) }
+        if (playbackId != null) {
+            licenseCatalogIdCache[track.stableKey] = playbackId
+            Log.i(TAG, "Resolved webPlayback catalog license id $playbackId for ${track.stableKey} (was $currentAdamId)")
+            return playbackId
+        }
+        val storefronts = buildList {
+            add(track.storefront.lowercase())
+            add(prefs.settings.value.preferredStorefront.lowercase())
+            add(sessionStore.current?.storefront.orEmpty().lowercase())
+            add("us")
+        }.filter { it.matches(Regex("^[a-z]{2}$")) }.distinct()
+        val found = findCatalogLicenseAdamId(track, storefronts) ?: return currentAdamId
+        licenseCatalogIdCache[track.stableKey] = found
+        Log.i(TAG, "Resolved search catalog license id $found for ${track.stableKey} (was $currentAdamId)")
+        return found
+    }
+
+    private fun isNumericAdamId(value: String): Boolean =
+        value.isNotBlank() && value.all { it.isDigit() }
+
+    private suspend fun findCatalogLicenseAdamId(track: Track, storefronts: List<String>): String? {
+        if (sessionStore.current == null) return null
+        val term = "${track.title} ${track.artist}".trim()
+        if (term.isBlank()) return null
+        val targetTitle = normalizedSongTitle(track.title)
+        val found = coroutineScope {
+            storefronts.take(4).map { sf ->
+                async(Dispatchers.IO) {
+                    runCatching { api.search(sf, term, limit = 25) }
+                        .getOrNull()?.songs?.data.orEmpty()
+                }
+            }.awaitAll().flatten()
+        }
+        val targetDuration = track.durationMs
+        val targetAlbum = normalizedSongTitle(track.album)
+        return found
+            .filter { it.id.isNotBlank() && isNumericAdamId(it.id) }
+            .filter { resource ->
+                val attr = resource.attributes
+                normalizedSongTitle(attr.name) == targetTitle &&
+                    attr.artistName.isNotBlank() && (
+                        attr.artistName.equals(track.artist, ignoreCase = true) ||
+                            attr.artistName.contains(track.artist, ignoreCase = true) ||
+                            track.artist.contains(attr.artistName, ignoreCase = true)
+                        ) &&
+                    (targetDuration <= 0L ||
+                        kotlin.math.abs(attr.durationInMillis - targetDuration) <= 5000L)
+            }
+            .sortedWith(
+                compareBy(
+                    { resource ->
+                        if (targetDuration > 0L) {
+                            kotlin.math.abs(resource.attributes.durationInMillis - targetDuration)
+                        } else 0L
+                    },
+                    { resource ->
+                        if (targetAlbum.isNotBlank() &&
+                            normalizedSongTitle(resource.attributes.albumName) == targetAlbum
+                        ) 0 else 1
+                    },
+                ),
+            )
+            .firstOrNull()?.id
     }
 
     suspend fun prepareOnline(
@@ -1356,11 +1434,15 @@ class AppleHlsResolver(
                 assetDeferred.await() to webPlaybackDeferred.await()
             }
             val isLibraryCandidate = track.isLibrary || libraryOnly
+            val playbackAdamId = webPlaybackMedia.songId.takeIf { isNumericAdamId(it) } ?: catalogId
+            if (playbackAdamId != catalogId) {
+                Log.i(TAG, "webPlayback catalog id $playbackAdamId for ${track.stableKey} (requested $catalogId)")
+            }
             val refetched = refetchedResource?.attributes?.extendedAssetUrls?.enhancedHls
                 ?.takeIf { it.isNotBlank() }
             val extras = buildList {
                 refetched?.let { add(AssetCandidate(it, catalogId, isLibraryCandidate)) }
-                webPlaybackMedia.widevineHlsUrls.forEach { add(AssetCandidate(it, catalogId, isLibraryCandidate)) }
+                webPlaybackMedia.widevineHlsUrls.forEach { add(AssetCandidate(it, playbackAdamId, isLibraryCandidate)) }
                 assetUrl?.let { add(AssetCandidate(it, catalogId, isLibraryCandidate)) }
             }
             if (extras.isNotEmpty()) {
@@ -1470,12 +1552,13 @@ class AppleHlsResolver(
                     if (hasFairPlayKey(master)) state.sawFairPlayOnly = true
                     continue
                 }
+                val licenseAdamId = resolveLicenseAdamId(track, candidate.adamId, candidate.isLibrary)
                 val direct = VariantResult(
                     playlistUrl = masterUrl,
                     playlistBody = master,
                     pssh = pssh,
                     quality = AudioQualityInfo(codec = "AAC"),
-                    adamId = candidate.adamId,
+                    adamId = licenseAdamId,
                     isLibrary = candidate.isLibrary,
                 )
                 if (!allowAlac) return direct
@@ -1506,23 +1589,25 @@ class AppleHlsResolver(
                                 "(${variant.toQualityInfo().group})",
                         )
                     }
+                    val licenseAdamId = resolveLicenseAdamId(track, candidate.adamId, candidate.isLibrary)
                     return VariantResult(
                         playlistUrl = playlistUrl,
                         playlistBody = media,
                         pssh = pssh,
                         quality = variant.toQualityInfo(),
-                        adamId = candidate.adamId,
+                        adamId = licenseAdamId,
                         isLibrary = candidate.isLibrary,
                         fallbackNote = note,
                     )
                 }
                 if (aacFallback == null) {
+                    val licenseAdamId = resolveLicenseAdamId(track, candidate.adamId, candidate.isLibrary)
                     aacFallback = VariantResult(
                         playlistUrl = playlistUrl,
                         playlistBody = media,
                         pssh = pssh,
                         quality = variant.toQualityInfo(),
-                        adamId = candidate.adamId,
+                        adamId = licenseAdamId,
                         isLibrary = candidate.isLibrary,
                     )
                 }

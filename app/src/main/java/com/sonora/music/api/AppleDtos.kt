@@ -217,6 +217,7 @@ data class AppleWebPlaybackResponse(
 
 @Serializable
 data class AppleWebPlaybackSong(
+    val songId: kotlinx.serialization.json.JsonElement? = null,
     val assets: List<AppleWebPlaybackAsset> = emptyList(),
 )
 

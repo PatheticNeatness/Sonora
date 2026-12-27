@@ -28,6 +28,7 @@ import java.io.IOException
 
 data class ApplePlaybackMedia(
     val widevineHlsUrls: List<String> = emptyList(),
+    val songId: String = "",
     val progressiveUrl: String? = null,
     val progressiveFileExtension: String = "",
     val progressiveBitrateKbps: Int = 0,
@@ -578,7 +579,16 @@ class AppleMusicApi(
                         }
                         Log.w(TAG, "webPlayback decode failed for $catalogId: ${decodeError.message}")
                     }
-                    val assets = parsed.getOrNull()?.songList?.firstOrNull()?.assets.orEmpty()
+                    val firstSong = parsed.getOrNull()?.songList?.firstOrNull()
+                    val songId = runCatching {
+                        firstSong?.songId?.let { element ->
+                            when (element) {
+                                is kotlinx.serialization.json.JsonPrimitive -> element.contentOrNull
+                                else -> element.toString().trim('"')
+                            }
+                        }
+                    }.getOrNull().orEmpty().trim()
+                    val assets = firstSong?.assets.orEmpty()
                         .filter { it.url.isNotBlank() }
                     val progressiveExtensions = setOf("mp3", "m4a", "aac", "flac", "wav", "alac", "aiff")
                     fun isProgressive(asset: AppleWebPlaybackAsset): Boolean {
@@ -609,6 +619,7 @@ class AppleMusicApi(
                         .distinct()
                     return@withContext ApplePlaybackMedia(
                         widevineHlsUrls = hlsUrls,
+                        songId = songId,
                         progressiveUrl = progressive?.url,
                         progressiveFileExtension = progressive?.metadata?.fileExtension?.lowercase().orEmpty(),
                         progressiveBitrateKbps = progressive?.metadata?.bitRate ?: 0,
