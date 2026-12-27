@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Explicit
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -400,9 +401,9 @@ fun TrackDownloadButton(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Rounded.Download,
+                Icons.Rounded.HourglassTop,
                 contentDescription = "Queued for download",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -494,49 +495,13 @@ fun TrackRow(
                 )
             }
             if (showArtwork) {
-                Box(modifier = Modifier.size(52.dp)) {
-                    Artwork(
-                        url = track.artworkUrl,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        shape = RoundedCornerShape(12.dp),
-                        iconSize = 22.dp,
-                    )
-                    if (isDownloading || isQueued) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.Black.copy(alpha = if (isDownloading) 0.48f else 0.30f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (isDownloading) {
-                                if (rawProgress != null && rawProgress > 0.01f) {
-                                    CircularProgressIndicator(
-                                        progress = { animatedProgress },
-                                        modifier = Modifier.size(28.dp),
-                                        strokeWidth = 2.5.dp,
-                                        color = Color.White,
-                                        trackColor = Color.White.copy(alpha = 0.25f),
-                                    )
-                                } else {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(26.dp),
-                                        strokeWidth = 2.5.dp,
-                                        color = Color.White,
-                                    )
-                                }
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Download,
-                                    contentDescription = "Queued for download",
-                                    tint = Color.White.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                    }
-                }
+                Artwork(
+                    url = track.artworkUrl,
+                    contentDescription = null,
+                    modifier = Modifier.size(52.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    iconSize = 22.dp,
+                )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -622,7 +587,14 @@ fun TrackRow(
                     }
                 }
             }
-            if (isDownloading && rawProgress != null && rawProgress > 0.01f) {
+            if (isQueued) {
+                Text(
+                    text = "Queued",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else if (isDownloading && rawProgress != null && rawProgress > 0.01f) {
                 Text(
                     text = "${(rawProgress * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
@@ -643,7 +615,7 @@ fun TrackRow(
                     color = subtitleColor,
                 )
             }
-            if (showDownload && !isOffline && !(isDownloading && showArtwork)) {
+            if (showDownload && !isOffline) {
                 TrackDownloadButton(
                     state = downloadState,
                     onClick = onDownload,
