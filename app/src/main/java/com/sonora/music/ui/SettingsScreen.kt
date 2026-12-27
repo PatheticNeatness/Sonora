@@ -67,6 +67,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -151,6 +152,36 @@ fun SettingsScreen(
     var nativeCode by remember { mutableStateOf("") }
     var nativeCodeNotice by remember { mutableStateOf<String?>(null) }
     var nativeResending by remember { mutableStateOf(false) }
+    var subscriptionChecking by remember { mutableStateOf(false) }
+    var subscriptionError by remember { mutableStateOf(false) }
+    var subscriptionRefreshTick by remember { mutableStateOf(0) }
+
+    // Refresh the Apple Music subscription state whenever Settings opens or the account changes.
+    // Apple exposes this on /v1/me/account?meta=subscription as meta.subscription.active.
+    LaunchedEffect(session?.mediaUserToken, subscriptionRefreshTick) {
+        if (sessionStore.current == null) {
+            subscriptionChecking = false
+            subscriptionError = false
+            return@LaunchedEffect
+        }
+        subscriptionChecking = true
+        subscriptionError = false
+        val result = try {
+            Result.success(repo.accountSubscription())
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
+        val subscription = result.getOrNull()
+        val active = subscription?.active
+        if (active != null) {
+            sessionStore.updateSubscription(active, subscription.storefront)
+        } else {
+            subscriptionError = true
+        }
+        subscriptionChecking = false
+    }
 
     if (confirmSignOut) {
         AlertDialog(
@@ -500,7 +531,7 @@ fun SettingsScreen(
                                 text = if (currentSession == null) {
                                     "Sign in to unlock full tracks, library & downloads"
                                 } else {
-                                    "${storefrontName(currentSession.storefront)} (${currentSession.storefront.uppercase()}) · ${subscriptionLabel(currentSession.subscriptionType)}"
+                                    "${storefrontName(currentSession.storefront)} (${currentSession.storefront.uppercase()})"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -514,6 +545,12 @@ fun SettingsScreen(
                     }
                     if (currentSession != null) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        SubscriptionStatusRow(
+                            subscriptionType = currentSession.subscriptionType,
+                            checking = subscriptionChecking,
+                            failed = subscriptionError,
+                            onRetry = { subscriptionRefreshTick++ },
+                        )
                         KeyValueRow(
                             label = "Catalog playback",
                             value = if (currentSession.canPlayCatalog) "Full tracks" else "Preview clips only",
@@ -1172,6 +1209,72 @@ private fun AppIconChoiceTile(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun SubscriptionStatusRow(
+    subscriptionType: String,
+    checking: Boolean,
+    failed: Boolean,
+    onRetry: () -> Unit,
+) {
+    val normalized = subscriptionType.lowercase()
+    val hasKnownStatus = normalized.isNotBlank()
+    val active = normalized == "active"
+    val inactive = normalized == "inactive"
+    val label = when {
+        hasKnownStatus -> subscriptionLabel(normalized)
+        checking -> "Checking…"
+        failed -> "Unavailable"
+        else -> "Not reported"
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Subscription",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (checking && !hasKnownStatus) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = when {
+                    active -> MaterialTheme.colorScheme.primaryContainer
+                    inactive -> MaterialTheme.colorScheme.errorContainer
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                },
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = when {
+                        active -> MaterialTheme.colorScheme.onPrimaryContainer
+                        inactive -> MaterialTheme.colorScheme.onErrorContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                )
+            }
+            if (failed && !hasKnownStatus && !checking) {
+                TextButton(
+                    onClick = onRetry,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                ) {
+                    Text("Retry")
+                }
+            }
+        }
     }
 }
 

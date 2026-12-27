@@ -53,6 +53,20 @@ class SessionStore(context: Context) {
         if (normalized != current.storefront) save(current.copy(storefront = normalized))
     }
 
+    /** Updates cached Apple Music subscription state without rewriting unchanged sessions. */
+    @Synchronized
+    fun updateSubscription(active: Boolean, storefront: String? = null) {
+        val current = _session.value ?: return
+        val normalizedStorefront = storefront?.lowercase()?.takeIf { it.matches(Regex("^[a-z]{2}$")) }
+        val type = if (active) "active" else "inactive"
+        val next = current.copy(
+            subscriptionType = type,
+            canPlayCatalog = active,
+            storefront = normalizedStorefront ?: current.storefront,
+        )
+        if (next != current) save(next)
+    }
+
     @Synchronized
     fun clear() {
         _session.value = null

@@ -3,6 +3,7 @@ package com.sonora.music.data
 import android.net.Uri
 import com.sonora.music.api.AppleMusicApi
 import com.sonora.music.api.AppleResource
+import com.sonora.music.api.AppleSubscription
 import com.sonora.music.core.Album
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AppleSession
@@ -99,6 +100,8 @@ class MusicRepository(
             ?.value
             ?.let { saved -> synchronized(cacheLock) { playlistArtworkMemo.putAll(saved) } }
     }
+
+    suspend fun accountSubscription(): AppleSubscription = api.accountSubscription()
 
     private fun sessionHash(): Int = sessionStore.current?.mediaUserToken?.hashCode() ?: 0
     private fun homeKey(): String = "${activeStorefront()}:${sessionHash()}"

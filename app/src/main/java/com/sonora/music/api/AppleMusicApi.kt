@@ -626,6 +626,15 @@ class AppleMusicApi(
         (attrs["ttml"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
     }.getOrNull()
 
+    suspend fun accountSubscription(): AppleSubscription {
+        val body = get(
+            path = "/v1/me/account",
+            params = listOf("meta" to "subscription"),
+            requiresSession = true,
+        )
+        return json.decodeFromString<AppleAccountResponse>(body).meta.subscription
+    }
+
     private suspend fun get(
         path: String,
         params: List<Pair<String, String>> = emptyList(),
