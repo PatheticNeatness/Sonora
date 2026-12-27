@@ -108,6 +108,8 @@ fun LibraryScreen(
     var refreshTick by remember(token) { mutableIntStateOf(0) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showSongsMenu by remember { mutableStateOf(false) }
+    var showRemoveAllSongDownloadsConfirm by remember { mutableStateOf(false) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var editingPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var deletingPlaylist by remember { mutableStateOf<Playlist?>(null) }
@@ -119,6 +121,14 @@ fun LibraryScreen(
     val active by downloads.active.collectAsStateWithLifecycle()
     val playbackState by playback.state.collectAsStateWithLifecycle()
     val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
+
+    val librarySongs = data?.songs.orEmpty()
+    val uniqueLibrarySongs = remember(librarySongs) { librarySongs.distinctBy { it.stableKey } }
+    val downloadedLibrarySongsCount = uniqueLibrarySongs.count { t ->
+        val st = computeDownloadState(t, offline, active)
+        st == TrackDownloadState.OFFLINE_FULL || st == TrackDownloadState.OFFLINE_PREVIEW
+    }
+    val allLibrarySongsDownloaded = uniqueLibrarySongs.isNotEmpty() && downloadedLibrarySongsCount >= uniqueLibrarySongs.size
 
     LaunchedEffect(actionNotice) {
         if (actionNotice != null) {
@@ -246,6 +256,26 @@ fun LibraryScreen(
         )
     }
 
+    if (showRemoveAllSongDownloadsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRemoveAllSongDownloadsConfirm = false },
+            title = { Text("Remove all song downloads?") },
+            text = {
+                Text("Remove all $downloadedLibrarySongsCount downloaded song${if (downloadedLibrarySongsCount == 1) "" else "s"} (and their offline lyrics) from your Library songs?")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showRemoveAllSongDownloadsConfirm = false
+                    val removed = downloads.removeAll(uniqueLibrarySongs)
+                    actionNotice = "Removed $removed download${if (removed == 1) "" else "s"} from Library songs"
+                }) { Text("Remove all") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveAllSongDownloadsConfirm = false }) { Text("Cancel") }
+            },
+        )
+    }
+
     deletingPlaylist?.let { target ->
         AlertDialog(
             onDismissRequest = { deletingPlaylist = null },
@@ -355,14 +385,58 @@ fun LibraryScreen(
                                 }
                             }
                         }
-                        IconButton(onClick = { showCreatePlaylist = true }) {
-                            Icon(Icons.Rounded.Add, contentDescription = "New playlist")
+                        if (selectedTab == 0) {
+                            IconButton(onClick = { showCreatePlaylist = true }) {
+                                Icon(Icons.Rounded.Add, contentDescription = "New playlist")
+                            }
                         }
                         TopSyncAction(
                             syncing = syncing,
                             onSync = { if (!syncing) refreshTick++ },
                             contentDescription = "Sync library",
                         )
+                        if (selectedTab == 1 && uniqueLibrarySongs.isNotEmpty()) {
+                            Box {
+                                IconButton(onClick = { showSongsMenu = true }) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Songs options")
+                                }
+                                DropdownMenu(
+                                    expanded = showSongsMenu,
+                                    onDismissRequest = { showSongsMenu = false },
+                                ) {
+                                    if (!allLibrarySongsDownloaded) {
+                                        DropdownMenuItem(
+                                            text = { Text("Download all songs") },
+                                            leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                            onClick = {
+                                                showSongsMenu = false
+                                                val queued = downloads.enqueueAll(uniqueLibrarySongs)
+                                                actionNotice = if (queued > 0) {
+                                                    "Queued $queued song${if (queued == 1) "" else "s"} (with lyrics) for download"
+                                                } else {
+                                                    "All library songs are already downloaded or in progress"
+                                                }
+                                            },
+                                        )
+                                    }
+                                    if (downloadedLibrarySongsCount > 0) {
+                                        val removeLabel = if (allLibrarySongsDownloaded) {
+                                            "Remove all downloads"
+                                        } else {
+                                            "Remove all downloads ($downloadedLibrarySongsCount)"
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text(removeLabel) },
+                                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                            onClick = {
+                                                showSongsMenu = false
+                                                showRemoveAllSongDownloadsConfirm = true
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
             )
@@ -455,6 +529,22 @@ fun LibraryScreen(
                                 }
                         }
                     },
+                    onRemovePlaylistDownloads = { playlist ->
+                        scope.launch {
+                            runCatching { repo.loadPlaylist(playlist.id, library = true, force = false) }
+                                .onSuccess { detail ->
+                                    val removed = downloads.removeAll(detail.tracks)
+                                    actionNotice = if (removed > 0) {
+                                        "Removed $removed download${if (removed == 1) "" else "s"} from \"${playlist.title}\""
+                                    } else {
+                                        "No downloaded songs in \"${playlist.title}\""
+                                    }
+                                }
+                                .onFailure { err ->
+                                    actionNotice = err.message ?: "Could not check playlist downloads."
+                                }
+                        }
+                    },
                     onEditPlaylist = { editingPlaylist = it },
                     onDeletePlaylist = { deletingPlaylist = it },
                     onAddSongToPlaylist = { addToPlaylistTrack = it },
@@ -491,6 +581,7 @@ private fun keyedLibraryContent(
     onOpenAlbum: (Album) -> Unit,
     onCreatePlaylist: () -> Unit,
     onDownloadPlaylist: (Playlist) -> Unit,
+    onRemovePlaylistDownloads: (Playlist) -> Unit,
     onEditPlaylist: (Playlist) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
     onAddSongToPlaylist: (Track) -> Unit,
@@ -542,6 +633,7 @@ private fun keyedLibraryContent(
                         playlist = playlist,
                         onClick = { onOpenPlaylist(playlist) },
                         onDownload = { onDownloadPlaylist(playlist) },
+                        onRemoveDownloads = { onRemovePlaylistDownloads(playlist) },
                         onEdit = { onEditPlaylist(playlist) },
                         onDelete = { onDeletePlaylist(playlist) },
                     )
@@ -683,6 +775,7 @@ private fun LibraryPlaylistRow(
     playlist: Playlist,
     onClick: () -> Unit,
     onDownload: () -> Unit,
+    onRemoveDownloads: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -721,6 +814,14 @@ private fun LibraryPlaylistRow(
                     onClick = {
                         menuOpen = false
                         onDownload()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Remove all downloads") },
+                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onRemoveDownloads()
                     },
                 )
                 DropdownMenuItem(

@@ -147,7 +147,7 @@ class MusicRepository(
 
     private fun getOrLoadLibraryEntry(key: String): CacheEntry<LibraryData>? {
         synchronized(cacheLock) { libraryCache[key]?.let { return it } }
-        val loaded = diskCache?.read("library_$key", LibraryData.serializer()) ?: return null
+        val loaded = diskCache?.read("library_v2_$key", LibraryData.serializer()) ?: return null
         val entry = CacheEntry(loaded.value, loaded.savedAt)
         synchronized(cacheLock) { libraryCache[key] = entry }
         return entry
@@ -206,7 +206,7 @@ class MusicRepository(
                 async { runCatching { api.recentlyPlayedTracks(16) }.getOrDefault(emptyList()) }
             } else null
             val libraryDeferred = if (session != null) {
-                async { runCatching { api.libraryPlaylists(20) }.getOrDefault(emptyList()) }
+                async { runCatching { api.libraryPlaylists(limit = 20, maxPages = 1).items }.getOrDefault(emptyList()) }
             } else null
 
             val songs = songsDeferred.await().results.songs.firstOrNull()?.data.orEmpty()
@@ -286,19 +286,30 @@ class MusicRepository(
             }
         }
         val data = coroutineScope {
-            val playlistsDeferred = async { api.libraryPlaylists(50) }
+            val playlistsDeferred = async { api.libraryPlaylists(100) }
             val songsDeferred = async { api.librarySongs(100) }
-            val albumsDeferred = async { api.libraryAlbums(50) }
-            val playlists = playlistsDeferred.await().mapNotNull { it.toPlaylist(storefront) }
+            val albumsDeferred = async { api.libraryAlbums(100) }
+            val playlistsPage = playlistsDeferred.await()
+            val songsPage = songsDeferred.await()
+            val albumsPage = albumsDeferred.await()
+            val playlists = playlistsPage.items.mapIndexedNotNull { idx, res ->
+                res.toPlaylist(storefront, addedOrder = if (playlistsPage.sortedByDateAddedDesc) idx else -1)
+            }
+            val songs = songsPage.items.mapIndexedNotNull { idx, res ->
+                res.toTrack(storefront, addedOrder = if (songsPage.sortedByDateAddedDesc) idx else -1)
+            }
+            val albums = albumsPage.items.mapIndexedNotNull { idx, res ->
+                res.toAlbum(storefront, addedOrder = if (albumsPage.sortedByDateAddedDesc) idx else -1)
+            }
             LibraryData(
                 playlists = applyPlaylistOverrides(attachMissingPlaylistArtwork(playlists)),
-                songs = songsDeferred.await().mapNotNull { it.toTrack(storefront) },
-                albums = albumsDeferred.await().mapNotNull { it.toAlbum(storefront) },
+                songs = songs,
+                albums = albums,
             )
         }
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
-        diskCache?.write("library_$key", data, LibraryData.serializer(), now)
+        diskCache?.write("library_v2_$key", data, LibraryData.serializer(), now)
         return data
     }
 
@@ -636,7 +647,7 @@ class MusicRepository(
     }
 }
 
-fun AppleResource.toTrack(storefront: String): Track? {
+fun AppleResource.toTrack(storefront: String, addedOrder: Int = -1): Track? {
     if (id.isBlank() || attributes.name.isBlank()) return null
     val attr = attributes
     val isLibrary = type.startsWith("library-")
@@ -663,10 +674,11 @@ fun AppleResource.toTrack(storefront: String): Track? {
         libraryId = id.takeIf { isLibrary },
         catalogId = catalogId,
         dateAdded = attr.dateAdded.ifBlank { attr.lastModifiedDate },
+        addedOrder = addedOrder,
     )
 }
 
-fun AppleResource.toAlbum(storefront: String, forceLibrary: Boolean = false): Album? {
+fun AppleResource.toAlbum(storefront: String, forceLibrary: Boolean = false, addedOrder: Int = -1): Album? {
     if (id.isBlank() || attributes.name.isBlank()) return null
     val attr = attributes
     return Album(
@@ -681,10 +693,11 @@ fun AppleResource.toAlbum(storefront: String, forceLibrary: Boolean = false): Al
         isLibrary = forceLibrary || type.startsWith("library-"),
         isSingle = attr.isSingle == true,
         dateAdded = attr.dateAdded.ifBlank { attr.lastModifiedDate },
+        addedOrder = addedOrder,
     )
 }
 
-fun AppleResource.toPlaylist(storefront: String, forceLibrary: Boolean = false): Playlist {
+fun AppleResource.toPlaylist(storefront: String, forceLibrary: Boolean = false, addedOrder: Int = -1): Playlist {
     val attr = attributes
     val isLibrary = forceLibrary || type.startsWith("library-")
     return Playlist(
@@ -697,6 +710,7 @@ fun AppleResource.toPlaylist(storefront: String, forceLibrary: Boolean = false):
         storefront = storefront,
         isLibrary = isLibrary,
         dateAdded = attr.dateAdded.ifBlank { attr.lastModifiedDate },
+        addedOrder = addedOrder,
     )
 }
 

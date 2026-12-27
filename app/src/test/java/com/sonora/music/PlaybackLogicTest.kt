@@ -496,6 +496,15 @@ class PlaybackLogicTest {
         )
         assertEquals(listOf("p2", "p1"), datedPlaylists.sortedByOption(PlaylistSortOption.DATE_ADDED_DESC).map { it.id })
         assertEquals(listOf("p1", "p2"), datedPlaylists.sortedByOption(PlaylistSortOption.DATE_ADDED_ASC).map { it.id })
+
+        // Server-ordered Recently Added tracks (addedOrder 0 = newest) stay synchronized even without dateAdded strings.
+        val serverOrderedTracks = listOf(
+            Track(id = "s1", title = "Newest", artist = "A", addedOrder = 0),
+            Track(id = "s2", title = "Middle", artist = "B", addedOrder = 1),
+            Track(id = "s3", title = "Oldest", artist = "C", addedOrder = 2),
+        )
+        assertEquals(listOf("s1", "s2", "s3"), serverOrderedTracks.sortedByOption(SongSortOption.DATE_ADDED_DESC).map { it.id })
+        assertEquals(listOf("s3", "s2", "s1"), serverOrderedTracks.sortedByOption(SongSortOption.DATE_ADDED_ASC).map { it.id })
     }
 
     @Test

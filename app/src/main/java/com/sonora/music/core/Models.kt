@@ -22,6 +22,8 @@ data class Track(
     val libraryId: String? = null,
     val catalogId: String? = null,
     val dateAdded: String = "",
+    /** 0-based position from Apple's `sort=-dateAdded` response (0 = most recently added), or -1 if unknown. */
+    val addedOrder: Int = -1,
 ) {
     /** Apple catalog Adam ID when this track can be played in full, else null. */
     val playableCatalogId: String?
@@ -45,6 +47,7 @@ data class Album(
     val isLibrary: Boolean = false,
     val isSingle: Boolean = false,
     val dateAdded: String = "",
+    val addedOrder: Int = -1,
 )
 
 @Serializable
@@ -58,6 +61,7 @@ data class Playlist(
     val storefront: String = "us",
     val isLibrary: Boolean = false,
     val dateAdded: String = "",
+    val addedOrder: Int = -1,
 )
 
 @Serializable
@@ -112,19 +116,32 @@ enum class AlbumSortOption(val label: String) {
 
 fun List<Track>.sortedByOption(option: SongSortOption): List<Track> = when (option) {
     SongSortOption.DEFAULT -> this
-    SongSortOption.DATE_ADDED_DESC -> if (any { it.dateAdded.isNotBlank() }) {
-        withIndex()
-            .sortedWith(compareByDescending<IndexedValue<Track>> { it.value.dateAdded }.thenByDescending { it.index })
+    SongSortOption.DATE_ADDED_DESC -> when {
+        any { it.dateAdded.isNotBlank() } -> withIndex()
+            .sortedWith(
+                compareByDescending<IndexedValue<Track>> { it.value.dateAdded.isNotBlank() }
+                    .thenByDescending { it.value.dateAdded }
+                    .thenBy { if (it.value.addedOrder >= 0) it.value.addedOrder else Int.MAX_VALUE }
+                    .thenByDescending { it.index },
+            )
             .map { it.value }
-    } else {
-        asReversed()
+        any { it.addedOrder >= 0 } -> sortedWith(
+            compareBy<Track> { if (it.addedOrder >= 0) it.addedOrder else Int.MAX_VALUE },
+        )
+        else -> asReversed()
     }
-    SongSortOption.DATE_ADDED_ASC -> if (any { it.dateAdded.isNotBlank() }) {
-        withIndex()
-            .sortedWith(compareBy<IndexedValue<Track>> { it.value.dateAdded.ifBlank { "9999" } }.thenBy { it.index })
+    SongSortOption.DATE_ADDED_ASC -> when {
+        any { it.dateAdded.isNotBlank() } -> withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<Track>> { it.value.dateAdded.ifBlank { "9999" } }
+                    .thenByDescending { it.value.addedOrder }
+                    .thenBy { it.index },
+            )
             .map { it.value }
-    } else {
-        this
+        any { it.addedOrder >= 0 } -> sortedWith(
+            compareByDescending<Track> { it.addedOrder },
+        )
+        else -> this
     }
     SongSortOption.TITLE_ASC -> sortedBy { it.title.lowercase() }
     SongSortOption.TITLE_DESC -> sortedByDescending { it.title.lowercase() }
@@ -136,19 +153,32 @@ fun List<Track>.sortedByOption(option: SongSortOption): List<Track> = when (opti
 
 fun List<Playlist>.sortedByOption(option: PlaylistSortOption): List<Playlist> = when (option) {
     PlaylistSortOption.RECENTLY_ADDED -> this
-    PlaylistSortOption.DATE_ADDED_DESC -> if (any { it.dateAdded.isNotBlank() }) {
-        withIndex()
-            .sortedWith(compareByDescending<IndexedValue<Playlist>> { it.value.dateAdded }.thenByDescending { it.index })
+    PlaylistSortOption.DATE_ADDED_DESC -> when {
+        any { it.dateAdded.isNotBlank() } -> withIndex()
+            .sortedWith(
+                compareByDescending<IndexedValue<Playlist>> { it.value.dateAdded.isNotBlank() }
+                    .thenByDescending { it.value.dateAdded }
+                    .thenBy { if (it.value.addedOrder >= 0) it.value.addedOrder else Int.MAX_VALUE }
+                    .thenByDescending { it.index },
+            )
             .map { it.value }
-    } else {
-        asReversed()
+        any { it.addedOrder >= 0 } -> sortedWith(
+            compareBy<Playlist> { if (it.addedOrder >= 0) it.addedOrder else Int.MAX_VALUE },
+        )
+        else -> asReversed()
     }
-    PlaylistSortOption.DATE_ADDED_ASC -> if (any { it.dateAdded.isNotBlank() }) {
-        withIndex()
-            .sortedWith(compareBy<IndexedValue<Playlist>> { it.value.dateAdded.ifBlank { "9999" } }.thenBy { it.index })
+    PlaylistSortOption.DATE_ADDED_ASC -> when {
+        any { it.dateAdded.isNotBlank() } -> withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<Playlist>> { it.value.dateAdded.ifBlank { "9999" } }
+                    .thenByDescending { it.value.addedOrder }
+                    .thenBy { it.index },
+            )
             .map { it.value }
-    } else {
-        this
+        any { it.addedOrder >= 0 } -> sortedWith(
+            compareByDescending<Playlist> { it.addedOrder },
+        )
+        else -> this
     }
     PlaylistSortOption.TITLE_ASC -> sortedBy { it.title.lowercase() }
     PlaylistSortOption.TITLE_DESC -> sortedByDescending { it.title.lowercase() }
@@ -157,19 +187,32 @@ fun List<Playlist>.sortedByOption(option: PlaylistSortOption): List<Playlist> = 
 
 fun List<Album>.sortedByOption(option: AlbumSortOption): List<Album> = when (option) {
     AlbumSortOption.RECENTLY_ADDED -> this
-    AlbumSortOption.DATE_ADDED_DESC -> if (any { it.dateAdded.isNotBlank() }) {
-        withIndex()
-            .sortedWith(compareByDescending<IndexedValue<Album>> { it.value.dateAdded }.thenByDescending { it.index })
+    AlbumSortOption.DATE_ADDED_DESC -> when {
+        any { it.dateAdded.isNotBlank() } -> withIndex()
+            .sortedWith(
+                compareByDescending<IndexedValue<Album>> { it.value.dateAdded.isNotBlank() }
+                    .thenByDescending { it.value.dateAdded }
+                    .thenBy { if (it.value.addedOrder >= 0) it.value.addedOrder else Int.MAX_VALUE }
+                    .thenByDescending { it.index },
+            )
             .map { it.value }
-    } else {
-        asReversed()
+        any { it.addedOrder >= 0 } -> sortedWith(
+            compareBy<Album> { if (it.addedOrder >= 0) it.addedOrder else Int.MAX_VALUE },
+        )
+        else -> asReversed()
     }
-    AlbumSortOption.DATE_ADDED_ASC -> if (any { it.dateAdded.isNotBlank() }) {
-        withIndex()
-            .sortedWith(compareBy<IndexedValue<Album>> { it.value.dateAdded.ifBlank { "9999" } }.thenBy { it.index })
+    AlbumSortOption.DATE_ADDED_ASC -> when {
+        any { it.dateAdded.isNotBlank() } -> withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<Album>> { it.value.dateAdded.ifBlank { "9999" } }
+                    .thenByDescending { it.value.addedOrder }
+                    .thenBy { it.index },
+            )
             .map { it.value }
-    } else {
-        this
+        any { it.addedOrder >= 0 } -> sortedWith(
+            compareByDescending<Album> { it.addedOrder },
+        )
+        else -> this
     }
     AlbumSortOption.TITLE_ASC -> sortedBy { it.title.lowercase() }
     AlbumSortOption.ARTIST_ASC -> sortedWith(compareBy<Album> { it.artist.lowercase() }.thenBy { it.title.lowercase() })

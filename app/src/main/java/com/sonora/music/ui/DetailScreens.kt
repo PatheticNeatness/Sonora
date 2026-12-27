@@ -204,6 +204,7 @@ private fun ReleaseScreen(
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var actionNotice by remember { mutableStateOf<String?>(null) }
     var highlightedTrackKey by remember(loadKey, focusTrackKey) { mutableStateOf(focusTrackKey) }
+    var didAutoScrollToCurrent by remember(loadKey) { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val playbackState by playback.state.collectAsStateWithLifecycle()
@@ -247,15 +248,32 @@ private fun ReleaseScreen(
         }
     }
 
+    val headerItemsCount = 1 +
+        (if (!actionNotice.isNullOrBlank()) 1 else 0) +
+        (if (syncError != null) 1 else 0)
+
     LaunchedEffect(focusTrackKey, displayedTracks.size) {
         val key = focusTrackKey ?: return@LaunchedEffect
         val idx = displayedTracks.indexOfFirst { it.stableKey == key }
         if (idx >= 0) {
-            // +1 accounts for the ReleaseHeader item at index 0.
-            listState.animateScrollToItem((idx + 1).coerceAtLeast(0))
+            listState.animateScrollToItem((idx + headerItemsCount).coerceAtLeast(0))
             highlightedTrackKey = key
             delay(2600)
             if (highlightedTrackKey == key) highlightedTrackKey = null
+        }
+    }
+
+    // When entering a playlist/album again, jump directly to the currently playing track if it belongs here.
+    LaunchedEffect(loadKey, focusTrackKey, displayedTracks.size) {
+        if (focusTrackKey != null || didAutoScrollToCurrent || displayedTracks.isEmpty()) return@LaunchedEffect
+        val currentKey = playbackState.nowPlaying?.track?.stableKey
+        didAutoScrollToCurrent = true
+        if (currentKey != null) {
+            val idx = displayedTracks.indexOfFirst { it.stableKey == currentKey }
+            if (idx > 0) {
+                // Keep 1 item of context above the playing track so it is cleanly visible right away.
+                listState.scrollToItem((idx + headerItemsCount - 1).coerceAtLeast(0))
+            }
         }
     }
 
@@ -434,16 +452,7 @@ private fun ReleaseScreen(
                                 Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist options")
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                                if (allDownloaded) {
-                                    DropdownMenuItem(
-                                        text = { Text("Remove all downloads") },
-                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                                        onClick = {
-                                            showMenu = false
-                                            showRemoveDownloadsConfirm = true
-                                        },
-                                    )
-                                } else {
+                                if (!allDownloaded) {
                                     DropdownMenuItem(
                                         text = { Text("Download entire $kindLabel") },
                                         leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
@@ -456,6 +465,21 @@ private fun ReleaseScreen(
                                             } else {
                                                 "All songs are already downloaded or in progress"
                                             }
+                                        },
+                                    )
+                                }
+                                if (downloadedCount > 0) {
+                                    val removeLabel = if (allDownloaded) {
+                                        "Remove all downloads"
+                                    } else {
+                                        "Remove all downloads ($downloadedCount)"
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(removeLabel) },
+                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                        onClick = {
+                                            showMenu = false
+                                            showRemoveDownloadsConfirm = true
                                         },
                                     )
                                 }
