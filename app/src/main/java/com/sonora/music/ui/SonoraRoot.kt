@@ -272,7 +272,6 @@ fun SonoraRoot() {
         chromeRevealJob.value?.cancel()
         chromeVisible.value = true
     }
-
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
         LaunchedEffect(Unit) {
@@ -288,6 +287,12 @@ fun SonoraRoot() {
 
     SonoraTheme(settings) {
         val nowPlayingOpen = showNowPlaying && playbackState.nowPlaying != null
+        LaunchedEffect(nowPlayingOpen) {
+            if (!nowPlayingOpen) {
+                chromeRevealJob.value?.cancel()
+                chromeVisible.value = true
+            }
+        }
         BackHandler(enabled = showLogin) { showLogin = false }
         BackHandler(enabled = nowPlayingOpen && !showLogin) { showNowPlaying = false }
         BackHandler(enabled = showSettings && !nowPlayingOpen && !showLogin) { showSettings = false }
@@ -484,7 +489,12 @@ fun SonoraRoot() {
                 }
             }
 
-            if (nowPlayingOpen) {
+            AnimatedVisibility(
+                visible = nowPlayingOpen,
+                modifier = Modifier.fillMaxSize(),
+                enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn(),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(),
+            ) {
                 ScreenLayer {
                     NowPlayingScreen(
                         playback = container.playback,

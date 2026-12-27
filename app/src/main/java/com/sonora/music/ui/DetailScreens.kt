@@ -3,6 +3,13 @@ package com.sonora.music.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -39,6 +47,8 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -63,9 +73,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,9 +86,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.Album
@@ -92,6 +111,7 @@ import com.sonora.music.data.MusicRepository
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -411,11 +431,69 @@ private fun ReleaseScreen(
     }
 
     val listBottomPadding = LocalBottomOverlayPadding.current + 16.dp
+    val listTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
+    val canScroll by remember {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
+    val topBarVisible = remember { mutableStateOf(true) }
+    val topBarRevealJob = remember { mutableStateOf<Job?>(null) }
+    val topBarScrollConnection = remember(scope) {
+        object : NestedScrollConnection {
+            private fun scheduleReveal(delayMs: Long) {
+                topBarRevealJob.value?.cancel()
+                topBarRevealJob.value = scope.launch {
+                    delay(delayMs)
+                    topBarVisible.value = true
+                }
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                val dy = kotlin.math.abs(consumed.y)
+                val threshold = if (source == NestedScrollSource.SideEffect) 4f else 1f
+                if (dy >= threshold) {
+                    if (topBarVisible.value) topBarVisible.value = false
+                    scheduleReveal(160L)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (!topBarVisible.value) scheduleReveal(80L)
+                return Velocity.Zero
+            }
+        }
+    }
+    LaunchedEffect(loadKey) {
+        topBarRevealJob.value?.cancel()
+        topBarVisible.value = true
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
+            AnimatedVisibility(
+                visible = topBarVisible.value,
+                enter = slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to MaterialTheme.colorScheme.background.copy(alpha = 0.97f),
+                            0.62f to MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            ) {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent,
+                ),
                 title = {
                     Text(detail?.title ?: title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
@@ -527,10 +605,12 @@ private fun ReleaseScreen(
                     }
                 },
             )
+            }
+            }
         },
-    ) { padding ->
+    ) { _ ->
         val release = detail
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Box(modifier = Modifier.fillMaxSize().nestedScroll(topBarScrollConnection)) {
             when {
                 loading && release == null -> AppLoading(label = "Loading tracks…", modifier = Modifier.align(Alignment.Center))
                 error != null && release == null -> ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
@@ -543,7 +623,7 @@ private fun ReleaseScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = listBottomPadding),
+                        contentPadding = PaddingValues(top = listTopPadding, bottom = listBottomPadding),
                     ) {
                         if (!actionNotice.isNullOrBlank()) {
                             item(key = "release-action-notice") {
@@ -739,6 +819,64 @@ private fun ReleaseScreen(
                     }
                 }
             }
+            AnimatedVisibility(
+                visible = !isAlbum && canScroll && release != null,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = LocalBottomOverlayPadding.current),
+                enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                    scaleIn(MaterialTheme.motionScheme.fastSpatialSpec(), initialScale = 0.85f),
+                exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                    scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.85f),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    PlaylistJumpButton(
+                        icon = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "Jump to top of playlist",
+                        onClick = {
+                            scope.launch { listState.animateScrollToItem(0) }
+                        },
+                    )
+                    PlaylistJumpButton(
+                        icon = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Jump to bottom of playlist",
+                        onClick = {
+                            scope.launch {
+                                val last = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                if (last > 0) listState.animateScrollToItem(last)
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistJumpButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.size(44.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }

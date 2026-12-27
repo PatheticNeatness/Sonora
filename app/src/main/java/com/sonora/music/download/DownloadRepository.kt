@@ -349,7 +349,7 @@ class DownloadRepository(
 
     private suspend fun process(track: Track) {
         val key = track.stableKey
-        updateActive(key) { it?.copy(status = DownloadStatus.RUNNING, progress = 0.05f, message = null) }
+        updateActive(key) { it?.copy(status = DownloadStatus.RUNNING, progress = 0.05f, message = "Preparing stream") }
         val dir = File(offlineRoot, safeDirName(key))
         dir.deleteRecursively()
         dir.mkdirs()
@@ -435,7 +435,12 @@ class DownloadRepository(
         extraNote: String? = null,
     ) {
         val prepared = hls.downloadForOffline(track, dir, qualityOverride = quality) { fraction, _ ->
-            updateActive(key) { it?.copy(progress = (fraction * 0.82f).coerceIn(0.05f, 0.82f)) }
+            updateActive(key) {
+                it?.copy(
+                    progress = (fraction * 0.82f).coerceIn(0.05f, 0.82f),
+                    message = "Downloading audio",
+                )
+            }
         }
         val adamId = prepared.licenseAdamId.ifBlank { track.playableCatalogId }
             ?: throw IOException("Not a catalog track")
@@ -567,7 +572,12 @@ class DownloadRepository(
                         output.write(buffer, 0, read)
                         downloaded += read
                         val fraction = if (total > 0) downloaded.toFloat() / total else 0.5f
-                        updateActive(key) { it?.copy(progress = (fraction * 0.9f).coerceIn(0.05f, 0.9f)) }
+                        updateActive(key) {
+                            it?.copy(
+                                progress = (fraction * 0.9f).coerceIn(0.05f, 0.9f),
+                                message = "Downloading preview",
+                            )
+                        }
                     }
                 }
             }

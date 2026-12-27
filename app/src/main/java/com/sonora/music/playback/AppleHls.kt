@@ -22,8 +22,13 @@ import com.sonora.music.transcode.TranscodeCapabilities
 import com.sonora.music.transcode.WidevineDecryptionSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -36,6 +41,8 @@ import java.io.IOException
 import java.net.URI
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 data class HlsVariant(
     val group: String,
@@ -148,6 +155,12 @@ class AppleHlsResolver(
         val url: String,
         val adamId: String,
         val isLibrary: Boolean,
+    )
+
+    private data class SegmentTask(
+        val url: String,
+        val range: Pair<Long, Long>?,
+        val name: String,
     )
 
     suspend fun prepareOnline(
@@ -751,17 +764,20 @@ class AppleHlsResolver(
         val initFile = downloadInitSegment(rewritten, kids, File(workDir, "init.mp4"))
         val split = splitAtSecondKeyBlock(rewritten)
         val totalSegments = countSegments(split.intro ?: "") + countSegments(split.main) + 1
-        var doneSegments = 0
-        var totalBytes = initFile?.length() ?: 0L
-        onProgress(0f, totalBytes)
+        val doneSegments = AtomicInteger(0)
+        val totalBytes = AtomicLong(initFile?.length() ?: 0L)
+        val progressLock = Any()
+        onProgress(0f, totalBytes.get())
 
-        suspend fun localize(content: String, fileName: String, prefix: String): Triple<File, String, Long> {
+        val segmentPermits = Semaphore(4)
+
+        suspend fun localize(content: String, fileName: String, prefix: String): File {
             val lines = content.split("\r\n", "\n")
             val out = StringBuilder()
             var segmentIndex = 0
             var pendingRange: Pair<Long, Long?>? = null
             val nextOffsetByUrl = mutableMapOf<String, Long>()
-            var localBytes = 0L
+            val tasks = mutableListOf<SegmentTask>()
             for (line in lines) {
                 when {
                     line.startsWith("#EXT-X-MAP") -> {
@@ -783,35 +799,48 @@ class AppleHlsResolver(
                             nextOffsetByUrl[url] = offset + len
                             len to offset
                         }
-                        val bytes = fetchBytes(url, resolvedRange)
                         pendingRange = null
                         val name = "${prefix}_%04d.m4s".format(segmentIndex++)
-                        File(workDir, name).writeBytes(bytes)
-                        localBytes += bytes.size
-                        totalBytes += bytes.size
-                        doneSegments++
-                        onProgress(doneSegments.toFloat() / totalSegments.coerceAtLeast(1), totalBytes)
+                        tasks += SegmentTask(url, resolvedRange, name)
                         out.append(name).append('\n')
                     }
                 }
             }
+            // Fetch several segments concurrently; Apple's CDN supports parallel range/segment requests.
+            // Progress is still reported in a serialized callback so the UI never sees out-of-order jumps.
+            coroutineScope {
+                tasks.map { task ->
+                    async(Dispatchers.IO) {
+                        val bytes = segmentPermits.withPermit { fetchBytes(task.url, task.range) }
+                        File(workDir, task.name).writeBytes(bytes)
+                        synchronized(progressLock) {
+                            val updatedBytes = totalBytes.addAndGet(bytes.size.toLong())
+                            val updatedDone = doneSegments.incrementAndGet()
+                            onProgress(
+                                updatedDone.toFloat() / totalSegments.coerceAtLeast(1),
+                                updatedBytes,
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
             val file = File(workDir, fileName)
             file.writeText(out.toString())
-            return Triple(file, content, localBytes)
+            return file
         }
 
         // Intro and main are separate playlists, so their segment files must never share names.
-        val mainResult = localize(split.main, "main.m3u8", "main")
-        val introResult = split.intro?.let { localize(it, "intro.m3u8", "intro") }
+        val mainFile = localize(split.main, "main.m3u8", "main")
+        val introFile = split.intro?.let { localize(it, "intro.m3u8", "intro") }
         val mainPssh = widevinePssh(split.main) ?: variant.pssh
         val introPssh = split.intro?.let { widevinePssh(it) }
 
         return OfflinePrepared(
-            mainFile = mainResult.first,
-            introFile = introResult?.first,
+            mainFile = mainFile,
+            introFile = introFile,
             mainPssh = mainPssh,
             introPssh = introPssh,
-            bytes = totalBytes,
+            bytes = totalBytes.get(),
             quality = variant.quality,
             fallbackNote = variant.fallbackNote,
             rawInitFile = File(workDir, "init_raw.mp4").takeIf { it.exists() },
@@ -829,37 +858,48 @@ class AppleHlsResolver(
             add("us")
         }.filter { it.matches(Regex("^[a-z]{2}$")) }.distinct()
         var lookupStorefront = storefronts.firstOrNull() ?: "us"
-        val assetUrl = if (sessionStore.current != null) {
-            runCatching { api.playAssetUrl(catalogId) }.getOrNull()
-        } else null
-        // A track's inline enhancedHls can be missing (older library rows) or FairPlay-only; a fresh
-        // catalog song read is the last URL source before looking for another catalog edition.
         var refetchedResource: AppleResource? = null
-        if (sessionStore.current != null) {
-            for (sf in storefronts) {
-                val resource = runCatching { api.catalogSong(sf, catalogId) }.getOrNull() ?: continue
-                if (refetchedResource == null) {
-                    refetchedResource = resource
-                    lookupStorefront = sf
-                }
-                if (resource.attributes.isrc.isNotBlank() ||
-                    resource.attributes.extendedAssetUrls.enhancedHls.isNotBlank()
-                ) {
-                    refetchedResource = resource
-                    lookupStorefront = sf
-                    break
-                }
-            }
-        }
-        val refetched = refetchedResource?.attributes?.extendedAssetUrls?.enhancedHls
-            ?.takeIf { it.isNotBlank() }
+        var remoteSourcesLoaded = sessionStore.current == null
         var candidates = buildList {
             track.enhancedHls?.takeIf { it.isNotBlank() }?.let {
                 add(AssetCandidate(it, catalogId, track.isLibrary))
             }
-            refetched?.let { add(AssetCandidate(it, catalogId, track.isLibrary)) }
-            assetUrl?.let { add(AssetCandidate(it, catalogId, track.isLibrary)) }
-        }.distinctBy { it.url }
+        }
+        // Fetch play/assets and the catalog song only when the inline asset is missing or
+        // unusable. Most tracks already carry a working enhancedHls URL, so this avoids two
+        // network round-trips before every download or stream starts.
+        suspend fun loadRemoteCandidateSources() {
+            if (remoteSourcesLoaded) return
+            remoteSourcesLoaded = true
+            if (sessionStore.current == null) return
+            val assetUrl = coroutineScope {
+                val assetDeferred = async { runCatching { api.playAssetUrl(catalogId) }.getOrNull() }
+                for (sf in storefronts) {
+                    val resource = runCatching { api.catalogSong(sf, catalogId) }.getOrNull() ?: continue
+                    if (refetchedResource == null) {
+                        refetchedResource = resource
+                        lookupStorefront = sf
+                    }
+                    if (resource.attributes.isrc.isNotBlank() ||
+                        resource.attributes.extendedAssetUrls.enhancedHls.isNotBlank()
+                    ) {
+                        refetchedResource = resource
+                        lookupStorefront = sf
+                        break
+                    }
+                }
+                assetDeferred.await()
+            }
+            val refetched = refetchedResource?.attributes?.extendedAssetUrls?.enhancedHls
+                ?.takeIf { it.isNotBlank() }
+            val extras = buildList {
+                refetched?.let { add(AssetCandidate(it, catalogId, track.isLibrary)) }
+                assetUrl?.let { add(AssetCandidate(it, catalogId, track.isLibrary)) }
+            }
+            if (extras.isNotEmpty()) {
+                candidates = (candidates + extras).distinctBy { it.url }
+            }
+        }
         val caps = TranscodeCapabilities.current()
         val losslessAvailable = caps.losslessPlayable
         val effectiveQuality = quality.effectiveForDevice(losslessAvailable)
@@ -873,6 +913,11 @@ class AppleHlsResolver(
 
         while (true) {
             if (candidateIndex >= candidates.size) {
+                if (!remoteSourcesLoaded) {
+                    val before = candidates.size
+                    loadRemoteCandidateSources()
+                    if (candidates.size > before) continue
+                }
                 // Some older albums only publish FairPlay-keyed HLS playlists. The same recording
                 // (same ISRC) is often re-released under another catalog song ID with Widevine keys.
                 // Only do this extra lookup when the track's own assets yielded no Widevine variant.
@@ -883,39 +928,49 @@ class AppleHlsResolver(
                 val alternates = mutableListOf<AppleResource>()
                 if (sessionStore.current != null) {
                     if (isrc != null) {
-                        for (sf in lookupStorefronts) {
-                            val byIsrc = runCatching { api.catalogSongsByIsrc(sf, isrc) }
-                                .getOrDefault(emptyList())
-                            if (byIsrc.isNotEmpty()) {
-                                alternates += byIsrc
-                            } else {
-                                val searched = runCatching {
-                                    api.search(sf, "${track.title} ${track.artist}".trim(), limit = 25)
-                                }.getOrNull()?.songs?.data.orEmpty()
-                                alternates += searched.filter {
-                                    it.attributes.isrc.equals(isrc, ignoreCase = true)
+                        // Query storefronts concurrently: on FairPlay-only catalog tracks this
+                        // lookup used to hold downloads at 5% for several seconds.
+                        val found = coroutineScope {
+                            lookupStorefronts.map { sf ->
+                                async(Dispatchers.IO) {
+                                    val byIsrc = runCatching { api.catalogSongsByIsrc(sf, isrc) }
+                                        .getOrDefault(emptyList())
+                                    if (byIsrc.isNotEmpty()) {
+                                        byIsrc
+                                    } else {
+                                        val searched = runCatching {
+                                            api.search(sf, "${track.title} ${track.artist}".trim(), limit = 25)
+                                        }.getOrNull()?.songs?.data.orEmpty()
+                                        searched.filter {
+                                            it.attributes.isrc.equals(isrc, ignoreCase = true)
+                                        }
+                                    }
                                 }
-                            }
+                            }.awaitAll().flatten()
                         }
+                        alternates += found
                     }
                     if (alternates.isEmpty()) {
-                        for (sf in lookupStorefronts) {
-                            val searched = runCatching {
-                                api.search(sf, "${track.title} ${track.artist}".trim(), limit = 25)
-                            }.getOrNull()?.songs?.data.orEmpty()
-                            val matched = searched.filter { resource ->
-                                val attr = resource.attributes
-                                val isrcMatch = isrc != null && attr.isrc.equals(isrc, ignoreCase = true)
-                                val titleMatch = normalizedSongTitle(attr.name) ==
-                                    normalizedSongTitle(track.title) &&
-                                    (attr.artistName.equals(track.artist, ignoreCase = true) ||
-                                        attr.artistName.contains(track.artist, ignoreCase = true) ||
-                                        track.artist.contains(attr.artistName, ignoreCase = true)) &&
-                                    (track.durationMs <= 0L ||
-                                        kotlin.math.abs(attr.durationInMillis - track.durationMs) <= 5000L)
-                                isrcMatch || titleMatch
-                            }
-                            if (matched.isNotEmpty()) alternates += matched
+                        val searchedAll = coroutineScope {
+                            lookupStorefronts.map { sf ->
+                                async(Dispatchers.IO) {
+                                    runCatching {
+                                        api.search(sf, "${track.title} ${track.artist}".trim(), limit = 25)
+                                    }.getOrNull()?.songs?.data.orEmpty()
+                                }
+                            }.awaitAll().flatten()
+                        }
+                        alternates += searchedAll.filter { resource ->
+                            val attr = resource.attributes
+                            val isrcMatch = isrc != null && attr.isrc.equals(isrc, ignoreCase = true)
+                            val titleMatch = normalizedSongTitle(attr.name) ==
+                                normalizedSongTitle(track.title) &&
+                                (attr.artistName.equals(track.artist, ignoreCase = true) ||
+                                    attr.artistName.contains(track.artist, ignoreCase = true) ||
+                                    track.artist.contains(attr.artistName, ignoreCase = true)) &&
+                                (track.durationMs <= 0L ||
+                                    kotlin.math.abs(attr.durationInMillis - track.durationMs) <= 5000L)
+                            isrcMatch || titleMatch
                         }
                     }
                 }

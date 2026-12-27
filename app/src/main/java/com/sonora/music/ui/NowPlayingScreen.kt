@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -103,12 +104,20 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -149,7 +158,13 @@ fun NowPlayingScreen(
     val activeDownloads by downloads.active.collectAsStateWithLifecycle()
     val now = state.nowPlaying
     val scope = rememberCoroutineScope()
-
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 110.dp.toPx() }
+    val dismissFlingVelocityPx = with(density) { 700.dp.toPx() }
+    var dismissDragOffset by remember { mutableFloatStateOf(0f) }
+    var playerHeightPx by remember { mutableFloatStateOf(1f) }
+    val dragShape = remember { RoundedCornerShape(28.dp) }
+    val currentOnBack by rememberUpdatedState(onBack)
     var showMenu by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showAboutSong by remember { mutableStateOf(false) }
@@ -162,6 +177,54 @@ fun NowPlayingScreen(
     var findingInPlaylist by remember { mutableStateOf(false) }
 
     BackHandler(enabled = showLyrics) { showLyrics = false }
+
+    // Swipe down at the top of the player to minimize it back into the mini player.
+    val dismissNestedScroll = remember(showLyrics) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (showLyrics || dismissDragOffset <= 0f) return Offset.Zero
+                if (available.y < 0f) {
+                    val next = (dismissDragOffset + available.y).coerceAtLeast(0f)
+                    val consumed = next - dismissDragOffset
+                    dismissDragOffset = next
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (showLyrics || available.y <= 0f) return Offset.Zero
+                val maxOffset = playerHeightPx.coerceAtLeast(1f)
+                val next = (dismissDragOffset + available.y).coerceAtMost(maxOffset)
+                val consumedDy = next - dismissDragOffset
+                dismissDragOffset = next
+                return Offset(0f, consumedDy)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (showLyrics || dismissDragOffset <= 0f) return Velocity.Zero
+                if (dismissDragOffset >= dismissThresholdPx || available.y >= dismissFlingVelocityPx) {
+                    currentOnBack()
+                } else {
+                    animate(
+                        initialValue = dismissDragOffset,
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) { value, _ ->
+                        dismissDragOffset = value
+                    }
+                }
+                return available
+            }
+        }
+    }
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val useArtworkBg = artworkBackground && now != null
@@ -279,7 +342,22 @@ fun NowPlayingScreen(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { playerHeightPx = it.height.coerceAtLeast(1).toFloat() }
+            .nestedScroll(dismissNestedScroll)
+            .graphicsLayer {
+                val dragProgress = (dismissDragOffset / playerHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                translationY = dismissDragOffset
+                val scale = 1f - 0.04f * dragProgress
+                scaleX = scale
+                scaleY = scale
+                alpha = 1f - 0.12f * dragProgress
+                clip = dismissDragOffset > 0f
+                shape = dragShape
+            },
+    ) {
         if (useArtworkBg) {
             ArtworkMeshBackground(
                 palette = palette,
