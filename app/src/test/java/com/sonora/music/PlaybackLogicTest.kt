@@ -1,0 +1,363 @@
+package com.sonora.music
+
+import com.sonora.music.api.AppleArtwork
+import com.sonora.music.api.AppleAssetUrls
+import com.sonora.music.api.AppleAttributes
+import com.sonora.music.api.ApplePlayParams
+import com.sonora.music.api.ApplePreview
+import com.sonora.music.api.AppleResource
+import com.sonora.music.auth.AppleAuthManager
+import com.sonora.music.core.AudioQuality
+import com.sonora.music.core.AudioQualityInfo
+import com.sonora.music.core.Track
+import com.sonora.music.core.artworkAt
+import com.sonora.music.data.toTrack
+import com.sonora.music.playback.AppleHlsResolver
+import com.sonora.music.playback.AppleWidevineDrmCallback
+import com.sonora.music.update.GitHubReleaseAsset
+import com.sonora.music.update.GitHubReleaseDto
+import com.sonora.music.update.UpdateChecker
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Base64
+
+class PlaybackLogicTest {
+    private val defaultPssh =
+        "data:text/plain;base64,AAAAOHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAABgSEAAAAAAAAAAAczEvZTEgICBI88aJmwY="
+    private val contentPssh =
+        "data:text/plain;base64,AAAAOHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAABgSEAAAAABKyuAsYzIyICAgICBI88aJmwY="
+
+    private val master = """
+        #EXTM3U
+        #EXT-X-VERSION:7
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio-stereo-256",AUTOSELECT=YES,CHANNELS="2",NAME="songEnhanced"
+
+        #EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=263899,_AVG-BANDWIDTH=263899,BANDWIDTH=268099,CODECS="mp4a.40.2",AUDIO="audio-stereo-256"
+        P_default_gr256.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=770575,CODECS="ec-3",AUDIO="audio-atmos-2768"
+        P_default_atmos.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=1949965,CODECS="alac",AUDIO="audio-alac-stereo-48000-24"
+        P_default_alac.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=137835,CODECS="mp4a.40.2",AUDIO="audio-stereo-128"
+        P_default_gr128.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=77266,CODECS="mp4a.40.5",AUDIO="audio-HE-stereo-64"
+        P_default_gr64.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=272935,CODECS="mp4a.40.2",AUDIO="audio-stereo-256-binaural"
+        P_default_gr256_bm.m3u8
+    """.trimIndent()
+
+    // Mirrors a real Apple enhancedHls media playlist: three EXT-X-KEY tags per key block
+    // (FairPlay streaming key delivery, FairPlay certificate data URI, and Widevine PSSH).
+    private val media = """
+        #EXTM3U
+        #EXT-X-TARGETDURATION:15
+        #EXT-X-VERSION:7
+        #EXT-X-MEDIA-SEQUENCE:0
+        #EXT-X-PLAYLIST-TYPE:VOD
+        #EXT-X-INDEPENDENT-SEGMENTS
+        #EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://itunes.apple.com/P000000000/s1/e1",KEYFORMAT="com.apple.streamingkeydelivery",KEYFORMATVERSIONS="1"
+        #EXT-X-KEY:METHOD=SAMPLE-AES,URI="data:text/plain;charset=UTF-16;base64,vgEAAAEAAQ",KEYFORMAT="com.apple.streamingkeydelivery",KEYFORMATVERSIONS="1"
+        #EXT-X-KEY:METHOD=SAMPLE-AES,URI="$defaultPssh",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1"
+        #EXT-X-MAP:URI="P_default_m.mp4",BYTERANGE="1124@0"
+        #EXTINF:14.99733,
+        #EXT-X-BYTERANGE:497419@1124
+        P_default_m.mp4
+        #EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://itunes.apple.com/p1254809644/c22",KEYFORMAT="com.apple.streamingkeydelivery",KEYFORMATVERSIONS="1"
+        #EXT-X-KEY:METHOD=SAMPLE-AES,URI="data:text/plain;charset=UTF-16;base64,vgEAAAEAAQ",KEYFORMAT="com.apple.streamingkeydelivery",KEYFORMATVERSIONS="1"
+        #EXT-X-KEY:METHOD=SAMPLE-AES,URI="$contentPssh",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1"
+        #EXTINF:14.99733,
+        #EXT-X-BYTERANGE:494339@498543
+        P_default_m.mp4
+        #EXTINF:1.64898,
+        #EXT-X-BYTERANGE:27886@7942274
+        P_default_m.mp4
+        #EXT-X-ENDLIST
+    """.trimIndent() + "\n"
+
+    @Test
+    fun masterParsingSkipsBlankLinesAndSortsPreferredGroups() {
+        val variants = AppleHlsResolver.preferredVariants(master)
+        assertEquals(4, variants.size)
+        assertEquals("audio-stereo-256", variants.first().group)
+        assertEquals("P_default_gr256.m3u8", variants.first().uri)
+        assertTrue(variants.all { it.group in AppleHlsResolver.AUDIO_GROUPS })
+        assertEquals(listOf("audio-stereo-256", "audio-stereo-128", "audio-HE-stereo-64", "audio-stereo-256-binaural"), variants.map { it.group })
+    }
+
+    @Test
+    fun widevineKeysAreExtractedFromRealKeyBlockShape() {
+        assertEquals(listOf(defaultPssh, contentPssh), AppleHlsResolver.widevineKeyUris(media))
+        // First non-default key is the content key for two-key enhancedHls playlists.
+        assertEquals(contentPssh, AppleHlsResolver.widevinePssh(media))
+        assertArrayEquals(hex("000000000000000073312f6531202020"), AppleHlsResolver.widevineKeyId(defaultPssh))
+        assertArrayEquals(hex("000000004acae02c6332322020202020"), AppleHlsResolver.widevineKeyId(contentPssh))
+        assertNull(AppleHlsResolver.widevineKeyId("skd://itunes.apple.com/p1254809644/c22"))
+    }
+
+    @Test
+    fun singleKeyPlaylistUsesItsOnlyKey() {
+        val single = buildString {
+            appendLine("#EXTM3U")
+            appendLine("#EXT-X-TARGETDURATION:15")
+            appendLine("""#EXT-X-KEY:METHOD=SAMPLE-AES,URI="$contentPssh",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1" """.trim())
+            appendLine("""#EXT-X-MAP:URI="P_single_m.mp4",BYTERANGE="1124@0" """.trim())
+            appendLine("#EXTINF:15.0,")
+            appendLine("P_single_m.mp4")
+            appendLine("#EXT-X-ENDLIST")
+        }
+        assertEquals(contentPssh, AppleHlsResolver.widevinePssh(single))
+        val split = AppleHlsResolver.splitAtSecondKeyBlock(single)
+        assertNull(split.intro)
+        assertEquals(single, split.main)
+    }
+
+    @Test
+    fun splitAtSecondKeyBlockProducesOneKeyPerPlaylist() {
+        val split = AppleHlsResolver.splitAtSecondKeyBlock(media)
+        val intro = split.intro
+        assertNotNull(intro)
+        assertNotNull(split.main)
+
+        assertEquals(listOf(defaultPssh), AppleHlsResolver.widevineKeyUris(intro!!))
+        assertEquals(listOf(contentPssh), AppleHlsResolver.widevineKeyUris(split.main))
+
+        // Intro keeps the prefetch segment and its map; main restores the map before its own key block.
+        assertTrue(intro.contains("#EXT-X-MAP"))
+        assertTrue(intro.contains("497419@1124"))
+        assertTrue(intro.trimEnd().endsWith("#EXT-X-ENDLIST"))
+        assertEquals(1, intro.lines().count { it == "P_default_m.mp4" })
+
+        val mainLines = split.main.lines()
+        val firstKeyIdx = mainLines.indexOfFirst { it.startsWith("#EXT-X-KEY") }
+        val mapIdx = mainLines.indexOfFirst { it.startsWith("#EXT-X-MAP") }
+        assertTrue("main needs its EXT-X-MAP before the content key block", mapIdx in 0 until firstKeyIdx)
+        assertTrue(split.main.contains("494339@498543"))
+        assertTrue(split.main.contains("27886@7942274"))
+        assertFalse(split.main.contains("497419@1124"))
+        assertEquals(1, split.main.lines().count { it == "#EXT-X-ENDLIST" })
+        assertTrue(split.main.trimEnd().endsWith("#EXT-X-ENDLIST"))
+    }
+
+    @Test
+    fun rewritePlaylistAbsolutizesRelativeUrisAndLeavesDataUrisAlone() {
+        val rewritten = AppleHlsResolver.rewritePlaylist(
+            media,
+            "https://aod.itunes.apple.com/itunes-assets/HLSMusic221/v4/ab/cd/uuid/P_default_gr256.m3u8",
+        )
+        assertTrue(
+            rewritten.contains(
+                """#EXT-X-MAP:URI="https://aod.itunes.apple.com/itunes-assets/HLSMusic221/v4/ab/cd/uuid/P_default_m.mp4" """.trim(),
+            ),
+        )
+        assertTrue(rewritten.contains("https://aod.itunes.apple.com/itunes-assets/HLSMusic221/v4/ab/cd/uuid/P_default_m.mp4\n"))
+        assertTrue(rewritten.contains("""URI="$defaultPssh"""".trim()))
+        assertTrue(rewritten.contains("""URI="skd://itunes.apple.com/P000000000/s1/e1""""))
+    }
+
+    @Test
+    fun tencKidsArePatchedInOrderIncludingTwoKeyInitSegments() {
+        val tenc = "tenc".toByteArray()
+        val init = ByteArray(200)
+        // Two synthetic tenc boxes: fourcc marker at offsets 40 and 140. Per ISO 23001-7 the
+        // 16-byte default_KID follows the fourcc + version/flags + 4 one-byte fields (i + 12).
+        tenc.copyInto(init, 40)
+        tenc.copyInto(init, 140)
+        val kid1 = hex("000000000000000073312f6531202020")
+        val kid2 = hex("000000004acae02c6332322020202020")
+        val patched = AppleHlsResolver.patchInitSegmentKids(init, listOf(kid1, kid2))
+        assertArrayEquals(kid1, patched.copyOfRange(40 + 12, 40 + 28))
+        assertArrayEquals(kid2, patched.copyOfRange(140 + 12, 140 + 28))
+        assertEquals(200, patched.size)
+    }
+
+    @Test
+    fun psshDecodeHandlesBase64WithAndWithoutPadding() {
+        val bytes = AppleHlsResolver.decodePsshBytes(contentPssh)
+        assertNotNull(bytes)
+        assertEquals(56, bytes!!.size)
+        assertNull(AppleHlsResolver.decodePsshBytes("skd://itunes.apple.com/p1254809644/c22"))
+    }
+
+    @Test
+    fun licenseUriRoundTripsAwkwardPsshCharacters() {
+        val uri = AppleWidevineDrmCallback.licenseUri("585972803", contentPssh, isLibrary = true)
+        val (adamId, pssh, library) = AppleWidevineDrmCallback.parseLicenseUri(uri)
+        assertEquals("585972803", adamId)
+        assertEquals(contentPssh, pssh)
+        assertTrue(library)
+        // The bare license endpoint (what PlaybackService compares) still parses to empty params.
+        assertEquals(Triple("", "", false), AppleWidevineDrmCallback.parseLicenseUri(AppleWidevineDrmCallback.LICENSE_ENDPOINT))
+    }
+
+    @Test
+    fun artworkTemplatesNormalizeToHttpsPixels() {
+        assertEquals(
+            "https://is1.example.com/image/thumb/a/b/600x600bb.jpg",
+            artworkAt("//is1.example.com/image/thumb/a/b/{w}x{h}{c}.{f}", 600),
+        )
+        assertEquals(
+            "https://is1.example.com/image/thumb/a/b/300x300bb.jpg",
+            artworkAt("http://is1.example.com/image/thumb/a/b/{w}x{h}bb.jpg", 300),
+        )
+        assertNull(artworkAt("   ", 600))
+    }
+
+    @Test
+    fun cookieParsingExtractsMediaUserToken() {
+        assertEquals("abc.123", AppleAuthManager.mediaUserTokenFromCookie("a=1; media-user-token=abc.123; b=2"))
+        assertEquals("rawtoken", AppleAuthManager.mediaUserTokenFromCookie("rawtoken"))
+        assertNull(AppleAuthManager.mediaUserTokenFromCookie("a=1; b=2"))
+        assertNull(AppleAuthManager.mediaUserTokenFromCookie("media-user-token=; a=1"))
+    }
+
+    @Test
+    fun bundleAndJwtExtractionFindsIndexBundleAndTokens() {
+        val html = """<script src="/assets/index~CWT-abc.js"></script><script src="/assets/other-1.js"></script>"""
+        assertEquals("assets/index~CWT-abc.js", AppleAuthManager.bundlePaths(html).first())
+
+        val jwt1 = "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJBTVBXZWJQbGF5In0.signaturePart123"
+        val jwt2 = "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJvdGhlciJ9.signaturePart456"
+        val candidates = AppleAuthManager.jwtCandidates("""const a="$jwt1";const b='$jwt2';const c="$jwt1";""")
+        assertEquals(listOf(jwt1, jwt2), candidates)
+    }
+
+    @Test
+    fun catalogSongMappingUsesPlayParamsIdWhenCatalogIdIsEmpty() {
+        val resource = AppleResource(
+            id = "585972803",
+            type = "songs",
+            attributes = AppleAttributes(
+                name = "All I Want for Christmas Is You",
+                artistName = "Mariah Carey",
+                albumName = "Merry Christmas",
+                durationInMillis = 241_000,
+                artwork = AppleArtwork(url = "https://example.com/{w}x{h}.jpg"),
+                previews = listOf(ApplePreview("https://example.com/preview.m4a")),
+                playParams = ApplePlayParams(id = "585972803", kind = "song", catalogId = ""),
+                extendedAssetUrls = AppleAssetUrls(enhancedHls = "https://example.com/master.m3u8"),
+            ),
+        )
+        val track = resource.toTrack("us")
+        assertNotNull(track)
+        assertEquals("585972803", track!!.catalogId)
+        assertEquals("585972803", track.id)
+        assertFalse(track.isLibrary)
+        assertEquals("https://example.com/master.m3u8", track.enhancedHls)
+        assertEquals("https://example.com/preview.m4a", track.previewUrl)
+    }
+
+    @Test
+    fun librarySongMappingKeepsCatalogIdSeparateFromLibraryId() {
+        val resource = AppleResource(
+            id = "i.ABC123",
+            type = "library-songs",
+            attributes = AppleAttributes(
+                name = "Saved Song",
+                artistName = "Artist",
+                playParams = ApplePlayParams(id = "i.ABC123", kind = "song", catalogId = "999001", isLibrary = true),
+            ),
+        )
+        val track = resource.toTrack("gb")
+        assertNotNull(track)
+        assertEquals("999001", track!!.catalogId)
+        assertEquals("i.ABC123", track.libraryId)
+        assertTrue(track.isLibrary)
+        assertEquals("gb", track.storefront)
+    }
+
+    @Test
+    fun qualityPreferencesOrderAacAndAlacVariantsProperly() {
+        val multiAlacMaster = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=263899,BANDWIDTH=268099,CODECS="mp4a.40.2",AUDIO="audio-stereo-256"
+            P_256.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=137835,CODECS="mp4a.40.2",AUDIO="audio-stereo-128"
+            P_128.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=77266,CODECS="mp4a.40.5",AUDIO="audio-HE-stereo-64"
+            P_64.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=980000,CODECS="alac",AUDIO="audio-alac-stereo-44100-16"
+            P_alac_44_16.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1950000,CODECS="alac",AUDIO="audio-alac-stereo-48000-24"
+            P_alac_48_24.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=3800000,CODECS="alac",AUDIO="audio-alac-stereo-96000-24"
+            P_alac_96_24.m3u8
+        """.trimIndent()
+
+        val low = AppleHlsResolver.preferredVariants(multiAlacMaster, AudioQuality.LOW)
+        assertEquals("audio-HE-stereo-64", low.first().group)
+
+        val standard = AppleHlsResolver.preferredVariants(multiAlacMaster, AudioQuality.STANDARD)
+        assertEquals("audio-stereo-128", standard.first().group)
+
+        val high = AppleHlsResolver.preferredVariants(multiAlacMaster, AudioQuality.HIGH)
+        assertEquals("audio-stereo-256", high.first().group)
+        assertTrue(high.none { it.isLossless })
+
+        val lossless = AppleHlsResolver.preferredVariants(multiAlacMaster, AudioQuality.LOSSLESS, allowAlac = true)
+        assertEquals("audio-alac-stereo-48000-24", lossless.first().group)
+        assertEquals("audio-alac-stereo-44100-16", lossless[1].group)
+        assertEquals(48_000, lossless.first().sampleRateHz)
+        assertEquals(24, lossless.first().bitDepth)
+        assertTrue(lossless.first().isLossless)
+        assertFalse(lossless.first().isHiRes)
+
+        val hiRes = AppleHlsResolver.preferredVariants(multiAlacMaster, AudioQuality.HI_RES_LOSSLESS, allowAlac = true)
+        assertEquals("audio-alac-stereo-96000-24", hiRes.first().group)
+        assertTrue(hiRes.first().isHiRes)
+
+        val fallbackNoAlac = AppleHlsResolver.preferredVariants(multiAlacMaster, AudioQuality.HI_RES_LOSSLESS, allowAlac = false)
+        assertEquals("audio-stereo-256", fallbackNoAlac.first().group)
+        assertTrue(fallbackNoAlac.none { it.isLossless })
+    }
+
+    @Test
+    fun audioQualityInfoFormatsLabelsCleanly() {
+        val aac = AudioQualityInfo(codec = "AAC", bitrateKbps = 256, sampleRateHz = 44_100)
+        assertEquals("AAC · 44.1 kHz · 256 kbps", aac.badgeLabel())
+        assertEquals("AAC 256k", aac.shortTag())
+
+        val alac = AudioQualityInfo(
+            codec = "ALAC",
+            bitrateKbps = 1950,
+            sampleRateHz = 48_000,
+            bitDepth = 24,
+            isLossless = true,
+        )
+        assertEquals("ALAC Lossless · 24-bit/48 kHz · 1950 kbps", alac.badgeLabel())
+        assertEquals("ALAC 24b/48k", alac.shortTag())
+    }
+
+    @Test
+    fun updateCheckerComparesVersionsAndSelectsReleaseApk() {
+        assertTrue(UpdateChecker.isNewerVersion("v1.2.0", "1.1.0"))
+        assertTrue(UpdateChecker.isNewerVersion("1.10.0", "1.2.0"))
+        assertTrue(UpdateChecker.isNewerVersion("1.1.1", "1.1.0"))
+        assertTrue(UpdateChecker.isNewerVersion("1.2.0", "1.2.0-beta.1"))
+        assertFalse(UpdateChecker.isNewerVersion("1.1.0", "1.1.0"))
+        assertFalse(UpdateChecker.isNewerVersion("v1.0.9", "1.1.0"))
+        assertFalse(UpdateChecker.isNewerVersion("1.2.0-rc1", "1.2.0"))
+
+        val dto = GitHubReleaseDto(
+            tagName = "v1.2.0",
+            name = "Sonora 1.2.0",
+            body = "Fixes and improvements",
+            htmlUrl = "https://github.com/example/Sonora/releases/tag/v1.2.0",
+            assets = listOf(
+                GitHubReleaseAsset("Sonora-debug.apk", "https://example.com/debug.apk", 25_000_000),
+                GitHubReleaseAsset("Sonora-v1.2.0.apk", "https://example.com/release.apk", 3_000_000),
+            ),
+        )
+        val info = UpdateChecker.toReleaseInfo(dto)
+        assertEquals("1.2.0", info.version)
+        assertEquals("Sonora-v1.2.0.apk", info.apkName)
+        assertEquals("https://example.com/release.apk", info.apkUrl)
+    }
+
+    private fun hex(value: String): ByteArray =
+        ByteArray(value.length / 2) { i -> value.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+}

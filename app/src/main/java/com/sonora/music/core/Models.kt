@@ -1,0 +1,231 @@
+package com.sonora.music.core
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Track(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val albumId: String? = null,
+    val artworkUrl: String? = null,
+    val durationMs: Long = 0L,
+    val previewUrl: String? = null,
+    val storefront: String = "us",
+    val isExplicit: Boolean = false,
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
+    val enhancedHls: String? = null,
+    val appleMusicUrl: String? = null,
+    val isLibrary: Boolean = false,
+    val libraryId: String? = null,
+    val catalogId: String? = null,
+) {
+    /** Apple catalog Adam ID when this track can be played in full, else null. */
+    val playableCatalogId: String?
+        get() = (catalogId ?: id).takeIf { it.isNotBlank() && !it.startsWith("i.") }
+
+    /** Stable identity for library/download lookups. */
+    val stableKey: String
+        get() = playableCatalogId ?: libraryId ?: id
+}
+
+@Serializable
+data class Album(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val artworkUrl: String? = null,
+    val trackCount: Int = 0,
+    val releaseDate: String = "",
+    val genre: String = "",
+    val storefront: String = "us",
+    val isLibrary: Boolean = false,
+    val isSingle: Boolean = false,
+)
+
+@Serializable
+data class Playlist(
+    val id: String,
+    val title: String,
+    val curator: String = "",
+    val artworkUrl: String? = null,
+    val trackCount: Int = 0,
+    val description: String = "",
+    val storefront: String = "us",
+    val isLibrary: Boolean = false,
+)
+
+@Serializable
+data class Artist(
+    val id: String,
+    val name: String,
+    val artworkUrl: String? = null,
+    val storefront: String = "us",
+)
+
+@Serializable
+data class AppleSession(
+    val mediaUserToken: String,
+    val developerToken: String,
+    val storefront: String = "us",
+    val cookieJar: String = "",
+    val canPlayCatalog: Boolean = true,
+    val subscriptionType: String = "",
+    val savedAt: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+enum class AudioQuality(
+    val label: String,
+    val shortLabel: String,
+    val detail: String,
+) {
+    LOW("High Efficiency", "HE-AAC 64k", "HE-AAC · 64 kbps · lowest data usage"),
+    STANDARD("Standard", "AAC 128k", "AAC · 128 kbps · balanced data & quality"),
+    HIGH("High Quality", "AAC 256k", "AAC · 256 kbps · Apple Music standard"),
+    LOSSLESS("Lossless", "ALAC 24/48", "ALAC up to 24-bit/48 kHz · falls back to AAC 256k if unavailable"),
+    HI_RES_LOSSLESS("Hi-Res Lossless", "ALAC 24/192", "ALAC up to 24-bit/192 kHz · falls back to Lossless or AAC 256k"),
+    ;
+
+    val wantsLossless: Boolean
+        get() = this == LOSSLESS || this == HI_RES_LOSSLESS
+}
+
+@Serializable
+data class AudioQualityInfo(
+    val codec: String = "",
+    val bitrateKbps: Int = 0,
+    val sampleRateHz: Int = 0,
+    val bitDepth: Int = 0,
+    val channels: Int = 0,
+    val isLossless: Boolean = false,
+    val isHiRes: Boolean = false,
+    val group: String = "",
+) {
+    val hasAnyInfo: Boolean
+        get() = codec.isNotBlank() || bitrateKbps > 0 || sampleRateHz > 0
+
+    fun badgeLabel(): String {
+        val parts = mutableListOf<String>()
+        val codecLabel = when {
+            isHiRes -> if (codec.isNotBlank()) "$codec Hi-Res" else "Hi-Res Lossless"
+            isLossless -> if (codec.isNotBlank()) "$codec Lossless" else "Lossless"
+            codec.isNotBlank() -> codec
+            else -> ""
+        }
+        if (codecLabel.isNotBlank()) parts += codecLabel
+        if (bitDepth > 0 && sampleRateHz > 0) {
+            parts += "${bitDepth}-bit/${formatSampleRate(sampleRateHz)}"
+        } else if (sampleRateHz > 0) {
+            parts += formatSampleRate(sampleRateHz)
+        }
+        if (bitrateKbps > 0) {
+            parts += "$bitrateKbps kbps"
+        }
+        return parts.joinToString(" · ")
+    }
+
+    fun shortTag(): String {
+        if (isLossless && bitDepth > 0 && sampleRateHz > 0) {
+            val khz = if (sampleRateHz % 1000 == 0) {
+                "${sampleRateHz / 1000}k"
+            } else {
+                String.format(java.util.Locale.US, "%.1fk", sampleRateHz / 1000.0)
+            }
+            return "${codec.ifBlank { "ALAC" }} ${bitDepth}b/$khz"
+        }
+        val parts = mutableListOf<String>()
+        if (codec.isNotBlank()) parts += codec
+        if (bitrateKbps > 0) parts += "${bitrateKbps}k"
+        return parts.joinToString(" ")
+    }
+
+    companion object {
+        fun formatSampleRate(hz: Int): String {
+            if (hz <= 0) return ""
+            return if (hz % 1000 == 0) "${hz / 1000} kHz"
+            else String.format(java.util.Locale.US, "%.1f kHz", hz / 1000.0)
+        }
+    }
+}
+
+@Serializable
+enum class OfflineKind { FULL, PREVIEW }
+
+@Serializable
+data class OfflineTrack(
+    val track: Track,
+    val kind: OfflineKind,
+    val dirName: String,
+    val mainFile: String? = null,
+    val introFile: String? = null,
+    val mainPssh: String? = null,
+    val introPssh: String? = null,
+    val mainKeySetId: String? = null,
+    val introKeySetId: String? = null,
+    val bytes: Long = 0L,
+    val downloadedAt: Long = System.currentTimeMillis(),
+    val note: String? = null,
+    val quality: AudioQualityInfo? = null,
+)
+
+data class TrackPage(
+    val title: String,
+    val subtitle: String = "",
+    val description: String = "",
+    val artworkUrl: String? = null,
+    val tracks: List<Track>,
+    val kind: String = "playlist",
+)
+
+@Serializable
+data class ReleaseDetail(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val artworkUrl: String? = null,
+    val trackCount: Int = 0,
+    val releaseDate: String = "",
+    val genre: String = "",
+    val description: String = "",
+    val tracks: List<Track>,
+    val isLibrary: Boolean = false,
+)
+
+fun artworkAt(url: String?, size: Int): String? {
+    if (url.isNullOrBlank()) return null
+    var resolved = url.trim()
+    if (resolved.startsWith("//")) resolved = "https:$resolved"
+    if (resolved.startsWith("http://", ignoreCase = true)) {
+        resolved = "https://" + resolved.substring(7)
+    }
+    return resolved
+        .replace("{w}", size.toString())
+        .replace("{h}", size.toString())
+        .replace("{c}", "bb")
+        .replace("{f}", "jpg")
+}
+
+fun formatDuration(ms: Long): String {
+    if (ms <= 0L) return "--:--"
+    val totalSeconds = ms / 1000
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return if (minutes >= 60) {
+        val hours = minutes / 60
+        "%d:%02d:%02d".format(hours, minutes % 60, seconds)
+    } else {
+        "%d:%02d".format(minutes, seconds)
+    }
+}
+
+fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return "%.0f KB".format(kb)
+    val mb = kb / 1024.0
+    if (mb < 1024) return "%.1f MB".format(mb)
+    return "%.2f GB".format(mb / 1024.0)
+}

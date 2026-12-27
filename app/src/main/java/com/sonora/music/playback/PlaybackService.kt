@@ -1,0 +1,183 @@
+package com.sonora.music.playback
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.Uri
+import android.util.Base64
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.DrmSessionManager
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
+import androidx.media3.exoplayer.drm.ExoMediaDrm
+import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MediaSourceFactory
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.sonora.music.SonoraApp
+import com.sonora.music.MainActivity
+import com.sonora.music.auth.AppleAuthManager
+
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private var player: ExoPlayer? = null
+    private var mediaSession: MediaSession? = null
+    private val drmLock = Any()
+    private val drmManagers = mutableMapOf<String, DrmSessionManager>()
+
+    override fun onCreate() {
+        super.onCreate()
+        val container = (application as SonoraApp).container
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(AppleAuthManager.DESKTOP_UA)
+            .setAllowCrossProtocolRedirects(true)
+        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val baseFactory = DefaultMediaSourceFactory(dataSourceFactory).apply {
+            setDrmSessionManagerProvider(
+                DrmSessionManagerProvider { mediaItem ->
+                    val drm = mediaItem.localConfiguration?.drmConfiguration
+                    if (drm?.scheme != C.WIDEVINE_UUID) {
+                        return@DrmSessionManagerProvider DrmSessionManager.DRM_UNSUPPORTED
+                    }
+                    val licenseUri = drm.licenseUri?.toString().orEmpty()
+                    val keySetId = drm.keySetId
+                    val cacheKey = licenseUri + "|" + (keySetId?.let {
+                        Base64.encodeToString(it, Base64.NO_WRAP)
+                    } ?: "stream")
+                    synchronized(drmLock) {
+                        drmManagers.getOrPut(cacheKey) {
+                            val (adamId, pssh, isLibrary) =
+                                if (licenseUri.isNotBlank()) {
+                                    AppleWidevineDrmCallback.parseLicenseUri(licenseUri)
+                                } else Triple("", "", false)
+                            val manager = DefaultDrmSessionManager.Builder()
+                                // Intro and body can each carry a separate key; keep both sessions alive.
+                                .setMultiSession(true)
+                                .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID, WidevineMediaDrm.PROVIDER)
+                                .build(
+                                    AppleWidevineDrmCallback(
+                                        sessionStore = container.sessionStore,
+                                        authManager = container.authManager,
+                                        adamId = adamId,
+                                        pssh = pssh,
+                                        isLibrary = isLibrary,
+                                    ),
+                                )
+                            if (keySetId != null) {
+                                manager.setMode(DefaultDrmSessionManager.MODE_PLAYBACK, keySetId)
+                            }
+                            manager as DrmSessionManager
+                        }
+                    }
+                },
+            )
+        }
+        val sourceFactory = AppleIntroMediaSourceFactory(baseFactory)
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+        val exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(sourceFactory)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                action = Intent.ACTION_MAIN
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val session = MediaSession.Builder(this, exoPlayer)
+            .setId("sonora_music")
+            .setSessionActivity(openApp)
+            .build()
+        player = exoPlayer
+        mediaSession = session
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val current = player
+        if (current == null || !current.playWhenReady || current.mediaItemCount == 0) {
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        mediaSession?.let { session ->
+            player?.let { runCatching { session.player.clearMediaItems() } }
+            runCatching { session.release() }
+        }
+        mediaSession = null
+        player?.release()
+        player = null
+        synchronized(drmLock) { drmManagers.clear() }
+        super.onDestroy()
+    }
+}
+
+/**
+ * Wraps the base source factory so a MediaItem carrying intro extras (URI + PSSH + optional offline
+ * key set ID) is built as intro-source concatenated with the main source. Both use the same
+ * per-item item identity so the player/notification treat the pair as one song.
+ */
+@OptIn(UnstableApi::class)
+internal class AppleIntroMediaSourceFactory(
+    private val base: MediaSource.Factory,
+) : MediaSource.Factory {
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val main = base.createMediaSource(mediaItem)
+        val extras = mediaItem.mediaMetadata.extras
+        val introUri = extras?.getString(AppleWidevineDrmCallback.EXTRA_INTRO_URI)?.takeIf { it.isNotBlank() }
+            ?: return main
+        val introPssh = extras.getString(AppleWidevineDrmCallback.EXTRA_INTRO_PSSH)?.takeIf { it.isNotBlank() }
+            ?: return main
+        val drm = mediaItem.localConfiguration?.drmConfiguration ?: return main
+        if (drm.scheme != C.WIDEVINE_UUID) return main
+        val licenseUri = drm.licenseUri?.toString().orEmpty()
+        if (licenseUri.isBlank()) return main
+        val (adamId, _, isLibrary) = AppleWidevineDrmCallback.parseLicenseUri(licenseUri)
+        if (adamId.isBlank()) return main
+
+        val introDrmBuilder = drm.buildUpon()
+            .setLicenseUri(AppleWidevineDrmCallback.licenseUri(adamId, introPssh, isLibrary))
+        extras.getString(AppleWidevineDrmCallback.EXTRA_INTRO_KEYSET_ID)?.takeIf { it.isNotBlank() }?.let { encoded ->
+            runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull()?.let { introDrmBuilder.setKeySetId(it) }
+        }
+        val introItem = mediaItem.buildUpon()
+            .setUri(Uri.parse(introUri))
+            .setMediaMetadata(MediaMetadata.Builder().build())
+            .setDrmConfiguration(introDrmBuilder.build())
+            .build()
+        return ConcatenatingMediaSource2.Builder()
+            .add(base.createMediaSource(introItem))
+            .add(main)
+            .setMediaItem(mediaItem)
+            .build()
+    }
+
+    override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory = this
+
+    override fun setLoadErrorHandlingPolicy(policy: LoadErrorHandlingPolicy): MediaSource.Factory = this
+
+    override fun getSupportedTypes(): IntArray = base.supportedTypes
+}

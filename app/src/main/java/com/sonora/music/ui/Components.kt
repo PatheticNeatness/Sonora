@@ -1,0 +1,639 @@
+package com.sonora.music.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Explicit
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.sonora.music.core.OfflineKind
+import com.sonora.music.core.OfflineTrack
+import com.sonora.music.core.Playlist
+import com.sonora.music.core.Track
+import com.sonora.music.core.artworkAt
+import com.sonora.music.core.formatDuration
+import com.sonora.music.download.DownloadProgress
+import com.sonora.music.download.DownloadStatus
+import com.sonora.music.playback.NowPlaying
+import com.sonora.music.playback.PlaybackUiState
+import kotlinx.coroutines.delay
+
+val LocalBottomOverlayPadding = compositionLocalOf { 0.dp }
+
+enum class TrackDownloadState { NONE, QUEUED, DOWNLOADING, FAILED, OFFLINE_FULL, OFFLINE_PREVIEW }
+
+fun computeDownloadState(
+    track: Track,
+    offline: List<OfflineTrack>,
+    active: Map<String, DownloadProgress>,
+): TrackDownloadState {
+    val key = track.stableKey
+    offline.firstOrNull { it.track.stableKey == key }?.let {
+        return if (it.kind == OfflineKind.FULL) TrackDownloadState.OFFLINE_FULL else TrackDownloadState.OFFLINE_PREVIEW
+    }
+    return when (active[key]?.status) {
+        DownloadStatus.QUEUED -> TrackDownloadState.QUEUED
+        DownloadStatus.RUNNING -> TrackDownloadState.DOWNLOADING
+        DownloadStatus.FAILED -> TrackDownloadState.FAILED
+        null -> TrackDownloadState.NONE
+    }
+}
+
+@Composable
+fun Artwork(
+    url: String?,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    sizePx: Int = 600,
+    shape: Shape = RoundedCornerShape(16.dp),
+    icon: ImageVector = Icons.Rounded.MusicNote,
+    iconSize: Dp = 28.dp,
+) {
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.size(iconSize),
+        )
+        val resolved = artworkAt(url, sizePx)
+        var useFallback by remember(resolved) { mutableStateOf(false) }
+        if (!resolved.isNullOrBlank()) {
+            val model = if (useFallback) artworkFallbackUrl(resolved) else resolved
+            AsyncImage(
+                model = model,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+                onError = {
+                    if (!useFallback) {
+                        val fallback = artworkFallbackUrl(resolved)
+                        if (fallback != resolved) useFallback = true
+                    }
+                },
+            )
+        }
+    }
+}
+
+private fun artworkFallbackUrl(resolved: String): String {
+    val withoutLocale = resolved.substringBefore('?')
+    if (withoutLocale != resolved) return withoutLocale
+    return resolved
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun AppLoading(modifier: Modifier = Modifier, label: String? = null) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        LoadingIndicator(modifier = Modifier.size(48.dp))
+        if (label != null) {
+            Spacer(Modifier.height(12.dp))
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun InlineLoading(label: String = "Loading…", modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun ErrorState(
+    message: String,
+    onRetry: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Error,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(36.dp),
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (onRetry != null) {
+            FilledTonalButton(onClick = onRetry) { Text("Try again") }
+        }
+    }
+}
+
+@Composable
+fun EmptyState(
+    icon: ImageVector,
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.size(72.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(34.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+        }
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.height(4.dp))
+            Button(onClick = onAction) { Text(actionLabel) }
+        }
+    }
+}
+
+@Composable
+fun SectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    onSeeAll: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+        )
+        if (onSeeAll != null) {
+            TextButton(onClick = onSeeAll) { Text("See all") }
+        }
+    }
+}
+
+@Composable
+fun SignInPromptCard(
+    onSignIn: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String = "Sign in with Apple ID",
+    message: String = "Use Apple's web sign-in to unlock full tracks, your library and downloads. Browsing and preview clips work without signing in.",
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Button(onClick = onSignIn) { Text("Sign in with Apple ID") }
+        }
+    }
+}
+
+@Composable
+fun TrackDownloadButton(
+    state: TrackDownloadState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when (state) {
+        TrackDownloadState.OFFLINE_FULL -> Icon(
+            imageVector = Icons.Rounded.DownloadDone,
+            contentDescription = "Saved offline",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = modifier.padding(10.dp).size(22.dp),
+        )
+        TrackDownloadState.OFFLINE_PREVIEW -> Icon(
+            imageVector = Icons.Rounded.DownloadDone,
+            contentDescription = "Saved as preview clip",
+            tint = MaterialTheme.colorScheme.tertiary,
+            modifier = modifier.padding(10.dp).size(22.dp),
+        )
+        TrackDownloadState.DOWNLOADING -> Box(
+            modifier = modifier.size(48.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+        }
+        TrackDownloadState.QUEUED -> IconButton(onClick = {}, enabled = false, modifier = modifier) {
+            Icon(Icons.Rounded.Download, contentDescription = "Queued for download")
+        }
+        TrackDownloadState.FAILED -> IconButton(onClick = onClick, modifier = modifier) {
+            Icon(Icons.Rounded.Error, contentDescription = "Download failed — tap to retry", tint = MaterialTheme.colorScheme.error)
+        }
+        TrackDownloadState.NONE -> IconButton(onClick = onClick, modifier = modifier) {
+            Icon(Icons.Rounded.Download, contentDescription = "Download track")
+        }
+    }
+}
+
+@Composable
+fun TrackRow(
+    track: Track,
+    onClick: () -> Unit,
+    downloadState: TrackDownloadState,
+    onDownload: () -> Unit,
+    modifier: Modifier = Modifier,
+    isCurrent: Boolean = false,
+    isPlaying: Boolean = false,
+    showArtwork: Boolean = true,
+    trailingNumber: Int? = null,
+    showDownload: Boolean = true,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (trailingNumber != null) {
+            Text(
+                text = trailingNumber.toString(),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(24.dp),
+            )
+        }
+        if (showArtwork) {
+            Artwork(
+                url = track.artworkUrl,
+                contentDescription = null,
+                modifier = Modifier.size(52.dp),
+                shape = RoundedCornerShape(12.dp),
+                iconSize = 22.dp,
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (track.isExplicit) {
+                    Icon(
+                        imageVector = Icons.Rounded.Explicit,
+                        contentDescription = "Explicit",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+            Text(
+                text = listOf(track.artist, track.album).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (isCurrent) {
+            Icon(
+                imageVector = Icons.Rounded.GraphicEq,
+                contentDescription = if (isPlaying) "Now playing" else "Paused",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+        } else if (track.durationMs > 0) {
+            Text(
+                text = formatDuration(track.durationMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (showDownload) {
+            TrackDownloadButton(state = downloadState, onClick = onDownload)
+        }
+    }
+}
+
+@Composable
+fun PlaylistCard(
+    playlist: Playlist,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    width: Dp = 156.dp,
+) {
+    Column(
+        modifier = modifier.width(width).clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(4.dp),
+    ) {
+        Artwork(
+            url = playlist.artworkUrl,
+            contentDescription = playlist.title,
+            modifier = Modifier.fillMaxWidth().height(width),
+            shape = RoundedCornerShape(22.dp),
+            icon = Icons.Rounded.Album,
+            iconSize = 36.dp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = playlist.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = playlist.curator,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+fun MiniPlayerBar(
+    state: PlaybackUiState,
+    onOpen: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val now: NowPlaying = state.nowPlaying ?: return
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(onClick = onOpen),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(24.dp),
+        tonalElevation = 3.dp,
+        shadowElevation = 2.dp,
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Artwork(
+                    url = now.track.artworkUrl,
+                    contentDescription = null,
+                    modifier = Modifier.size(44.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    iconSize = 20.dp,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = now.track.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val qualityTag = now.quality?.shortTag()?.takeIf { it.isNotBlank() }
+                    Text(
+                        text = if (qualityTag != null) "${now.track.artist} · $qualityTag" else now.track.artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (state.isLoading || state.isBuffering) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                } else {
+                    IconButton(onClick = onTogglePlay) {
+                        Icon(
+                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (state.isPlaying) "Pause" else "Play",
+                        )
+                    }
+                }
+                IconButton(onClick = onNext, enabled = state.hasNext) {
+                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next")
+                }
+            }
+            val duration = state.durationMs
+            if (duration > 0) {
+                LinearProgressIndicator(
+                    progress = { (state.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    trackColor = Color.Transparent,
+                )
+            }
+        }
+    }
+}
+
+val STOREFRONTS: List<Pair<String, String>> = listOf(
+    "us" to "United States",
+    "gb" to "United Kingdom",
+    "ca" to "Canada",
+    "au" to "Australia",
+    "nz" to "New Zealand",
+    "ie" to "Ireland",
+    "de" to "Germany",
+    "fr" to "France",
+    "it" to "Italy",
+    "es" to "Spain",
+    "nl" to "Netherlands",
+    "se" to "Sweden",
+    "jp" to "Japan",
+    "kr" to "South Korea",
+    "cn" to "China",
+    "hk" to "Hong Kong",
+    "tw" to "Taiwan",
+    "sg" to "Singapore",
+    "in" to "India",
+    "br" to "Brazil",
+    "mx" to "Mexico",
+    "za" to "South Africa",
+    "ae" to "United Arab Emirates",
+)
+
+fun storefrontName(code: String): String =
+    STOREFRONTS.firstOrNull { it.first.equals(code, ignoreCase = true) }?.second ?: code.uppercase()
+
+/**
+ * Footer placed at the end of cache-backed lists. It doubles as an explicit Sync button
+ * and as feedback while a reach-the-bottom or periodic sync is running.
+ */
+@Composable
+fun SyncFooter(
+    syncing: Boolean,
+    error: String?,
+    onSync: () -> Unit,
+    modifier: Modifier = Modifier,
+    idleHint: String = "Scroll to the end or tap to sync",
+) {
+    Column(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (syncing) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text(
+                    text = "Syncing…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            TextButton(onClick = onSync) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Sync now")
+            }
+            Text(
+                text = error ?: idleHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Invokes [onReachBottom] once when the user scrolls down to the final list item. */
+@Composable
+fun rememberBottomReachSync(
+    listState: LazyListState,
+    enabled: Boolean = true,
+    onReachBottom: () -> Unit,
+) {
+    val callback by rememberUpdatedState(onReachBottom)
+    var armed by remember(listState) { mutableStateOf(true) }
+    val atEnd by remember(listState) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 1
+        }
+    }
+    LaunchedEffect(listState, enabled) {
+        if (!enabled) return@LaunchedEffect
+        snapshotFlow {
+            Triple(atEnd, listState.isScrollInProgress, listState.canScrollBackward)
+        }.collect { (end, scrolling, scrolledAway) ->
+            if (end && !scrolling && scrolledAway && armed) {
+                armed = false
+                callback()
+            } else if (!end) {
+                armed = true
+            }
+        }
+    }
+}
+
+/** Repeats [onTick] every [intervalMs] while this composable stays active. */
+@Composable
+fun PeriodicSync(intervalMs: Long, enabled: Boolean = true, onTick: () -> Unit) {
+    val callback by rememberUpdatedState(onTick)
+    LaunchedEffect(enabled, intervalMs) {
+        if (!enabled) return@LaunchedEffect
+        while (true) {
+            delay(intervalMs)
+            callback()
+        }
+    }
+}

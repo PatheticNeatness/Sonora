@@ -1,0 +1,116 @@
+package com.sonora.music.core
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.content.res.Configuration
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true,
+    val preferredStorefront: String = "",
+    val streamingQuality: AudioQuality = AudioQuality.HIGH,
+    val downloadQuality: AudioQuality = AudioQuality.HIGH,
+)
+
+class AppPrefs(context: Context) {
+    private val appContext: Context = context.applicationContext
+    private val prefs: SharedPreferences = appContext.getSharedPreferences("sonora_prefs", Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(readSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _recentSearches = MutableStateFlow(readRecentSearches())
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
+    private fun readSettings(): AppSettings {
+        // Until the user explicitly picks a theme in Settings, mirror Android's current
+        // light/dark mode so the matching chip is selected instead of a generic "System".
+        val stored = prefs.getString(KEY_THEME, null)
+        val theme = stored?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+            ?: systemThemeMode()
+        return AppSettings(
+            themeMode = theme,
+            dynamicColor = prefs.getBoolean(KEY_DYNAMIC, true),
+            preferredStorefront = prefs.getString(KEY_STOREFRONT, "") ?: "",
+            streamingQuality = readQuality(KEY_STREAMING_QUALITY, AudioQuality.HIGH),
+            downloadQuality = readQuality(KEY_DOWNLOAD_QUALITY, AudioQuality.HIGH),
+        )
+    }
+
+    private fun readQuality(key: String, fallback: AudioQuality): AudioQuality =
+        prefs.getString(key, null)?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() } ?: fallback
+
+    /** Keep the unset default aligned with Android's light/dark choice on every app start. */
+    fun syncAutoTheme() {
+        if (prefs.contains(KEY_THEME)) return
+        val mode = systemThemeMode()
+        if (_settings.value.themeMode != mode) {
+            _settings.value = _settings.value.copy(themeMode = mode)
+        }
+    }
+
+    private fun systemThemeMode(): ThemeMode {
+        val uiMode = appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return if (uiMode == Configuration.UI_MODE_NIGHT_YES) ThemeMode.DARK else ThemeMode.LIGHT
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_THEME, mode.name).apply()
+        _settings.value = _settings.value.copy(themeMode = mode)
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DYNAMIC, enabled).apply()
+        _settings.value = _settings.value.copy(dynamicColor = enabled)
+    }
+
+    fun setPreferredStorefront(code: String) {
+        val normalized = code.lowercase().takeIf { it.matches(Regex("^[a-z]{2}$")) } ?: ""
+        prefs.edit().putString(KEY_STOREFRONT, normalized).apply()
+        _settings.value = _settings.value.copy(preferredStorefront = normalized)
+    }
+
+    fun setStreamingQuality(quality: AudioQuality) {
+        prefs.edit().putString(KEY_STREAMING_QUALITY, quality.name).apply()
+        _settings.value = _settings.value.copy(streamingQuality = quality)
+    }
+
+    fun setDownloadQuality(quality: AudioQuality) {
+        prefs.edit().putString(KEY_DOWNLOAD_QUALITY, quality.name).apply()
+        _settings.value = _settings.value.copy(downloadQuality = quality)
+    }
+
+    fun addRecentSearch(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        val next = (listOf(clean) + _recentSearches.value.filterNot { it.equals(clean, ignoreCase = true) }).take(8)
+        _recentSearches.value = next
+        prefs.edit().putString(KEY_RECENT_SEARCHES, next.joinToString("\u001f")).apply()
+    }
+
+    fun clearRecentSearches() {
+        _recentSearches.value = emptyList()
+        prefs.edit().remove(KEY_RECENT_SEARCHES).apply()
+    }
+
+    private fun readRecentSearches(): List<String> =
+        prefs.getString(KEY_RECENT_SEARCHES, "")
+            .orEmpty()
+            .split('\u001f')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+
+    private companion object {
+        const val KEY_THEME = "theme_mode"
+        const val KEY_DYNAMIC = "dynamic_color"
+        const val KEY_STOREFRONT = "storefront"
+        const val KEY_STREAMING_QUALITY = "streaming_quality"
+        const val KEY_DOWNLOAD_QUALITY = "download_quality"
+        const val KEY_RECENT_SEARCHES = "recent_searches"
+    }
+}

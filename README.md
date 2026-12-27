@@ -1,2 +1,64 @@
 # Sonora
-Native Android client for Apple Music built with Kotlin, Jetpack Compose, and Material 3 Expressive
+
+A native Android client for Apple Music, built with Kotlin, Jetpack Compose and **Material 3 Expressive**. Package: `com.sonora.music`.
+
+## What it does
+
+- **Web-only Apple ID sign-in** — no Apple Developer account or MusicKit key needed. A WebView opens `https://music.apple.com/us/login`; Sonora waits for Apple's `media-user-token` cookie and scrapes the public `AMPWebPlay` developer JWT from the web player bundle. Passwords never touch the app. The session is stored AES-GCM encrypted with an Android Keystore key.
+- **Full-length streaming** — Apple's `enhancedHls` audio is FairPlay/PlayReady/Widevine SAMPLE-AES. On Android, Sonora uses the device's Widevine CDM through Media3: playlists are rewritten locally, the zero KIDs in the init segment's `tenc` boxes are patched from each Widevine PSSH, the prefetch (intro) and content key blocks are split into two local playlists, and the license request is wrapped in Apple's `acquireWebPlaybackLicense` JSON envelope with the MusicKit playback headers. The CDM starts in **Widevine L3** (audio only needs L3, and this avoids the L1 device-provisioning HTTP 400/401 failures reported on many Android devices), falling back to the default security level when L3 is not exposed. If Apple still refuses a stream, playback falls back to the public preview clip and says so.
+- **Offline downloads** — saves either full Widevine HLS tracks plus offline licenses (playable with the stored key set IDs, intro section optional) or, when Apple will not issue a full stream/license, the preview clip labelled as such.
+- **Browse, search, library** — Apple Music charts per storefront (songs, albums, playlists), search across songs/albums/playlists/artists, artist pages with top songs, playlist and album detail pages (playlist tracks paged in chunks of Apple's maximum 100), and your signed-in library (playlists, songs, albums) and recently played. Charts, library tabs and release pages use timed in-memory caches keyed by storefront/account, paint cached content immediately, resync silently every 5 minutes, and resync when you reach the end of the list or tap **Sync now**. Library playlists with no artwork are backfilled from their first track's album cover.
+- **Playback & audio quality** — background playback via Media3 `MediaSessionService` with a media notification, queue, shuffle, repeat off/all/one, mini player on every screen, and a full Now Playing screen. Independent **Streaming quality** and **Download quality** settings support High Efficiency (HE-AAC 64 kbps), Standard (AAC 128 kbps), High Quality (AAC 256 kbps), Lossless (ALAC up to 24-bit/48 kHz), and Hi-Res Lossless (ALAC up to 24-bit/192 kHz) with automatic fallback when Apple does not expose Widevine keys or the device lacks an ALAC codec. Live codec, bitrate, and sample rate are displayed while listening.
+- **In-app GitHub updates** — checks `PatheticNeatness/Sonora` GitHub Releases automatically on launch and manually from **Settings → Updates**, with direct in-app release APK download and install.
+- **Material 3 Expressive UI** — `MaterialExpressiveTheme`, an edge-to-edge floating Expressive-Weather-style pill navigation bar (selected destination expands with its label, others stay as icons) that overlays scrolling lists, hides during scroll, and springs back quickly when scrolling settles, Material Shapes, expressive motion, dynamic color (Android 12+), System/Light/Dark theme, and a 30+ storefront picker. The launcher icon is the black monogram on a white adaptive background.
+
+## Build
+
+Requirements: JDK 21 and the Android SDK (compile SDK 37). The project uses the Gradle wrapper.
+
+```powershell
+$env:JAVA_HOME = 'C:\devtools\jdk21'
+$env:ANDROID_HOME = 'C:\devtools\android-sdk'
+
+# Debug APK
+.\gradlew.bat :app:assembleDebug
+
+# Minified release APK (signed with the debug key for easy sideloading;
+# replace the signingConfig in app/build.gradle.kts for store distribution)
+.\gradlew.bat :app:assembleRelease
+
+# Unit tests (playlist rewriting, DRM helpers, parsing, mappings)
+.\gradlew.bat :app:testDebugUnitTest
+```
+
+Outputs:
+
+- `app/build/outputs/apk/debug/app-debug.apk`
+- `app/build/outputs/apk/release/app-release.apk`
+
+Minimum Android version: 8.0 (API 26). Target SDK 37 (Android 16+); edge-to-edge is enabled.
+
+## Using it
+
+1. Install either APK and open Sonora.
+2. Without signing in you can browse charts for any storefront, search, play preview clips, and save preview clips offline.
+3. Tap **Sign in with Apple ID**, sign in on Apple's page in the WebView, and wait for the session verification. With an Apple Music subscription, full streaming, your library, recently played, and full offline downloads are unlocked.
+4. Change storefronts in **Settings**; the choice overrides the account storefront for charts, search and catalog pages.
+
+## Known limits
+
+- Apple Music does not publish an Android FairPlay SDK, so full playback depends on the device's Widevine CDM. Devices with a very old or broken Widevine implementation may only get preview playback; Sonora shows the reason and falls back automatically.
+- Full-track Widevine playback, library endpoints, and full offline licensing require a real Apple Music account and therefore could not be end-to-end verified on the test emulator without credentials. Signed-out browsing/search/preview playback, offline preview downloads, release-build minification, the layered navigation, the scroll-aware floating navigation bar, and the web sign-in page (including opening Apple's Apple ID flow) were verified on an Android 16 x86_64 emulator.
+- Offline preview downloads store a single audio file named `preview.m4a`; the actual bytes are whatever Apple's preview URL serves (an AAC/M4A clip).
+- Release builds are currently debug-signed for sideloading.
+
+## Source map
+
+- `app/src/main/java/com/sonora/music/auth/` — WebView session token handling, encrypted session store
+- `app/src/main/java/com/sonora/music/api/` — Apple Music API client and DTOs
+- `app/src/main/java/com/sonora/music/data/MusicRepository.kt` — home/search/charts/library/release loading and caching
+- `app/src/main/java/com/sonora/music/playback/` — Widevine CDM wrapper, license callback, HLS rewriting, Media3 service, playback coordinator
+- `app/src/main/java/com/sonora/music/download/DownloadRepository.kt` — offline queue, full-track download + licenses, preview fallback
+- `app/src/main/java/com/sonora/music/update/UpdateChecker.kt` — GitHub Releases update checker and APK downloader/installer
+- `app/src/main/java/com/sonora/music/ui/` — Compose Material 3 Expressive screens and theme
+- `app/src/test/java/com/sonora/music/PlaybackLogicTest.kt` — JVM unit tests

@@ -1,0 +1,344 @@
+package com.sonora.music.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sonora.music.core.Album
+import com.sonora.music.core.AppleSession
+import com.sonora.music.core.Artist
+import com.sonora.music.core.Playlist
+import com.sonora.music.data.HomeData
+import com.sonora.music.data.MusicRepository
+import com.sonora.music.download.DownloadRepository
+import com.sonora.music.playback.PlaybackCoordinator
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    repo: MusicRepository,
+    playback: PlaybackCoordinator,
+    downloads: DownloadRepository,
+    session: AppleSession?,
+    storefront: String,
+    onSignIn: () -> Unit,
+    onOpenPlaylist: (Playlist) -> Unit,
+    onOpenAlbum: (Album) -> Unit,
+    onOpenArtist: (Artist) -> Unit,
+    onOpenCharts: (String) -> Unit,
+) {
+    val cached = remember { repo.peekHome() }
+    var data by remember { mutableStateOf(cached) }
+    var loading by remember { mutableStateOf(cached == null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    val offline by downloads.downloads.collectAsStateWithLifecycle()
+    val active by downloads.active.collectAsStateWithLifecycle()
+    val signedIn = session != null
+
+    LaunchedEffect(refreshTick, session?.mediaUserToken, storefront) {
+        if (data == null) loading = true
+        error = null
+        runCatching { repo.loadHome(force = refreshTick > 0) }
+            .onSuccess { data = it }
+            .onFailure { error = it.message ?: "Could not load Apple Music charts." }
+        loading = false
+    }
+
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("Sonora", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Apple Music charts · ${storefrontName(storefront)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { refreshTick++ }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        val home = data
+        when {
+            loading && home == null -> Box(Modifier.fillMaxSize().padding(padding)) {
+                AppLoading(label = "Loading charts…", modifier = Modifier.align(Alignment.Center))
+            }
+            error != null && home == null -> Box(Modifier.fillMaxSize().padding(padding)) {
+                ErrorState(
+                    message = error.orEmpty(),
+                    onRetry = { refreshTick++ },
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+            home == null -> Unit
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(top = 4.dp, bottom = bottomOverlayPadding + 16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (!signedIn) {
+                    item {
+                        SignInPromptCard(
+                            onSignIn = onSignIn,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                if (error != null) {
+                    item {
+                        ErrorState(message = error.orEmpty(), onRetry = { refreshTick++ })
+                    }
+                }
+                val topSongs = home.topSongs
+                if (topSongs.isNotEmpty()) {
+                    item {
+                        HeroSongCard(
+                            track = topSongs.first(),
+                            downloadState = computeDownloadState(topSongs.first(), offline, active),
+                            onPlay = { playback.playQueue(topSongs, 0) },
+                            onDownload = { handleDownload(topSongs.first(), downloads, offline, active) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                    item {
+                        SectionHeader(title = "Top Songs", onSeeAll = { onOpenCharts("songs") })
+                    }
+                    itemsIndexed(topSongs.drop(1).take(6)) { index, track ->
+                        TrackRow(
+                            track = track,
+                            trailingNumber = index + 2,
+                            onClick = { playback.playQueue(topSongs, index + 1) },
+                            downloadState = computeDownloadState(track, offline, active),
+                            onDownload = { handleDownload(track, downloads, offline, active) },
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+                if (home.topAlbums.isNotEmpty()) {
+                    item { SectionHeader(title = "Top Albums", onSeeAll = { onOpenCharts("albums") }) }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(home.topAlbums, key = { "album-${it.id}" }) { album ->
+                                AlbumCard(album = album, onClick = { onOpenAlbum(album) })
+                            }
+                        }
+                    }
+                }
+                if (home.topPlaylists.isNotEmpty()) {
+                    item { SectionHeader(title = "Top Playlists", onSeeAll = { onOpenCharts("playlists") }) }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(home.topPlaylists, key = { "playlist-${it.id}" }) { playlist ->
+                                PlaylistCard(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
+                            }
+                        }
+                    }
+                }
+                if (signedIn && home.recentlyPlayed.isNotEmpty()) {
+                    item { SectionHeader(title = "Recently Played") }
+                    itemsIndexed(home.recentlyPlayed.take(6), key = { index, track -> "recent-${track.stableKey}-$index" }) { _, track ->
+                        TrackRow(
+                            track = track,
+                            onClick = { playback.playTrack(track, home.recentlyPlayed) },
+                            downloadState = computeDownloadState(track, offline, active),
+                            onDownload = { handleDownload(track, downloads, offline, active) },
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+                if (signedIn && home.libraryPlaylists.isNotEmpty()) {
+                    item { SectionHeader(title = "Your Library") }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(home.libraryPlaylists, key = { "lib-${it.id}" }) { playlist ->
+                                PlaylistCard(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
+                            }
+                        }
+                    }
+                }
+                if (topSongs.isEmpty() && home.topAlbums.isEmpty() && home.topPlaylists.isEmpty()) {
+                    item {
+                        EmptyState(
+                            icon = Icons.Rounded.Album,
+                            title = "No charts yet",
+                            message = "Apple Music returned no charts for this storefront. Try another storefront in Settings.",
+                        )
+                    }
+                }
+                item { Spacer(Modifier.height(16.dp)) }
+            }
+        }
+    }
+}
+
+private fun handleDownload(
+    track: com.sonora.music.core.Track,
+    downloads: DownloadRepository,
+    offline: List<com.sonora.music.core.OfflineTrack>,
+    active: Map<String, com.sonora.music.download.DownloadProgress>,
+) {
+    when (computeDownloadState(track, offline, active)) {
+        TrackDownloadState.NONE -> downloads.enqueue(track)
+        TrackDownloadState.FAILED -> downloads.retry(track)
+        else -> Unit
+    }
+}
+
+@Composable
+fun HeroSongCard(
+    track: com.sonora.music.core.Track,
+    downloadState: TrackDownloadState,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth().clickable(onClick = onPlay),
+        shape = RoundedCornerShape(32.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Artwork(
+                    url = track.artworkUrl,
+                    contentDescription = track.title,
+                    modifier = Modifier.size(132.dp),
+                    shape = RoundedCornerShape(26.dp),
+                    sizePx = 500,
+                    iconSize = 40.dp,
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "CHART #1",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                    )
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = track.artist,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onPlay, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Play full chart")
+                }
+                TrackDownloadButton(state = downloadState, onClick = onDownload)
+            }
+        }
+    }
+}
+
+@Composable
+fun AlbumCard(
+    album: Album,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    width: Dp = 152.dp,
+) {
+    Column(
+        modifier = modifier.width(width).clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(4.dp),
+    ) {
+        Artwork(
+            url = album.artworkUrl,
+            contentDescription = album.title,
+            modifier = Modifier.fillMaxWidth().height(width),
+            shape = RoundedCornerShape(22.dp),
+            icon = Icons.Rounded.Album,
+            iconSize = 36.dp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = album.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = album.artist,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

@@ -1,0 +1,207 @@
+package com.sonora.music.api
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+
+class AppleApiException(
+    val statusCode: Int,
+    message: String,
+) : Exception(message)
+
+@Serializable
+data class AppleErrorEnvelope(
+    val errors: List<AppleErrorItem> = emptyList(),
+)
+
+@Serializable
+data class AppleErrorItem(
+    val title: String = "",
+    val detail: String = "",
+    val code: String = "",
+)
+
+@Serializable
+data class AppleArtwork(
+    val url: String = "",
+    val width: Int? = null,
+    val height: Int? = null,
+)
+
+@Serializable
+data class ApplePreview(
+    val url: String = "",
+)
+
+@Serializable
+data class AppleText(
+    val short: String = "",
+    val standard: String = "",
+)
+
+@Serializable
+data class AppleAssetUrls(
+    val enhancedHls: String = "",
+    val lightweight: String = "",
+    val lightweightPlus: String = "",
+    val plus: String = "",
+    val superLightweight: String = "",
+)
+
+@Serializable
+data class ApplePlayParams(
+    val id: String = "",
+    val kind: String = "",
+    val catalogId: String = "",
+    val isLibrary: Boolean? = null,
+)
+
+@Serializable
+data class AppleAttributes(
+    val name: String = "",
+    val artistName: String = "",
+    val albumArtistName: String = "",
+    val albumName: String = "",
+    val albumId: String? = null,
+    val durationInMillis: Long = 0L,
+    val artwork: AppleArtwork = AppleArtwork(),
+    val url: String = "",
+    val previews: List<ApplePreview> = emptyList(),
+    val isrc: String = "",
+    val trackCount: Int = 0,
+    val curatorName: String = "",
+    val description: AppleText = AppleText(),
+    val editorialNotes: AppleText = AppleText(),
+    val releaseDate: String = "",
+    val genreNames: List<String> = emptyList(),
+    val contentRating: String? = null,
+    val trackNumber: Int? = null,
+    val discNumber: Int? = null,
+    val isSingle: Boolean? = null,
+    val playlistType: String? = null,
+    val playParams: ApplePlayParams = ApplePlayParams(),
+    val extendedAssetUrls: AppleAssetUrls = AppleAssetUrls(),
+)
+
+@Serializable
+data class AppleTrackRelationship(
+    val data: List<AppleResource> = emptyList(),
+    val href: String = "",
+    val next: String = "",
+)
+
+@Serializable
+data class AppleRelationships(
+    val tracks: AppleTrackRelationship = AppleTrackRelationship(),
+    val albums: AppleTrackRelationship = AppleTrackRelationship(),
+)
+
+@Serializable
+data class AppleResource(
+    val id: String = "",
+    val type: String = "",
+    val attributes: AppleAttributes = AppleAttributes(),
+    val relationships: AppleRelationships = AppleRelationships(),
+)
+
+@Serializable
+data class AppleResourceResponse(
+    val data: List<AppleResource> = emptyList(),
+)
+
+@Serializable
+data class AppleResourceListResponse(
+    val data: List<AppleResource> = emptyList(),
+    val next: String = "",
+)
+
+@Serializable
+data class AppleResourceList(
+    val data: List<AppleResource> = emptyList(),
+    val next: String = "",
+)
+
+@Serializable
+data class AppleSearchResults(
+    val songs: AppleResourceList = AppleResourceList(),
+    val albums: AppleResourceList = AppleResourceList(),
+    val playlists: AppleResourceList = AppleResourceList(),
+    val artists: AppleResourceList = AppleResourceList(),
+)
+
+@Serializable
+data class AppleSearchResponse(
+    val results: AppleSearchResults = AppleSearchResults(),
+)
+
+@Serializable
+data class AppleChartGroup(
+    val chart: String = "",
+    val name: String = "",
+    val order: Int = 0,
+    val data: List<AppleResource> = emptyList(),
+)
+
+@Serializable
+data class AppleChartResults(
+    val songs: List<AppleChartGroup> = emptyList(),
+    val albums: List<AppleChartGroup> = emptyList(),
+    val playlists: List<AppleChartGroup> = emptyList(),
+)
+
+@Serializable
+data class AppleChartsResponse(
+    val results: AppleChartResults = AppleChartResults(),
+)
+
+@Serializable
+data class ApplePlayAssetsResponse(
+    val results: ApplePlayAssets = ApplePlayAssets(),
+)
+
+@Serializable
+data class ApplePlayAssets(
+    val assets: List<ApplePlayAsset> = emptyList(),
+)
+
+@Serializable
+data class ApplePlayAsset(
+    val url: String = "",
+)
+
+@Serializable
+data class AppleStorefrontData(
+    val id: String = "",
+)
+
+@Serializable
+data class AppleStorefrontResponse(
+    val data: List<AppleStorefrontData> = emptyList(),
+)
+
+@Serializable
+data class AppleAccountAttributes(
+    val storefront: String = "",
+)
+
+@Serializable
+data class AppleSubscription(
+    val active: Boolean? = null,
+    val storefront: String = "",
+)
+
+@Serializable
+data class AppleAccountMeta(
+    val subscription: AppleSubscription = AppleSubscription(),
+)
+
+@Serializable
+data class AppleAccountData(
+    val attributes: AppleAccountAttributes = AppleAccountAttributes(),
+    val meta: AppleAccountMeta = AppleAccountMeta(),
+)
+
+@Serializable
+data class AppleAccountResponse(
+    val data: List<AppleAccountData> = emptyList(),
+    val meta: AppleAccountMeta = AppleAccountMeta(),
+)

@@ -1,0 +1,383 @@
+package com.sonora.music.download
+
+import android.content.Context
+import android.util.Base64
+import android.util.Log
+import androidx.media3.common.C
+import androidx.media3.common.DrmInitData
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.DrmSessionEventListener
+import androidx.media3.exoplayer.drm.OfflineLicenseHelper
+import com.sonora.music.api.AppleMusicApi
+import com.sonora.music.auth.AppleAuthManager
+import com.sonora.music.auth.SessionStore
+import com.sonora.music.core.AppPrefs
+import com.sonora.music.core.AudioQuality
+import com.sonora.music.core.AudioQualityInfo
+import com.sonora.music.core.OfflineKind
+import com.sonora.music.core.OfflineTrack
+import com.sonora.music.core.Track
+import com.sonora.music.data.toTrack
+import com.sonora.music.playback.AppleHlsResolver
+import com.sonora.music.playback.AppleWidevineDrmCallback
+import com.sonora.music.playback.WidevineMediaDrm
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+
+enum class DownloadStatus { QUEUED, RUNNING, FAILED }
+
+data class DownloadProgress(
+    val trackKey: String,
+    val track: Track,
+    val status: DownloadStatus,
+    val progress: Float = 0f,
+    val message: String? = null,
+)
+
+/**
+ * Offline storage. First tries to save the full Widevine-encrypted HLS stream plus offline
+ * Widevine licenses; if Apple won't issue durable offline licenses for this account, falls back
+ * to saving the public preview clip and marks the download accordingly.
+ */
+@UnstableApi
+class DownloadRepository(
+    context: Context,
+    private val http: OkHttpClient,
+    private val api: AppleMusicApi,
+    private val sessionStore: SessionStore,
+    private val authManager: AppleAuthManager,
+    private val hls: AppleHlsResolver,
+    private val prefs: AppPrefs,
+) {
+    private val appContext = context.applicationContext
+    private val offlineRoot = File(appContext.filesDir, "offline")
+    private val indexFile = File(appContext.filesDir, "downloads.json")
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val queue = Channel<Track>(Channel.UNLIMITED)
+    private val lock = Any()
+
+    private val _downloads = MutableStateFlow(loadDownloads())
+    val downloads: StateFlow<List<OfflineTrack>> = _downloads.asStateFlow()
+
+    private val _active = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
+    val active: StateFlow<Map<String, DownloadProgress>> = _active.asStateFlow()
+
+    init {
+        scope.launch {
+            for (track in queue) {
+                runCatching { process(track) }
+                    .onFailure { error ->
+                        updateActive(track.stableKey) { current ->
+                            (current ?: DownloadProgress(track.stableKey, track, DownloadStatus.RUNNING)).copy(
+                                status = DownloadStatus.FAILED,
+                                message = error.friendlyMessage(),
+                            )
+                        }
+                    }
+            }
+        }
+    }
+
+    fun readyFor(trackKey: String): OfflineTrack? =
+        _downloads.value.firstOrNull { it.track.stableKey == trackKey }
+
+    fun offlineFile(entry: OfflineTrack): File? {
+        val name = entry.mainFile ?: return null
+        return File(File(offlineRoot, entry.dirName), name).takeIf { it.exists() }
+    }
+
+    fun enqueue(track: Track) {
+        val key = track.stableKey
+        if (key.isBlank()) return
+        if (readyFor(key) != null) return
+        val existing = _active.value[key]
+        if (existing != null && existing.status != DownloadStatus.FAILED) return
+        _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
+        queue.trySend(track)
+    }
+
+    fun retry(track: Track) {
+        val key = track.stableKey
+        if (_active.value[key]?.status == DownloadStatus.FAILED) {
+            _active.update { it - key }
+        }
+        enqueue(track)
+    }
+
+    fun dismissError(trackKey: String) {
+        _active.update { map ->
+            if (map[trackKey]?.status == DownloadStatus.FAILED) map - trackKey else map
+        }
+    }
+
+    fun remove(trackKey: String) {
+        val entry = _downloads.value.firstOrNull { it.track.stableKey == trackKey } ?: return
+        scope.launch {
+            File(offlineRoot, entry.dirName).deleteRecursively()
+            synchronized(lock) {
+                _downloads.value = _downloads.value.filterNot { it.track.stableKey == trackKey }
+                persistLocked()
+            }
+        }
+    }
+
+    fun totalDownloadedBytes(): Long = _downloads.value.sumOf { it.bytes }
+
+    private suspend fun process(track: Track) {
+        val key = track.stableKey
+        updateActive(key) { it?.copy(status = DownloadStatus.RUNNING, progress = 0.05f, message = null) }
+        val dir = File(offlineRoot, safeDirName(key))
+        dir.deleteRecursively()
+        dir.mkdirs()
+
+        var note: String? = null
+        val fullError: Throwable? = if (sessionStore.current != null && track.playableCatalogId != null) {
+            val requestedQuality = prefs.settings.value.downloadQuality
+            val primaryAttempt = runCatching {
+                saveFull(track, key, dir, requestedQuality)
+            }
+            if (primaryAttempt.isFailure && requestedQuality.wantsLossless) {
+                dir.deleteRecursively()
+                dir.mkdirs()
+                val losslessErr = primaryAttempt.exceptionOrNull()?.friendlyMessage()
+                runCatching {
+                    saveFull(
+                        track = track,
+                        key = key,
+                        dir = dir,
+                        quality = AudioQuality.HIGH,
+                        extraNote = "Lossless unavailable (${losslessErr ?: "fallback"}) — saved AAC 256 kbps",
+                    )
+                }.onFailure { error ->
+                    dir.deleteRecursively()
+                    dir.mkdirs()
+                    note = error.friendlyMessage()
+                }.exceptionOrNull()
+            } else {
+                primaryAttempt.onFailure { error ->
+                    dir.deleteRecursively()
+                    dir.mkdirs()
+                    note = error.friendlyMessage()
+                }.exceptionOrNull()
+            }
+        } else {
+            null
+        }
+
+        if (fullError == null && readyFor(key) == null) {
+            // saveFull failed silently only if it returned without adding (should not happen)
+        }
+        if (readyFor(key) != null) {
+            updateActive(key) { it?.copy(progress = 1f) }
+            _active.update { it - key }
+            return
+        }
+
+        val previewError = runCatching { savePreview(track, key, dir, note) }.exceptionOrNull()
+        if (previewError != null) {
+            dir.deleteRecursively()
+            val detail = previewError.friendlyMessage()
+            throw IOException(if (note.isNullOrBlank()) detail else "$detail (full download: $note)")
+        }
+        updateActive(key) { it?.copy(progress = 1f) }
+        _active.update { it - key }
+    }
+
+    private suspend fun saveFull(
+        track: Track,
+        key: String,
+        dir: File,
+        quality: AudioQuality,
+        extraNote: String? = null,
+    ) {
+        val adamId = track.playableCatalogId ?: throw IOException("Not a catalog track")
+        val isLibrary = track.isLibrary
+        val prepared = hls.downloadForOffline(track, dir, qualityOverride = quality) { fraction, _ ->
+            updateActive(key) { it?.copy(progress = (fraction * 0.8f).coerceIn(0.05f, 0.8f)) }
+        }
+
+        updateActive(key) { it?.copy(progress = 0.84f, message = "Acquiring offline license") }
+        val mainKeySetId = acquireOfflineLicense(adamId, prepared.mainPssh, isLibrary)
+        // The prefetch/intro key is optional: some accounts/CDMs cannot get a durable license for
+        // the all-zero prefetch KID. Losing the first few seconds is better than losing the whole
+        // full-length download to the preview fallback.
+        var introDropped = false
+        val introKeySetId = if (prepared.introFile != null && !prepared.introPssh.isNullOrBlank()) {
+            updateActive(key) { it?.copy(progress = 0.92f, message = "Acquiring intro license") }
+            runCatching { acquireOfflineLicense(adamId, prepared.introPssh, isLibrary) }
+                .onFailure {
+                    Log.w(TAG, "Intro offline license unavailable for $key: ${it.message}")
+                    introDropped = true
+                }
+                .getOrNull()
+        } else null
+
+        val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val combinedNote = listOfNotNull(
+            extraNote,
+            prepared.fallbackNote,
+            if (introDropped) "Saved without the intro prefetch section (intro license unavailable)" else null,
+        ).joinToString(" · ").takeIf { it.isNotBlank() }
+        val entry = OfflineTrack(
+            track = track,
+            kind = OfflineKind.FULL,
+            dirName = dir.name,
+            mainFile = prepared.mainFile.name,
+            introFile = if (introKeySetId != null) prepared.introFile?.name else null,
+            mainPssh = prepared.mainPssh,
+            introPssh = if (introKeySetId != null) prepared.introPssh else null,
+            mainKeySetId = mainKeySetId,
+            introKeySetId = introKeySetId,
+            bytes = bytes,
+            note = combinedNote,
+            quality = prepared.quality.takeIf { it.hasAnyInfo },
+        )
+        addOrReplace(entry)
+    }
+
+    private suspend fun savePreview(track: Track, key: String, dir: File, note: String?) {
+        var previewUrl = track.previewUrl
+        if (previewUrl.isNullOrBlank()) {
+            val catalogId = track.playableCatalogId
+            if (catalogId != null) {
+                val storefront = track.storefront.ifBlank { "us" }
+                previewUrl = api.catalogSong(storefront, catalogId)
+                    ?.toTrack(storefront)?.previewUrl
+            }
+        }
+        if (previewUrl.isNullOrBlank()) throw IOException("No preview clip is available for this track")
+
+        val target = File(dir, "preview.m4a")
+        val temp = File(dir, "preview.m4a.part")
+        val request = Request.Builder()
+            .url(previewUrl)
+            .header("User-Agent", AppleAuthManager.DESKTOP_UA)
+            .build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Preview download failed (HTTP ${response.code})")
+            val body = response.body ?: throw IOException("Preview download returned no content")
+            val total = body.contentLength()
+            var downloaded = 0L
+            body.byteStream().use { input ->
+                FileOutputStream(temp).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        val fraction = if (total > 0) downloaded.toFloat() / total else 0.5f
+                        updateActive(key) { it?.copy(progress = (fraction * 0.9f).coerceIn(0.05f, 0.9f)) }
+                    }
+                }
+            }
+        }
+        if (!temp.renameTo(target)) {
+            temp.copyTo(target, overwrite = true)
+            temp.delete()
+        }
+        val entry = OfflineTrack(
+            track = track,
+            kind = OfflineKind.PREVIEW,
+            dirName = dir.name,
+            mainFile = target.name,
+            bytes = target.length(),
+            note = note?.let { "Preview clip — $it" } ?: "Preview clip",
+        )
+        addOrReplace(entry)
+    }
+
+    private suspend fun acquireOfflineLicense(adamId: String, pssh: String, isLibrary: Boolean): String {
+        val psshBytes = AppleHlsResolver.decodePsshBytes(pssh)
+            ?: throw IOException("Invalid PSSH in playlist")
+        val callback = AppleWidevineDrmCallback(sessionStore, authManager, adamId, pssh, isLibrary)
+        val schemeData = DrmInitData.SchemeData(C.WIDEVINE_UUID, MimeTypes.VIDEO_MP4, psshBytes)
+        val format = Format.Builder().setDrmInitData(DrmInitData(schemeData)).build()
+        val manager = DefaultDrmSessionManager.Builder()
+            .setMultiSession(false)
+            .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID, WidevineMediaDrm.PROVIDER)
+            .build(callback)
+        val helper = OfflineLicenseHelper(manager, DrmSessionEventListener.EventDispatcher())
+        try {
+            val keySetId = helper.downloadLicense(format)
+            if (keySetId.isEmpty()) throw IOException("Widevine returned an empty offline key set")
+            return Base64.encodeToString(keySetId, Base64.NO_WRAP)
+        } finally {
+            try {
+                helper.release()
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not release offline license helper", error)
+            }
+        }
+    }
+
+    private fun addOrReplace(entry: OfflineTrack) {
+        synchronized(lock) {
+            val key = entry.track.stableKey
+            val updated = _downloads.value.filterNot { it.track.stableKey == key } + entry
+            _downloads.value = updated.sortedByDescending { it.downloadedAt }
+            persistLocked()
+        }
+    }
+
+    private fun loadDownloads(): List<OfflineTrack> {
+        if (!indexFile.exists()) return emptyList()
+        val parsed = runCatching { json.decodeFromString<List<OfflineTrack>>(indexFile.readText()) }
+            .getOrDefault(emptyList())
+        return parsed.filter { entry ->
+            val main = entry.mainFile
+            main != null && File(File(offlineRoot, entry.dirName), main).exists()
+        }.sortedByDescending { it.downloadedAt }
+    }
+
+    private fun persistLocked() {
+        try {
+            indexFile.parentFile?.mkdirs()
+            val temp = File(indexFile.parentFile, indexFile.name + ".tmp")
+            temp.writeText(json.encodeToString(_downloads.value))
+            if (!temp.renameTo(indexFile)) {
+                temp.copyTo(indexFile, overwrite = true)
+                temp.delete()
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not persist downloads index", error)
+        }
+    }
+
+    private fun updateActive(key: String, transform: (DownloadProgress?) -> DownloadProgress?) {
+        _active.update { map ->
+            val next = transform(map[key])
+            if (next == null) map - key else map + (key to next)
+        }
+    }
+
+    private fun safeDirName(key: String): String {
+        val cleaned = key.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+        return cleaned.ifBlank { "track_${key.hashCode().toUInt()}" }
+    }
+
+    private fun Throwable.friendlyMessage(): String =
+        message?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() } ?: "Download failed"
+
+    companion object {
+        private const val TAG = "SonoraDownload"
+    }
+}

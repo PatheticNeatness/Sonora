@@ -1,0 +1,42 @@
+package com.sonora.music
+
+import android.app.Application
+import com.sonora.music.api.AppleMusicApi
+import com.sonora.music.auth.AppleAuthManager
+import com.sonora.music.auth.SessionStore
+import com.sonora.music.core.AppPrefs
+import com.sonora.music.data.MusicRepository
+import com.sonora.music.download.DownloadRepository
+import com.sonora.music.playback.AppleHlsResolver
+import com.sonora.music.playback.PlaybackCoordinator
+import com.sonora.music.update.UpdateChecker
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+class AppContainer(application: Application) {
+    val prefs = AppPrefs(application)
+    val sessionStore = SessionStore(application)
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+    val authManager = AppleAuthManager(sessionStore)
+    val api = AppleMusicApi(httpClient, sessionStore, authManager)
+    val repo = MusicRepository(api, sessionStore, prefs)
+    val hls = AppleHlsResolver(application, api, httpClient, sessionStore, prefs)
+    val downloads = DownloadRepository(application, httpClient, api, sessionStore, authManager, hls, prefs)
+    val playback = PlaybackCoordinator(application, sessionStore, hls, downloads)
+    val updater = UpdateChecker(application, httpClient)
+}
+
+class SonoraApp : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+}

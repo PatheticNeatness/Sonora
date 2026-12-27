@@ -1,0 +1,799 @@
+package com.sonora.music.playback
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import android.util.Base64
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.sonora.music.api.AppleApiException
+import com.sonora.music.auth.SessionStore
+import com.sonora.music.core.AudioQuality
+import com.sonora.music.core.AudioQualityInfo
+import com.sonora.music.core.OfflineKind
+import com.sonora.music.core.Track
+import com.sonora.music.core.artworkAt
+import com.sonora.music.download.DownloadRepository
+import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.IOException
+import kotlin.random.Random
+
+data class NowPlaying(
+    val track: Track,
+    val sourceLabel: String,
+    val isPreview: Boolean = false,
+    val isOffline: Boolean = false,
+    val quality: AudioQualityInfo? = null,
+)
+
+data class PlaybackUiState(
+    val nowPlaying: NowPlaying? = null,
+    val queue: List<Track> = emptyList(),
+    val index: Int = -1,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val isLoading: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val shuffle: Boolean = false,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val error: String? = null,
+    val notice: String? = null,
+) {
+    val hasNext: Boolean
+        get() = queue.isNotEmpty() && (shuffle && queue.size > 1 || index in 0 until queue.lastIndex || repeatMode == Player.REPEAT_MODE_ALL)
+
+    val hasPrevious: Boolean
+        get() = queue.isNotEmpty() && (index > 0 || repeatMode == Player.REPEAT_MODE_ALL)
+}
+
+/**
+ * UI-facing playback controller. Owns the logical queue, resolves each track's Apple Music stream
+ * into a MediaItem (full Widevine stream, offline copy, or preview fallback) and drives the Media3
+ * MediaController bound to PlaybackService.
+ */
+@OptIn(UnstableApi::class)
+class PlaybackCoordinator(
+    context: Context,
+    private val sessionStore: SessionStore,
+    private val hls: AppleHlsResolver,
+    private val downloads: DownloadRepository,
+) {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(PlaybackUiState())
+    val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+    private var controller: MediaController? = null
+    private val connected = CompletableDeferred<MediaController>()
+    private var generation = 0L
+    private var loadedFullOnlineKey: String? = null
+    private var loadedFullOnlineLossless: Boolean = false
+    private var loadedOfflineKey: String? = null
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _state.update { it.copy(isPlaying = isPlaying, isBuffering = if (isPlaying) false else it.isBuffering) }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            when (playbackState) {
+                Player.STATE_BUFFERING -> _state.update { it.copy(isBuffering = true) }
+                Player.STATE_READY -> {
+                    val duration = controller?.duration?.takeIf { it > 0L }
+                    _state.update { it.copy(isBuffering = false, durationMs = duration ?: it.durationMs) }
+                }
+                Player.STATE_ENDED -> {
+                    _state.update { it.copy(isBuffering = false, isPlaying = false) }
+                    scope.launch { handleEnded() }
+                }
+                Player.STATE_IDLE -> _state.update { it.copy(isBuffering = false) }
+            }
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            _state.update { it.copy(repeatMode = repeatMode) }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            val detected = extractAudioQuality(tracks) ?: return
+            _state.update { current ->
+                val now = current.nowPlaying ?: return@update current
+                current.copy(nowPlaying = now.copy(quality = mergeQualityInfo(now.quality, detected)))
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.w(TAG, "Player error ${error.errorCodeName}: ${error.message}", error)
+            val now = _state.value.nowPlaying
+            val activeMediaId = controller?.currentMediaItem?.mediaId
+            if (activeMediaId != null && now != null && activeMediaId != now.track.stableKey) {
+                // A stale error from the previous track arrived while the next one was resolving.
+                Log.d(TAG, "Ignoring stale player error for $activeMediaId (now ${now.track.stableKey})")
+                return
+            }
+            if (now != null && loadedOfflineKey == now.track.stableKey && now.isOffline && !now.isPreview) {
+                loadedOfflineKey = null
+                val track = now.track
+                scope.launch { fallbackAfterOfflineError(track, friendlyError(error)) }
+                return
+            }
+            if (now != null) {
+                if (loadedFullOnlineKey == now.track.stableKey && loadedFullOnlineLossless && !now.isPreview) {
+                    loadedFullOnlineLossless = false
+                    val track = now.track
+                    val detail = rootMessage(error)
+                    scope.launch { fallbackFromLosslessToHigh(track, detail) }
+                    return
+                }
+                // Any failure while on the full stream (DRM, license HTTP, HLS segment, decoder)
+                // falls back to the playable preview clip rather than leaving playback dead-ended.
+                val canFallback = loadedFullOnlineKey != null &&
+                    loadedFullOnlineKey == now.track.stableKey &&
+                    !now.isPreview &&
+                    !now.track.previewUrl.isNullOrBlank()
+                if (canFallback) {
+                    loadedFullOnlineKey = null
+                    loadedFullOnlineLossless = false
+                    val track = now.track
+                    val detail = rootMessage(error)
+                    scope.launch { fallbackToPreview(track, detail) }
+                    return
+                }
+            }
+            loadedFullOnlineKey = null
+            loadedFullOnlineLossless = false
+            loadedOfflineKey = null
+            _state.update {
+                it.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    isLoading = false,
+                    error = friendlyError(error),
+                )
+            }
+        }
+    }
+
+    init {
+        val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        future.addListener(
+            {
+                runCatching { future.get() }.onSuccess { c ->
+                    controller = c
+                    c.addListener(playerListener)
+                    connected.complete(c)
+                }.onFailure { error ->
+                    Log.e(TAG, "Could not connect to playback service", error)
+                    if (!connected.isCompleted) connected.completeExceptionally(error)
+                    _state.update {
+                        it.copy(error = "Playback service unavailable: ${rootMessage(error)}")
+                    }
+                }
+            },
+            MoreExecutors.directExecutor(),
+        )
+        scope.launch {
+            while (isActive) {
+                delay(500)
+                val c = controller
+                if (c != null) {
+                    val position = c.currentPosition.coerceAtLeast(0L)
+                    val duration = c.duration.takeIf { it > 0L }
+                    _state.update { current ->
+                        if (!c.isPlaying && !current.isBuffering) current
+                        else current.copy(positionMs = position, durationMs = duration ?: current.durationMs)
+                    }
+                }
+            }
+        }
+    }
+
+    fun playQueue(tracks: List<Track>, startIndex: Int, sourceLabel: String? = null) {
+        if (tracks.isEmpty()) return
+        val index = startIndex.coerceIn(0, tracks.lastIndex)
+        _state.update {
+            it.copy(queue = tracks, index = index, error = null, notice = null, positionMs = 0L)
+        }
+        scope.launch { playIndex(index) }
+    }
+
+    fun playTrack(track: Track, contextQueue: List<Track>? = null) {
+        val queue = contextQueue?.takeIf { list -> list.isNotEmpty() && list.any { it.stableKey == track.stableKey } }
+            ?: listOf(track)
+        val index = queue.indexOfFirst { it.stableKey == track.stableKey }.coerceAtLeast(0)
+        playQueue(queue, index)
+    }
+
+    fun playFromQueue(index: Int) {
+        if (index !in _state.value.queue.indices) return
+        scope.launch { playIndex(index) }
+    }
+
+    fun togglePlayPause() {
+        val c = controller
+        val current = _state.value
+        if (c == null) return
+        if (current.isLoading) return
+        if (current.nowPlaying == null) {
+            if (current.queue.isNotEmpty()) {
+                scope.launch { playIndex(current.index.coerceAtLeast(0)) }
+            }
+            return
+        }
+        if (c.isPlaying) {
+            c.pause()
+        } else {
+            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+            if (c.playbackState == Player.STATE_ENDED) c.seekTo(0L)
+            c.play()
+        }
+    }
+
+    fun next() {
+        val current = _state.value
+        if (current.queue.isEmpty()) return
+        val nextIndex = if (current.shuffle && current.queue.size > 1) {
+            var candidate = current.index
+            while (candidate == current.index) candidate = Random.nextInt(current.queue.size)
+            candidate
+        } else if (current.index < current.queue.lastIndex) {
+            current.index + 1
+        } else if (current.repeatMode == Player.REPEAT_MODE_ALL) {
+            0
+        } else {
+            return
+        }
+        scope.launch { playIndex(nextIndex) }
+    }
+
+    fun previous() {
+        val current = _state.value
+        val c = controller
+        if (c != null && c.currentPosition > 3_000L && current.nowPlaying != null) {
+            c.seekTo(0L)
+            _state.update { it.copy(positionMs = 0L) }
+            return
+        }
+        if (current.queue.isEmpty()) return
+        val prevIndex = when {
+            current.index > 0 -> current.index - 1
+            current.repeatMode == Player.REPEAT_MODE_ALL -> current.queue.lastIndex
+            else -> return
+        }
+        scope.launch { playIndex(prevIndex) }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val c = controller ?: return
+        val duration = _state.value.durationMs.takeIf { it > 0L } ?: c.duration.coerceAtLeast(0L)
+        val target = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
+        c.seekTo(target)
+        _state.update { it.copy(positionMs = target) }
+    }
+
+    fun toggleShuffle() {
+        _state.update { it.copy(shuffle = !it.shuffle) }
+    }
+
+    fun cycleRepeat() {
+        val next = when (_state.value.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        _state.update { it.copy(repeatMode = next) }
+        // The player holds a single MediaItem, so ExoPlayer's own repeat modes would loop that one
+        // item forever and bypass queue advancement. Repeat is handled in handleEnded/next instead.
+    }
+
+    fun dismissNotice() {
+        _state.update { it.copy(notice = null) }
+    }
+
+    fun clearError() {
+        _state.update { it.copy(error = null) }
+    }
+
+    private suspend fun awaitController(): MediaController = connected.await()
+
+    private suspend fun playIndex(index: Int) {
+        val snapshot = _state.value
+        if (index !in snapshot.queue.indices) return
+        val track = snapshot.queue[index]
+        val myGeneration = ++generation
+        loadedFullOnlineKey = null
+        loadedFullOnlineLossless = false
+        loadedOfflineKey = null
+        _state.update {
+            it.copy(
+                index = index,
+                isLoading = true,
+                isBuffering = true,
+                error = null,
+                notice = null,
+                positionMs = 0L,
+                durationMs = track.durationMs,
+                nowPlaying = NowPlaying(track, "Preparing…"),
+            )
+        }
+        val resolved = try {
+            resolve(track)
+        } catch (error: Throwable) {
+            if (myGeneration == generation) {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        isBuffering = false,
+                        isPlaying = false,
+                        nowPlaying = NowPlaying(track, "Unavailable"),
+                        error = friendlyError(error),
+                    )
+                }
+            }
+            return
+        }
+        if (myGeneration != generation) return
+        val c = try {
+            awaitController()
+        } catch (error: Throwable) {
+            if (myGeneration == generation) {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        isBuffering = false,
+                        isPlaying = false,
+                        error = "Playback service unavailable: ${rootMessage(error)}",
+                    )
+                }
+            }
+            return
+        }
+        if (myGeneration != generation) return
+        c.setMediaItem(resolved.item)
+        c.prepare()
+        c.play()
+        loadedFullOnlineKey = if (resolved.usedFullOnline) track.stableKey else null
+        loadedFullOnlineLossless = resolved.usedFullOnline && resolved.quality?.isLossless == true
+        loadedOfflineKey = if (resolved.isOffline && !resolved.isPreview) track.stableKey else null
+        _state.update {
+            it.copy(
+                isLoading = false,
+                nowPlaying = NowPlaying(
+                    track = track,
+                    sourceLabel = resolved.sourceLabel,
+                    isPreview = resolved.isPreview,
+                    isOffline = resolved.isOffline,
+                    quality = resolved.quality,
+                ),
+                notice = resolved.notice,
+            )
+        }
+    }
+
+    private suspend fun fallbackFromLosslessToHigh(track: Track, detail: String) {
+        val myGeneration = ++generation
+        _state.update { it.copy(isLoading = true, isBuffering = true, error = null) }
+        val resolved = try {
+            resolve(track, ignoreOffline = true, qualityOverride = AudioQuality.HIGH)
+        } catch (error: Throwable) {
+            if (myGeneration == generation) {
+                if (!track.previewUrl.isNullOrBlank()) {
+                    fallbackToPreview(track, detail)
+                } else {
+                    _state.update {
+                        it.copy(
+                            isLoading = false,
+                            isBuffering = false,
+                            isPlaying = false,
+                            nowPlaying = NowPlaying(track, "Unavailable"),
+                            error = friendlyError(error),
+                        )
+                    }
+                }
+            }
+            return
+        }
+        if (myGeneration != generation) return
+        val c = try {
+            awaitController()
+        } catch (error: Throwable) {
+            if (myGeneration == generation) {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        isBuffering = false,
+                        isPlaying = false,
+                        error = "Playback service unavailable: ${rootMessage(error)}",
+                    )
+                }
+            }
+            return
+        }
+        if (myGeneration != generation) return
+        c.setMediaItem(resolved.item)
+        c.prepare()
+        c.play()
+        loadedFullOnlineKey = if (resolved.usedFullOnline) track.stableKey else null
+        loadedFullOnlineLossless = false
+        loadedOfflineKey = null
+        _state.update {
+            it.copy(
+                isLoading = false,
+                nowPlaying = NowPlaying(
+                    track = track,
+                    sourceLabel = resolved.sourceLabel,
+                    isPreview = resolved.isPreview,
+                    isOffline = resolved.isOffline,
+                    quality = resolved.quality,
+                ),
+                notice = "Lossless stream failed ($detail) — playing ${resolved.quality?.shortTag() ?: "AAC 256 kbps"}",
+            )
+        }
+    }
+
+    private suspend fun fallbackAfterOfflineError(track: Track, detail: String) {
+        val myGeneration = ++generation
+        _state.update { it.copy(isLoading = true, isBuffering = true, error = null) }
+        val resolved = try {
+            resolve(track, ignoreOffline = true)
+        } catch (error: Throwable) {
+            if (myGeneration == generation) {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        isBuffering = false,
+                        isPlaying = false,
+                        nowPlaying = NowPlaying(track, "Unavailable"),
+                        error = friendlyError(error),
+                    )
+                }
+            }
+            return
+        }
+        if (myGeneration != generation) return
+        val c = try {
+            awaitController()
+        } catch (error: Throwable) {
+            if (myGeneration == generation) {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        isBuffering = false,
+                        isPlaying = false,
+                        error = "Playback service unavailable: ${rootMessage(error)}",
+                    )
+                }
+            }
+            return
+        }
+        if (myGeneration != generation) return
+        c.setMediaItem(resolved.item)
+        c.prepare()
+        c.play()
+        loadedFullOnlineKey = if (resolved.usedFullOnline) track.stableKey else null
+        loadedFullOnlineLossless = resolved.usedFullOnline && resolved.quality?.isLossless == true
+        loadedOfflineKey = null
+        _state.update {
+            it.copy(
+                isLoading = false,
+                nowPlaying = NowPlaying(
+                    track = track,
+                    sourceLabel = resolved.sourceLabel,
+                    isPreview = resolved.isPreview,
+                    isOffline = resolved.isOffline,
+                    quality = resolved.quality,
+                ),
+                notice = "Offline playback failed ($detail) — using ${resolved.sourceLabel.lowercase()}",
+            )
+        }
+    }
+
+    private suspend fun fallbackToPreview(track: Track, detail: String) {
+        val previewUrl = track.previewUrl ?: return
+        val myGeneration = ++generation
+        _state.update { it.copy(isLoading = true, isBuffering = true, error = null) }
+        val item = buildMediaItem(track, Uri.parse(previewUrl))
+        val c = try {
+            awaitController()
+        } catch (error: Throwable) {
+            if (myGeneration == generation) {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        isBuffering = false,
+                        isPlaying = false,
+                        error = "Playback service unavailable: ${rootMessage(error)}",
+                    )
+                }
+            }
+            return
+        }
+        if (myGeneration != generation) return
+        loadedFullOnlineKey = null
+        loadedOfflineKey = null
+        c.setMediaItem(item)
+        c.prepare()
+        c.play()
+        _state.update {
+            it.copy(
+                isLoading = false,
+                nowPlaying = NowPlaying(track, "Preview clip", isPreview = true),
+                notice = "Full playback failed ($detail) — playing preview clip",
+            )
+        }
+    }
+
+    private suspend fun handleEnded() {
+        val current = _state.value
+        if (current.queue.isEmpty()) return
+        if (current.repeatMode == Player.REPEAT_MODE_ONE) {
+            val c = controller
+            if (c != null) {
+                c.seekTo(0L)
+                c.prepare()
+                c.play()
+            }
+            return
+        }
+        if (current.shuffle && current.queue.size > 1) {
+            next()
+            return
+        }
+        if (current.index < current.queue.lastIndex) {
+            playIndex(current.index + 1)
+        } else if (current.repeatMode == Player.REPEAT_MODE_ALL) {
+            playIndex(0)
+        } else {
+            _state.update { it.copy(isPlaying = false) }
+        }
+    }
+
+    private data class Resolved(
+        val item: MediaItem,
+        val sourceLabel: String,
+        val isPreview: Boolean = false,
+        val isOffline: Boolean = false,
+        val usedFullOnline: Boolean = false,
+        val quality: AudioQualityInfo? = null,
+        val notice: String? = null,
+    )
+
+    private suspend fun resolve(
+        track: Track,
+        ignoreOffline: Boolean = false,
+        qualityOverride: AudioQuality? = null,
+    ): Resolved {
+        val offline = if (ignoreOffline) null else downloads.readyFor(track.stableKey)
+        if (offline != null) {
+            val file = downloads.offlineFile(offline)
+            if (file != null) {
+                if (offline.kind == OfflineKind.PREVIEW) {
+                    return Resolved(
+                        item = buildMediaItem(track, Uri.fromFile(file)),
+                        sourceLabel = "Offline preview",
+                        isPreview = true,
+                        isOffline = true,
+                        quality = offline.quality,
+                    )
+                }
+                val mainPssh = offline.mainPssh
+                val mainKeySet = offline.mainKeySetId?.let { decodeBase64(it) }
+                val adamId = track.playableCatalogId
+                if (mainPssh != null && mainKeySet != null && adamId != null) {
+                    val drm = MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
+                        .setLicenseUri(AppleWidevineDrmCallback.licenseUri(adamId, mainPssh, track.isLibrary))
+                        .setKeySetId(mainKeySet)
+                        .build()
+                    val extras = Bundle().apply {
+                        offline.introFile?.let { putString(AppleWidevineDrmCallback.EXTRA_INTRO_URI, Uri.fromFile(java.io.File(file.parentFile, it)).toString()) }
+                        offline.introPssh?.let { putString(AppleWidevineDrmCallback.EXTRA_INTRO_PSSH, it) }
+                        offline.introKeySetId?.let { putString(AppleWidevineDrmCallback.EXTRA_INTRO_KEYSET_ID, it) }
+                    }
+                    return Resolved(
+                        item = buildMediaItem(track, Uri.fromFile(file), drm, extras),
+                        sourceLabel = "Offline",
+                        isOffline = true,
+                        quality = offline.quality,
+                    )
+                }
+            }
+        }
+
+        val session = sessionStore.current
+        val catalogId = track.playableCatalogId
+        if (session != null && catalogId != null) {
+            val prepared = runCatching { hls.prepareOnline(track, qualityOverride = qualityOverride) }
+            val stream = prepared.getOrNull()
+            if (stream != null) {
+                val drm = MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
+                    .setLicenseUri(AppleWidevineDrmCallback.licenseUri(catalogId, stream.mainPssh, track.isLibrary))
+                    .build()
+                val extras = Bundle().apply {
+                    stream.introUri?.let { putString(AppleWidevineDrmCallback.EXTRA_INTRO_URI, it.toString()) }
+                    stream.introPssh?.let { putString(AppleWidevineDrmCallback.EXTRA_INTRO_PSSH, it) }
+                }
+                return Resolved(
+                    item = buildMediaItem(track, stream.mainUri, drm, extras),
+                    sourceLabel = "Streaming",
+                    usedFullOnline = true,
+                    quality = stream.quality.takeIf { it.hasAnyInfo },
+                    notice = stream.fallbackNote,
+                )
+            }
+            val reason = prepared.exceptionOrNull()?.let { shortReason(it) } ?: "Apple did not return a Widevine stream"
+            if (!track.previewUrl.isNullOrBlank()) {
+                return Resolved(
+                    item = buildMediaItem(track, Uri.parse(track.previewUrl)),
+                    sourceLabel = "Preview clip",
+                    isPreview = true,
+                    notice = "Full stream unavailable ($reason) — playing preview clip",
+                )
+            }
+            throw IOException(reason)
+        }
+
+        if (!track.previewUrl.isNullOrBlank()) {
+            return Resolved(
+                item = buildMediaItem(track, Uri.parse(track.previewUrl)),
+                sourceLabel = if (session == null) "Preview clip · sign in for full tracks" else "Preview clip",
+                isPreview = true,
+                notice = if (session == null) "Sign in with your Apple ID to stream full tracks." else null,
+            )
+        }
+        throw IOException(
+            if (session == null) "Sign in with your Apple ID to stream full tracks."
+            else "Apple did not return a playable stream for this track.",
+        )
+    }
+
+    private fun buildMediaItem(
+        track: Track,
+        uri: Uri,
+        drm: MediaItem.DrmConfiguration? = null,
+        extras: Bundle? = null,
+    ): MediaItem {
+        val metadata = MediaMetadata.Builder().apply {
+            setTitle(track.title)
+            setArtist(track.artist)
+            if (track.album.isNotBlank()) setAlbumTitle(track.album)
+            artworkAt(track.artworkUrl, 600)?.let { setArtworkUri(Uri.parse(it)) }
+            if (extras != null) setExtras(extras)
+        }.build()
+        val builder = MediaItem.Builder()
+            .setMediaId(track.stableKey)
+            .setUri(uri)
+            .setMediaMetadata(metadata)
+        if (drm != null) builder.setDrmConfiguration(drm)
+        return builder.build()
+    }
+
+    private fun decodeBase64(value: String): ByteArray? =
+        runCatching { Base64.decode(value, Base64.DEFAULT) }.getOrNull()
+
+    private fun friendlyError(error: Throwable): String {
+        val detail = rootMessage(error)
+        return when {
+            error is AppleApiException && error.statusCode == 401 -> error.message ?: "Sign in with your Apple ID again."
+            error.errorCodeNameStartsWithDrm() -> "Apple Widevine playback failed: $detail"
+            else -> detail
+        }
+    }
+
+    private fun Throwable.errorCodeNameStartsWithDrm(): Boolean =
+        this is PlaybackException && errorCodeName.startsWith("ERROR_CODE_DRM")
+
+    private fun rootMessage(error: Throwable): String {
+        var current: Throwable? = error
+        var message: String? = null
+        while (current != null) {
+            val text = current.message?.lineSequence()?.firstOrNull()?.trim()
+            if (!text.isNullOrBlank() && text != "null") message = text
+            current = current.cause
+        }
+        return (message ?: error.javaClass.simpleName).take(220)
+    }
+
+    private fun shortReason(error: Throwable): String = rootMessage(error).take(90)
+
+    private fun extractAudioQuality(tracks: Tracks): AudioQualityInfo? {
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO || !group.isSelected) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSelected(i)) continue
+                val format = group.getTrackFormat(i)
+                return formatToQualityInfo(format)
+            }
+        }
+        return null
+    }
+
+    private fun formatToQualityInfo(format: Format): AudioQualityInfo? {
+        val mime = format.sampleMimeType.orEmpty()
+        val codecs = format.codecs.orEmpty()
+        val codecLabel = when {
+            mime == MimeTypes.AUDIO_ALAC || codecs.contains("alac", ignoreCase = true) -> "ALAC"
+            mime == MimeTypes.AUDIO_FLAC || codecs.contains("flac", ignoreCase = true) -> "FLAC"
+            codecs.equals("mp4a.40.5", ignoreCase = true) -> "HE-AAC"
+            mime == MimeTypes.AUDIO_AAC || codecs.startsWith("mp4a", ignoreCase = true) -> "AAC"
+            mime == MimeTypes.AUDIO_E_AC3 || mime == MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Atmos"
+            mime == MimeTypes.AUDIO_MPEG -> "MP3"
+            mime == MimeTypes.AUDIO_OPUS -> "Opus"
+            mime.startsWith("audio/") -> mime.removePrefix("audio/").uppercase()
+            else -> ""
+        }
+        val rawBitrate = when {
+            format.averageBitrate > 0 -> format.averageBitrate
+            format.bitrate > 0 -> format.bitrate
+            format.peakBitrate > 0 -> format.peakBitrate
+            else -> 0
+        }
+        val kbps = if (rawBitrate > 0) (rawBitrate + 500) / 1000 else 0
+        val sampleRate = format.sampleRate.takeIf { it > 0 } ?: 0
+        val channels = format.channelCount.takeIf { it > 0 } ?: 0
+        val bitDepth = when (format.pcmEncoding) {
+            C.ENCODING_PCM_16BIT -> 16
+            C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 24
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT -> 32
+            else -> 0
+        }
+        val isLossless = codecLabel == "ALAC" || codecLabel == "FLAC"
+        val info = AudioQualityInfo(
+            codec = codecLabel,
+            bitrateKbps = kbps,
+            sampleRateHz = sampleRate,
+            bitDepth = bitDepth,
+            channels = channels,
+            isLossless = isLossless,
+            isHiRes = isLossless && sampleRate > 48_000,
+        )
+        return info.takeIf { it.hasAnyInfo }
+    }
+
+    private fun mergeQualityInfo(existing: AudioQualityInfo?, detected: AudioQualityInfo): AudioQualityInfo {
+        if (existing == null || !existing.hasAnyInfo) return detected
+        val sampleRate = detected.sampleRateHz.takeIf { it > 0 } ?: existing.sampleRateHz
+        val bitDepth = existing.bitDepth.takeIf { it > 0 } ?: detected.bitDepth
+        val bitrate = detected.bitrateKbps.takeIf { it > 0 } ?: existing.bitrateKbps
+        val codec = existing.codec.takeIf { it.isNotBlank() } ?: detected.codec
+        val channels = detected.channels.takeIf { it > 0 } ?: existing.channels
+        val isLossless = existing.isLossless || detected.isLossless
+        return existing.copy(
+            codec = codec,
+            bitrateKbps = bitrate,
+            sampleRateHz = sampleRate,
+            bitDepth = bitDepth,
+            channels = channels,
+            isLossless = isLossless,
+            isHiRes = existing.isHiRes || (isLossless && sampleRate > 48_000),
+        )
+    }
+
+    companion object {
+        private const val TAG = "SonoraPlayback"
+    }
+}

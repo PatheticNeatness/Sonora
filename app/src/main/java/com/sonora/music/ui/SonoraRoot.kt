@@ -1,0 +1,554 @@
+package com.sonora.music.ui
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sonora.music.SonoraApp
+import com.sonora.music.core.Album
+import com.sonora.music.core.Artist
+import com.sonora.music.core.Playlist
+import com.sonora.music.core.formatBytes
+import com.sonora.music.update.UpdateState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private sealed interface Route {
+    data object Tabs : Route
+    data class PlaylistRoute(val playlist: Playlist) : Route
+    data class AlbumRoute(val album: Album) : Route
+    data class ArtistRoute(val id: String, val name: String) : Route
+    data class ChartsRoute(val type: String) : Route
+}
+
+private data class TabSpec(val label: String, val icon: ImageVector)
+
+/**
+ * Floating capsule navigator in the style of Expressive Weather: the active destination
+ * expands into a primary-colored pill with its label, while the others stay as icons.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SonoraPillNav(
+    tabs: List<TabSpec>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.height(64.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shadowElevation = 8.dp,
+        tonalElevation = 3.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            tabs.forEachIndexed { index, spec ->
+                PillNavButton(
+                    spec = spec,
+                    selected = index == selectedIndex,
+                    onClick = { onSelect(index) },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PillNavButton(
+    spec: TabSpec,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val spatial = MaterialTheme.motionScheme.fastSpatialSpec<IntSize>()
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
+    val bg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = effects,
+        label = "pillNavBg",
+    )
+    val fg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = effects,
+        label = "pillNavFg",
+    )
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = bg,
+        contentColor = fg,
+        modifier = Modifier.height(48.dp).semantics {
+            role = Role.Tab
+            this.selected = selected
+        },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = if (selected) 15.dp else 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(spec.icon, contentDescription = spec.label, modifier = Modifier.size(24.dp))
+            AnimatedVisibility(
+                visible = selected,
+                enter = expandHorizontally(spatial) + fadeIn(),
+                exit = shrinkHorizontally(spatial) + fadeOut(),
+            ) {
+                Row {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = spec.label,
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A full-screen layer that consumes taps on blank space so nothing leaks to the layers
+ * underneath. While covered it is also hidden from accessibility traversal.
+ */
+@Composable
+private fun ScreenLayer(covered: Boolean = false, content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)
+            .pointerInput(Unit) { detectTapGestures { } },
+    ) {
+        content()
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun SonoraRoot() {
+    val context = LocalContext.current
+    val container = remember { (context.applicationContext as SonoraApp).container }
+    val settings by container.prefs.settings.collectAsStateWithLifecycle()
+    val session by container.sessionStore.session.collectAsStateWithLifecycle()
+    val playbackState by container.playback.state.collectAsStateWithLifecycle()
+    val updateState by container.updater.state.collectAsStateWithLifecycle()
+
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var route by remember { mutableStateOf<Route>(Route.Tabs) }
+    var showLogin by remember { mutableStateOf(false) }
+    var showNowPlaying by remember { mutableStateOf(false) }
+    var dismissedUpdateTag by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        container.updater.checkForUpdates(manual = false)
+    }
+
+    // The floating bottom chrome hides as soon as a tab's list scrolls and slides right back
+    // as soon as scrolling or flinging settles.
+    val scope = rememberCoroutineScope()
+    val chromeVisible = remember { mutableStateOf(true) }
+    val chromeRevealJob = remember { mutableStateOf<Job?>(null) }
+    val chromeScrollConnection = remember(scope) {
+        object : NestedScrollConnection {
+            private fun scheduleReveal(delayMs: Long) {
+                chromeRevealJob.value?.cancel()
+                chromeRevealJob.value = scope.launch {
+                    delay(delayMs)
+                    chromeVisible.value = true
+                }
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                val dy = kotlin.math.abs(consumed.y)
+                val threshold = if (source == NestedScrollSource.SideEffect) 4f else 1f
+                if (dy >= threshold) {
+                    if (chromeVisible.value) chromeVisible.value = false
+                    scheduleReveal(160L)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (!chromeVisible.value) {
+                    scheduleReveal(80L)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+    LaunchedEffect(tab, route) {
+        chromeRevealJob.value?.cancel()
+        chromeVisible.value = true
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        LaunchedEffect(Unit) {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!granted) permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val activeStorefront = settings.preferredStorefront.takeIf { it.isNotBlank() }
+        ?: session?.storefront?.takeIf { it.isNotBlank() }
+        ?: "us"
+
+    SonoraTheme(settings) {
+        val nowPlayingOpen = showNowPlaying && playbackState.nowPlaying != null
+        BackHandler(enabled = showLogin) { showLogin = false }
+        BackHandler(enabled = nowPlayingOpen && !showLogin) { showNowPlaying = false }
+        BackHandler(enabled = route != Route.Tabs && !nowPlayingOpen && !showLogin) { route = Route.Tabs }
+
+        // Layer tabs, detail, Now Playing and sign-in instead of replacing them, so the
+        // Home/Search scroll position, search results and loaded detail pages survive a trip
+        // into Now Playing or back from a detail page.
+        Box(modifier = Modifier.fillMaxSize().nestedScroll(chromeScrollConnection)) {
+            val tabsCovered = route != Route.Tabs || nowPlayingOpen || showLogin
+            ScreenLayer(covered = tabsCovered) {
+                val tabs = listOf(
+                    TabSpec("Home", Icons.Rounded.Home),
+                    TabSpec("Search", Icons.Rounded.Search),
+                    TabSpec("Library", Icons.Rounded.LibraryMusic),
+                    TabSpec("Downloads", Icons.Rounded.Download),
+                    TabSpec("Settings", Icons.Rounded.Settings),
+                )
+                val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val bottomOverlayClearance = navBarBottom + if (playbackState.nowPlaying != null) 172.dp else 96.dp
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        CompositionLocalProvider(LocalBottomOverlayPadding provides bottomOverlayClearance) {
+                            when (tab) {
+                                0 -> HomeScreen(
+                                    repo = container.repo,
+                                    playback = container.playback,
+                                    downloads = container.downloads,
+                                    session = session,
+                                    storefront = activeStorefront,
+                                    onSignIn = { showLogin = true },
+                                    onOpenPlaylist = { route = Route.PlaylistRoute(it) },
+                                    onOpenAlbum = { route = Route.AlbumRoute(it) },
+                                    onOpenArtist = { route = Route.ArtistRoute(it.id, it.name) },
+                                    onOpenCharts = { route = Route.ChartsRoute(it) },
+                                )
+                                1 -> SearchScreen(
+                                    repo = container.repo,
+                                    playback = container.playback,
+                                    downloads = container.downloads,
+                                    prefs = container.prefs,
+                                    onOpenPlaylist = { route = Route.PlaylistRoute(it) },
+                                    onOpenAlbum = { route = Route.AlbumRoute(it) },
+                                    onOpenArtist = { route = Route.ArtistRoute(it.id, it.name) },
+                                )
+                                2 -> LibraryScreen(
+                                    repo = container.repo,
+                                    playback = container.playback,
+                                    downloads = container.downloads,
+                                    session = session,
+                                    storefront = activeStorefront,
+                                    onSignIn = { showLogin = true },
+                                    onOpenPlaylist = { route = Route.PlaylistRoute(it) },
+                                    onOpenAlbum = { route = Route.AlbumRoute(it) },
+                                )
+                                3 -> DownloadsScreen(
+                                    downloads = container.downloads,
+                                    playback = container.playback,
+                                    session = session,
+                                    onSignIn = { showLogin = true },
+                                )
+                                else -> SettingsScreen(
+                                    prefs = container.prefs,
+                                    sessionStore = container.sessionStore,
+                                    repo = container.repo,
+                                    updater = container.updater,
+                                    onSignIn = { showLogin = true },
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = chromeVisible.value,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                            enter = slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+                                fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+                                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(bottom = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                MiniPlayerBar(
+                                    state = playbackState,
+                                    onOpen = {
+                                        if (playbackState.nowPlaying != null) showNowPlaying = true
+                                    },
+                                    onTogglePlay = { container.playback.togglePlayPause() },
+                                    onNext = { container.playback.next() },
+                                )
+                                SonoraPillNav(
+                                    tabs = tabs,
+                                    selectedIndex = tab,
+                                    onSelect = { tab = it },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val detailCovered = nowPlayingOpen || showLogin
+            when (val current = route) {
+                Route.Tabs -> Unit
+                is Route.PlaylistRoute -> ScreenLayer(covered = detailCovered) {
+                    PlaylistDetailScreen(
+                        playlist = current.playlist,
+                        repo = container.repo,
+                        playback = container.playback,
+                        downloads = container.downloads,
+                        onBack = { route = Route.Tabs },
+                        onOpenNowPlaying = { showNowPlaying = true },
+                    )
+                }
+                is Route.AlbumRoute -> ScreenLayer(covered = detailCovered) {
+                    AlbumDetailScreen(
+                        album = current.album,
+                        repo = container.repo,
+                        playback = container.playback,
+                        downloads = container.downloads,
+                        onBack = { route = Route.Tabs },
+                        onOpenNowPlaying = { showNowPlaying = true },
+                    )
+                }
+                is Route.ArtistRoute -> ScreenLayer(covered = detailCovered) {
+                    ArtistScreen(
+                        artistId = current.id,
+                        initialName = current.name,
+                        repo = container.repo,
+                        playback = container.playback,
+                        downloads = container.downloads,
+                        onBack = { route = Route.Tabs },
+                        onOpenNowPlaying = { showNowPlaying = true },
+                        onOpenAlbum = { route = Route.AlbumRoute(it) },
+                    )
+                }
+                is Route.ChartsRoute -> ScreenLayer(covered = detailCovered) {
+                    ChartsScreen(
+                        type = current.type,
+                        repo = container.repo,
+                        playback = container.playback,
+                        downloads = container.downloads,
+                        onBack = { route = Route.Tabs },
+                        onOpenNowPlaying = { showNowPlaying = true },
+                        onOpenPlaylist = { route = Route.PlaylistRoute(it) },
+                        onOpenAlbum = { route = Route.AlbumRoute(it) },
+                    )
+                }
+            }
+
+            if (nowPlayingOpen) {
+                ScreenLayer {
+                    NowPlayingScreen(
+                        playback = container.playback,
+                        onBack = { showNowPlaying = false },
+                    )
+                }
+            }
+            if (showLogin) {
+                ScreenLayer {
+                    LoginScreen(
+                        onClose = { showLogin = false },
+                        onSignedIn = {
+                            showLogin = false
+                            route = Route.Tabs
+                        },
+                    )
+                }
+            }
+
+            when (val u = updateState) {
+                is UpdateState.Available -> if (dismissedUpdateTag != u.release.tagName) {
+                    AlertDialog(
+                        onDismissRequest = { dismissedUpdateTag = u.release.tagName },
+                        title = { Text("Update available: v${u.release.version}") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (u.release.notes.isNotBlank()) {
+                                    Text(
+                                        text = u.release.notes,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                } else {
+                                    Text(
+                                        text = "A newer version of Sonora is available on GitHub.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            if (!u.release.apkUrl.isNullOrBlank()) {
+                                Button(onClick = { container.updater.downloadApk(u.release) }) {
+                                    val sizeHint = u.release.apkSizeBytes.takeIf { it > 0L }
+                                        ?.let { " (${formatBytes(it)})" }.orEmpty()
+                                    Text("Download$sizeHint")
+                                }
+                            } else if (u.release.htmlUrl.isNotBlank()) {
+                                Button(onClick = {
+                                    dismissedUpdateTag = u.release.tagName
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.release.htmlUrl)))
+                                    } catch (_: Exception) {
+                                    }
+                                }) {
+                                    Text("Open GitHub")
+                                }
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { dismissedUpdateTag = u.release.tagName }) {
+                                Text("Later")
+                            }
+                        },
+                    )
+                }
+                is UpdateState.Downloading -> if (dismissedUpdateTag != u.release.tagName) {
+                    AlertDialog(
+                        onDismissRequest = { dismissedUpdateTag = u.release.tagName },
+                        title = { Text("Downloading v${u.release.version}") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LinearProgressIndicator(
+                                    progress = { u.progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(
+                                    "${(u.progress * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { dismissedUpdateTag = u.release.tagName }) {
+                                Text("Hide")
+                            }
+                        },
+                    )
+                }
+                is UpdateState.ReadyToInstall -> if (dismissedUpdateTag != u.release.tagName) {
+                    AlertDialog(
+                        onDismissRequest = { dismissedUpdateTag = u.release.tagName },
+                        title = { Text("Ready to install v${u.release.version}") },
+                        text = { Text("The update APK has finished downloading.") },
+                        confirmButton = {
+                            Button(onClick = {
+                                dismissedUpdateTag = u.release.tagName
+                                try {
+                                    context.startActivity(container.updater.createInstallIntent(context, u.apkFile))
+                                } catch (_: Exception) {
+                                }
+                            }) {
+                                Text("Install")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { dismissedUpdateTag = u.release.tagName }) {
+                                Text("Later")
+                            }
+                        },
+                    )
+                }
+                else -> Unit
+            }
+        }
+    }
+}
