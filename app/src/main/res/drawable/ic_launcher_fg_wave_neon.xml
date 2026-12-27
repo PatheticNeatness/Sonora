@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Minimalist Material 3 Expressive 3-pillar sonic wave + note dot in mint -> blue -> violet -> coral -->
+    <path android:pathData="M37,46 C37,44.07 38.57,42.5 40.5,42.5 C42.43,42.5 44,44.07 44,46 L44,62 C44,63.93 42.43,65.5 40.5,65.5 C38.57,65.5 37,63.93 37,62 Z M48.5,37 C48.5,35.07 50.07,33.5 52,33.5 C53.93,33.5 55.5,35.07 55.5,37 L55.5,71 C55.5,72.93 53.93,74.5 52,74.5 C50.07,74.5 48.5,72.93 48.5,71 Z M60,42 C60,40.07 61.57,38.5 63.5,38.5 C65.43,38.5 67,40.07 67,42 L67,56 C67,57.93 65.43,59.5 63.5,59.5 C61.57,59.5 60,57.93 60,56 Z M63.5,63.5 C65.99,63.5 68,65.51 68,68 C68,70.49 65.99,72.5 63.5,72.5 C61.01,72.5 59,70.49 59,68 C59,65.51 61.01,63.5 63.5,63.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="37"
+                android:startY="34"
+                android:endX="68"
+                android:endY="74">
+                <item android:offset="0.0" android:color="#26DFB2" />
+                <item android:offset="0.35" android:color="#34A8FF" />
+                <item android:offset="0.70" android:color="#9C57FF" />
+                <item android:offset="1.0" android:color="#FF5E7E" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

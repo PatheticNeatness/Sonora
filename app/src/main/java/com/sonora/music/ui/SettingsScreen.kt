@@ -3,8 +3,11 @@ package com.sonora.music.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,14 +63,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.BuildConfig
 import com.sonora.music.auth.SessionStore
+import com.sonora.music.core.AppIconOption
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.ThemeMode
@@ -101,6 +109,7 @@ fun SettingsScreen(
 
     var confirmSignOut by remember { mutableStateOf(false) }
     var showStorefrontPicker by remember { mutableStateOf(false) }
+    var iconChangedNote by remember { mutableStateOf<String?>(null) }
 
     if (confirmSignOut) {
         AlertDialog(
@@ -333,6 +342,46 @@ fun SettingsScreen(
                         enabled = settings.nowPlayingArtworkBackground,
                         onCheckedChange = { prefs.setNowPlayingAnimateBackground(it) },
                     )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("App icon", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "${settings.appIcon.label} · ${settings.appIcon.styleTag}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(AppIconOption.entries, key = { it.name }) { option ->
+                                AppIconChoiceTile(
+                                    option = option,
+                                    selected = settings.appIcon == option,
+                                    onClick = {
+                                        if (settings.appIcon != option) {
+                                            prefs.setAppIcon(option)
+                                            iconChangedNote = "App icon switched to ${option.label} — your launcher may take a moment to refresh."
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        if (iconChangedNote != null) {
+                            Text(
+                                text = iconChangedNote.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -655,6 +704,86 @@ private fun SettingsSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
+        )
+    }
+}
+
+@Composable
+private fun AppIconChoiceTile(
+    option: AppIconOption,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .border(
+                    width = if (selected) 2.5.dp else 1.dp,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                    },
+                    shape = shape,
+                )
+                .padding(3.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(15.dp)),
+            ) {
+                Image(
+                    painter = painterResource(option.bgDrawableRes),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().scale(1.5f),
+                )
+                Image(
+                    painter = painterResource(option.fgDrawableRes),
+                    contentDescription = "${option.label} app icon",
+                    modifier = Modifier.fillMaxSize().scale(1.5f),
+                )
+            }
+            if (selected) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(18.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = "Selected",
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = option.label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
+        Text(
+            text = option.styleTag,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
     }
 }
