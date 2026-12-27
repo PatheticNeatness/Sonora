@@ -173,6 +173,7 @@ fun NowPlayingScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showAboutSong by remember { mutableStateOf(false) }
+    var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     var showAddToPlaylist by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
     var lyricsLoading by remember { mutableStateOf(false) }
@@ -288,6 +289,16 @@ fun NowPlayingScreen(
         )
     }
 
+    artworkLookupTrack?.let { lookupTrack ->
+        OfflineArtworkLookupDialog(
+            track = lookupTrack,
+            downloads = downloads,
+            playback = playback,
+            onDismiss = { artworkLookupTrack = null },
+            onApplied = { actionFeedback = strings.artworkUpdated },
+        )
+    }
+
     if (showAddToPlaylist && now != null) {
         AddToPlaylistDialog(
             track = now.track,
@@ -320,7 +331,7 @@ fun NowPlayingScreen(
                             }
                             QualityDetailRow(strings.qualityCodec, tier)
                         }
-                        if (q.bitrateKbps > 0) QualityDetailRow(strings.qualityBitrate, "${q.bitrateKbps} kbps")
+                        if (q.effectiveBitrateKbps > 0) QualityDetailRow(strings.qualityBitrate, "${q.effectiveBitrateKbps} kbps")
                         if (q.sampleRateHz > 0) QualityDetailRow(strings.qualitySampleRate, AudioQualityInfo.formatSampleRate(q.sampleRateHz))
                         if (q.bitDepth > 0) QualityDetailRow(strings.qualityBitDepth, "${q.bitDepth}-bit")
                         if (q.channels > 0) {
@@ -539,6 +550,12 @@ fun NowPlayingScreen(
                                             },
                                         )
                                         if (isOffline) {
+                                            ArtworkLookupMenuItem(
+                                                onClick = {
+                                                    showMenu = false
+                                                    artworkLookupTrack = now.track
+                                                },
+                                            )
                                             RemoveDownloadMenuItem(
                                                 text = strings.removeDownload,
                                                 onClick = {
@@ -856,7 +873,7 @@ fun NowPlayingScreen(
                                         shape = RoundedCornerShape(16.dp),
                                     ) {
                                         TrackRow(
-                                            track = track,
+                                            track = offlineDisplayTrack(track, offline),
                                             showArtwork = true,
                                             onClick = { playback.playFromQueue(upcomingStart + index) },
                                             downloadState = TrackDownloadState.NONE,
@@ -931,32 +948,18 @@ private fun SeekProgressBar(
         return
     }
 
-    val waveAmplitude by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-        label = "wavyAmplitude",
-    )
-
     Box(
         modifier = modifier.height(48.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (style == PlayerProgressBarStyle.WAVY) {
-            LinearWavyProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth(),
-                color = activeColor,
-                trackColor = trackColor,
-                amplitude = { waveAmplitude },
-            )
-        } else {
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth(),
-                color = activeColor,
-                trackColor = trackColor,
-            )
-        }
+        ProgressBarVisual(
+            style = style,
+            fraction = fraction,
+            isPlaying = isPlaying,
+            activeColor = activeColor,
+            trackColor = trackColor,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        )
         // Invisible slider handles seek gestures and accessibility over the decorative bar.
         Slider(
             value = sliderValue,

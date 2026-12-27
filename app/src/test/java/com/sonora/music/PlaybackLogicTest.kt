@@ -633,6 +633,22 @@ class PlaybackLogicTest {
         assertEquals(AudioQuality.HIGH, AudioQuality.bestSupported(false, true))
     }
 
+    @Test
+    fun inferredBitrateFromAudioGroupPopulatesAacLabels() {
+        val missingBitrate = AudioQualityInfo(codec = "AAC", group = "audio-stereo-256")
+        assertEquals(256, missingBitrate.effectiveBitrateKbps)
+        assertEquals("AAC 256k", missingBitrate.shortTag())
+        assertTrue(missingBitrate.badgeLabel().contains("256 kbps"))
+
+        val explicit = AudioQualityInfo(codec = "AAC", bitrateKbps = 128, group = "audio-stereo-256")
+        assertEquals(128, explicit.effectiveBitrateKbps)
+        assertEquals("AAC 128k", explicit.shortTag())
+
+        val unknown = AudioQualityInfo(codec = "AAC")
+        assertEquals(0, unknown.effectiveBitrateKbps)
+        assertEquals("AAC", unknown.shortTag())
+    }
+
     private fun hex(value: String): ByteArray =
         ByteArray(value.length / 2) { i -> value.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
 }

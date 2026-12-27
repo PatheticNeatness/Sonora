@@ -21,6 +21,9 @@ enum class PlayerProgressBarStyle(val label: String) {
     SLIDER("Slider"),
     LINEAR("Linear"),
     WAVY("Wavy"),
+    BOLD("Bold"),
+    SEGMENTED("Segmented"),
+    DOTTED("Dotted"),
 }
 
 data class AppSettings(

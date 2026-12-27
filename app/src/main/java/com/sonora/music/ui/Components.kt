@@ -190,6 +190,26 @@ fun computeDownloadQualityTag(
     offlineByKey: Map<String, OfflineTrack>,
 ): String? = formatOfflineQualityTag(offlineByKey[track.stableKey])
 
+/** Returns a copy of [track] whose artwork URL points at the cached/custom offline cover when available. */
+fun offlineDisplayTrack(track: Track, offlineByKey: Map<String, OfflineTrack>): Track {
+    val artwork = offlineByKey[track.stableKey]?.displayArtworkUrl
+    return if (!artwork.isNullOrBlank() && artwork != track.artworkUrl) {
+        track.copy(artworkUrl = artwork)
+    } else {
+        track
+    }
+}
+
+fun offlineDisplayTrack(track: Track, offline: List<OfflineTrack>): Track {
+    val entry = offline.firstOrNull { it.track.stableKey == track.stableKey } ?: return track
+    val artwork = entry.displayArtworkUrl
+    return if (!artwork.isNullOrBlank() && artwork != track.artworkUrl) {
+        track.copy(artworkUrl = artwork)
+    } else {
+        track
+    }
+}
+
 private fun formatOfflineQualityTag(entry: OfflineTrack?): String? {
     if (entry == null) return null
     if (entry.kind == OfflineKind.PREVIEW) return "Preview"
@@ -200,7 +220,7 @@ private fun formatOfflineQualityTag(entry: OfflineTrack?): String? {
             else String.format(java.util.Locale.US, "%.1fk", q.sampleRateHz / 1000.0)
             "${q.codec.ifBlank { "ALAC" }} ${q.bitDepth}b/$khz"
         }
-        q.codec.isNotBlank() && q.bitrateKbps > 0 -> "${q.codec} ${q.bitrateKbps}k"
+        q.codec.isNotBlank() && q.effectiveBitrateKbps > 0 -> "${q.codec} ${q.effectiveBitrateKbps}k"
         q.codec.isNotBlank() -> q.codec
         else -> null
     }
@@ -561,6 +581,7 @@ fun TrackRow(
     downloadProgress: Float? = null,
     downloadQualityTag: String? = null,
     onRemoveDownload: (() -> Unit)? = null,
+    onArtworkLookup: (() -> Unit)? = null,
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
     showArtwork: Boolean = true,
@@ -784,9 +805,17 @@ fun TrackRow(
                             expanded = true,
                             onDismissRequest = { overflowOpen = false },
                         ) {
+                            if (onArtworkLookup != null) {
+                                ArtworkLookupMenuItem(
+                                    onClick = {
+                                        overflowOpen = false
+                                        onArtworkLookup()
+                                    },
+                                )
+                            }
                             RemoveDownloadMenuItem(
                                 text = LocalStrings.current.removeDownload,
-                                showDividerAbove = false,
+                                showDividerAbove = onArtworkLookup != null,
                                 onClick = {
                                     overflowOpen = false
                                     onRemoveDownload()

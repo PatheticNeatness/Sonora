@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -82,6 +83,7 @@ fun HomeScreen(
     onOpenCharts: (String) -> Unit,
 ) {
     val strings = LocalStrings.current
+    val context = LocalContext.current
     val cacheKey = "${session?.mediaUserToken.orEmpty()}:$storefront"
     val cached = remember(cacheKey) { repo.peekHome() }
     var data by remember(cacheKey) { mutableStateOf(cached) }
@@ -90,6 +92,7 @@ fun HomeScreen(
     var error by remember(cacheKey) { mutableStateOf<String?>(null) }
     var refreshTick by remember(cacheKey) { mutableIntStateOf(0) }
     var showMenu by remember { mutableStateOf(false) }
+    var artworkLookupTrack by remember { mutableStateOf<com.sonora.music.core.Track?>(null) }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val active by downloads.active.collectAsStateWithLifecycle()
     val playbackState by playback.state.collectAsStateWithLifecycle()
@@ -102,8 +105,17 @@ fun HomeScreen(
         if (force) syncing = true
         error = null
         runCatching { repo.loadHome(force = force) }
-            .onSuccess { data = it }
-            .onFailure { error = it.message ?: "Could not load Home." }
+            .onSuccess { data = it; error = null }
+            .onFailure { failure ->
+                if (!isSilentNetworkFailure(context, failure)) {
+                    if (data == null) {
+                        error = friendlyLoadMessage(failure, "Could not load Home.", strings)
+                    } else {
+                        error = null
+                        showTransientLoadFailure(context, failure, "Could not load Home.", strings)
+                    }
+                }
+            }
         loading = false
         syncing = false
     }
@@ -337,7 +349,7 @@ fun HomeScreen(
                     if (topSongs.isNotEmpty()) {
                         item {
                             HeroSongCard(
-                                track = topSongs.first(),
+                                track = offlineDisplayTrack(topSongs.first(), offline),
                                 downloadState = computeDownloadState(topSongs.first(), offline, active),
                                 downloadProgress = computeDownloadProgress(topSongs.first(), active),
                                 onPlay = { playback.playQueue(topSongs, 0) },
@@ -351,7 +363,7 @@ fun HomeScreen(
                         itemsIndexed(topSongs.drop(1).take(6)) { index, track ->
                             val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
                             TrackRow(
-                                track = track,
+                                track = offlineDisplayTrack(track, offline),
                                 trailingNumber = index + 2,
                                 isCurrent = isCurrent,
                                 isPlaying = isCurrent && playbackState.isPlaying,
@@ -361,6 +373,7 @@ fun HomeScreen(
                                 downloadQualityTag = computeDownloadQualityTag(track, offline),
                                 onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                 onRemoveDownload = { downloads.remove(track.stableKey) },
+                                onArtworkLookup = { artworkLookupTrack = track },
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
                         }
@@ -396,7 +409,7 @@ fun HomeScreen(
                         itemsIndexed(home.recentlyPlayed.take(6), key = { index, track -> "recent-${track.stableKey}-$index" }) { _, track ->
                             val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
                             TrackRow(
-                                track = track,
+                                track = offlineDisplayTrack(track, offline),
                                 isCurrent = isCurrent,
                                 isPlaying = isCurrent && playbackState.isPlaying,
                                 onClick = { playback.playTrack(track, home.recentlyPlayed) },
@@ -405,6 +418,7 @@ fun HomeScreen(
                                 downloadQualityTag = computeDownloadQualityTag(track, offline),
                                 onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                 onRemoveDownload = { downloads.remove(track.stableKey) },
+                                onArtworkLookup = { artworkLookupTrack = track },
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
                         }
@@ -435,6 +449,15 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    artworkLookupTrack?.let { track ->
+        OfflineArtworkLookupDialog(
+            track = track,
+            downloads = downloads,
+            playback = playback,
+            onDismiss = { artworkLookupTrack = null },
+        )
     }
 }
 

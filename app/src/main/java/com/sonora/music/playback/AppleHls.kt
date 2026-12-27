@@ -1773,10 +1773,12 @@ class AppleHlsResolver(
                 else -> "audio-HE-stereo-64"
             }
             if (group !in AUDIO_GROUPS) return null
+            val inferredKbps = group.substringAfter("stereo-", "").substringBefore("-binaural").toIntOrNull() ?: 0
+            val bandwidthKbps = if (bandwidth > 0) bandwidth / 1000 else inferredKbps
             return HlsVariant(
                 group = group,
                 uri = uri,
-                bandwidthKbps = bandwidth / 1000,
+                bandwidthKbps = bandwidthKbps,
                 codecs = codecs,
                 sampleRateHz = 44_100,
             )

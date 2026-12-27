@@ -159,7 +159,7 @@ fun AboutSongSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Artwork(
-                    url = track.artworkUrl,
+                    url = offlineEntry?.displayArtworkUrl ?: track.artworkUrl,
                     contentDescription = track.title,
                     modifier = Modifier.size(64.dp),
                     shape = RoundedCornerShape(14.dp),
@@ -347,8 +347,8 @@ fun AboutSongSheet(
                         }
                         AboutInfoRow("Codec", codecText)
                     }
-                    if (effectiveQuality.bitrateKbps > 0) {
-                        AboutInfoRow("Bitrate", "${effectiveQuality.bitrateKbps} kbps")
+                    if (effectiveQuality.effectiveBitrateKbps > 0) {
+                        AboutInfoRow("Bitrate", "${effectiveQuality.effectiveBitrateKbps} kbps")
                     }
                     if (effectiveQuality.sampleRateHz > 0) {
                         AboutInfoRow("Sample rate", AudioQualityInfo.formatSampleRate(effectiveQuality.sampleRateHz))

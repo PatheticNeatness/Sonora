@@ -134,7 +134,7 @@ fun LoginScreen(
                 onSignedIn()
             }.onFailure { failure ->
                 verifying = false
-                error = failure.message ?: "Apple did not accept the web session. Please try again."
+                error = friendlyLoadMessage(failure, "Apple did not accept the web session. Please try again.", strings)
             }
             break
         }

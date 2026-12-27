@@ -3,6 +3,7 @@ package com.sonora.music.download
 import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import androidx.media3.common.C
@@ -20,9 +21,11 @@ import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.transcode.TranscodeCapabilities
+import com.sonora.music.core.NetworkState
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Track
+import com.sonora.music.core.artworkAt
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.toTrack
 import com.sonora.music.lyrics.LyricsRepository
@@ -32,12 +35,17 @@ import com.sonora.music.playback.WidevineMediaDrm
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -54,6 +62,12 @@ data class DownloadProgress(
     val status: DownloadStatus,
     val progress: Float = 0f,
     val message: String? = null,
+)
+
+data class ArtworkCandidate(
+    val url: String,
+    val title: String,
+    val subtitle: String,
 )
 
 data class LocalTrackFileInfo(
@@ -116,6 +130,14 @@ class DownloadRepository(
                         }
                     }
             }
+        }
+        scope.launch {
+            // Backfill local covers for downloads saved by versions that only kept remote URLs.
+            delay(1800)
+            while (_active.value.values.any { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.RUNNING }) {
+                delay(1500)
+            }
+            migrateExistingArtwork()
         }
     }
 
@@ -487,6 +509,7 @@ class DownloadRepository(
             updateActive(key) { it?.copy(progress = 0.93f, message = "Downloading lyrics & info") }
             val hasLyrics = runCatching { lyrics.downloadForOffline(track, dir) }.getOrDefault(false)
             runCatching { repo.fetchSongCredits(track, offlineDir = dir) }
+            val artworkUri = cacheOfflineArtwork(track, dir)
             val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
             val entry = OfflineTrack(
                 track = track,
@@ -500,6 +523,7 @@ class DownloadRepository(
                     .takeIf { it.isNotBlank() },
                 quality = progressive.quality.takeIf { it.hasAnyInfo },
                 hasLyrics = hasLyrics,
+                artworkUri = artworkUri,
             )
             addOrReplace(entry)
             return
@@ -549,6 +573,7 @@ class DownloadRepository(
         runCatching { repo.fetchSongCredits(track, offlineDir = dir) }
 
         val keepIntro = prepared.introFile != null && (mainKeySetId == null || introKeySetId != null)
+        val artworkUri = cacheOfflineArtwork(track, dir)
         val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         val combinedNote = listOfNotNull(
             extraNote,
@@ -572,6 +597,7 @@ class DownloadRepository(
             hasLyrics = hasLyrics,
             licenseAdamId = prepared.licenseAdamId.takeIf { it.isNotBlank() },
             licenseIsLibrary = prepared.licenseIsLibrary,
+            artworkUri = artworkUri,
         )
         addOrReplace(entry)
     }
@@ -603,6 +629,7 @@ class DownloadRepository(
         dir.listFiles()?.filter {
             it.isFile && it.name != result.file.name && it.name != "lyrics.json" && it.name != MusicRepository.CREDITS_FILE_NAME
         }?.forEach { runCatching { it.delete() } }
+        val artworkUri = cacheOfflineArtwork(track, dir)
         val entry = OfflineTrack(
             track = track,
             kind = OfflineKind.FULL,
@@ -614,6 +641,7 @@ class DownloadRepository(
                 .takeIf { it.isNotBlank() },
             quality = result.quality.takeIf { it.hasAnyInfo },
             hasLyrics = hasLyrics,
+            artworkUri = artworkUri,
         )
         addOrReplace(entry)
     }
@@ -666,6 +694,7 @@ class DownloadRepository(
         }
         val hasLyrics = runCatching { lyrics.downloadForOffline(track, dir) }.getOrDefault(false)
         runCatching { repo.fetchSongCredits(track, offlineDir = dir) }
+        val artworkUri = cacheOfflineArtwork(track, dir)
         val entry = OfflineTrack(
             track = track,
             kind = OfflineKind.PREVIEW,
@@ -674,6 +703,7 @@ class DownloadRepository(
             bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() },
             note = note?.let { "Preview clip — $it" } ?: "Preview clip",
             hasLyrics = hasLyrics,
+            artworkUri = artworkUri,
         )
         addOrReplace(entry)
     }
@@ -700,6 +730,180 @@ class DownloadRepository(
                 Log.w(TAG, "Could not release offline license helper", error)
             }
         }
+    }
+
+    /** Searches Apple Music for song/album covers matching this track's title, artist and album. */
+    suspend fun findArtworkCandidates(track: Track): List<ArtworkCandidate> {
+        val title = track.title.trim()
+        val artist = track.artist.trim()
+        val album = track.album.trim()
+        val queries = buildList {
+            add("$title $artist".trim())
+            if (album.isNotBlank()) add("$album $artist".trim())
+            if (album.isNotBlank() && album != title) add("$title $album".trim())
+        }.filter { it.isNotBlank() }.distinct()
+
+        val candidates = LinkedHashMap<String, ArtworkCandidate>()
+        fun addCandidate(url: String?, titleText: String, subtitleText: String) {
+            val cleaned = url?.trim().orEmpty()
+            if (cleaned.isBlank()) return
+            val key = cleaned.substringBefore("{w}").substringBefore("{h}")
+            if (key !in candidates) {
+                candidates[key] = ArtworkCandidate(
+                    url = cleaned,
+                    title = titleText.trim(),
+                    subtitle = subtitleText.trim(),
+                )
+            }
+        }
+
+        var anySuccess = false
+        var lastError: Throwable? = null
+        for (query in queries) {
+            try {
+                val data = repo.search(query)
+                anySuccess = true
+                data.songs.forEach { song ->
+                    addCandidate(
+                        url = song.artworkUrl,
+                        titleText = song.title,
+                        subtitleText = listOf(song.artist, song.album).filter { it.isNotBlank() && it != song.artist }.joinToString(" · ").ifBlank { song.artist },
+                    )
+                }
+                data.albums.forEach { resultAlbum ->
+                    addCandidate(
+                        url = resultAlbum.artworkUrl,
+                        titleText = resultAlbum.title,
+                        subtitleText = resultAlbum.artist,
+                    )
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Throwable) {
+                lastError = error
+            }
+            if (candidates.size >= 18) break
+        }
+        if (!anySuccess && lastError != null) throw lastError
+        return candidates.values.take(30).toList()
+    }
+
+    /** Downloads and saves a chosen cover into the offline track folder; returns the local file URI. */
+    suspend fun applyCustomArtwork(trackKey: String, artworkUrl: String): String = withContext(Dispatchers.IO) {
+        val entry = readyFor(trackKey) ?: throw IOException("This song is not saved offline")
+        val dir = File(offlineRoot, entry.dirName)
+        if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not open the offline folder")
+        val (bytes, extension) = fetchArtworkBytes(artworkUrl, 600)
+        val target = saveArtworkBytes(dir, bytes, extension)
+        val localUri = Uri.fromFile(target).toString()
+        val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        addOrReplace(entry.copy(artworkUri = localUri, bytes = totalBytes))
+        localUri
+    }
+
+    /** Backfills local covers for older downloads that only stored a remote artwork URL. */
+    private suspend fun migrateExistingArtwork() {
+        val pending = _downloads.value.filter { entry ->
+            entry.artworkUri.isNullOrBlank() &&
+                !entry.track.artworkUrl.isNullOrBlank() &&
+                entry.track.artworkUrl?.let {
+                    !it.startsWith("file:", ignoreCase = true) && !it.startsWith("content:", ignoreCase = true)
+                } == true
+        }
+        if (pending.isEmpty()) return
+        for (batch in pending.chunked(8)) {
+            if (!NetworkState.isOnline(appContext)) break
+            val updates = coroutineScope {
+                batch.map { entry ->
+                    async(Dispatchers.IO) {
+                        val dir = File(offlineRoot, entry.dirName)
+                        if (!dir.exists()) return@async null
+                        val localUri = cacheOfflineArtwork(entry.track, dir) ?: return@async null
+                        entry.track.stableKey to localUri
+                    }
+                }.awaitAll().filterNotNull().toMap()
+            }
+            if (updates.isEmpty()) continue
+            synchronized(lock) {
+                var changed = false
+                val next = _downloads.value.map { entry ->
+                    val localUri = updates[entry.track.stableKey]
+                    if (localUri != null && entry.artworkUri.isNullOrBlank()) {
+                        changed = true
+                        val dir = File(offlineRoot, entry.dirName)
+                        val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                        entry.copy(artworkUri = localUri, bytes = totalBytes)
+                    } else {
+                        entry
+                    }
+                }
+                if (changed) {
+                    _downloads.value = next
+                    persistLocked()
+                }
+            }
+        }
+    }
+
+    private suspend fun cacheOfflineArtwork(track: Track, dir: File): String? {
+        val raw = track.artworkUrl?.trim().orEmpty()
+        if (raw.isBlank()) return null
+        if (raw.startsWith("file:", ignoreCase = true) || raw.startsWith("content:", ignoreCase = true)) {
+            return raw
+        }
+        return try {
+            val (bytes, extension) = fetchArtworkBytes(raw, 600)
+            val target = saveArtworkBytes(dir, bytes, extension)
+            Uri.fromFile(target).toString()
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (error: Throwable) {
+            Log.w(TAG, "Could not cache artwork for ${track.stableKey}: ${error.message}")
+            null
+        }
+    }
+
+    private suspend fun fetchArtworkBytes(artworkUrl: String, size: Int): Pair<ByteArray, String> = withContext(Dispatchers.IO) {
+        val resolved = artworkAt(artworkUrl, size)
+            ?: throw IOException("Artwork URL is empty")
+        val request = Request.Builder()
+            .url(resolved)
+            .header("User-Agent", AppleAuthManager.DESKTOP_UA)
+            .build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Artwork download failed (HTTP ${response.code})")
+            val body = response.body ?: throw IOException("Artwork response was empty")
+            val bytes = body.bytes()
+            if (bytes.isEmpty()) throw IOException("Artwork image was empty")
+            if (bytes.size > 15 * 1024 * 1024) throw IOException("Artwork image is too large")
+            val extension = when {
+                bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+                    bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() -> "png"
+                bytes.size >= 12 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
+                    bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
+                    bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
+                    bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte() -> "webp"
+                else -> "jpg"
+            }
+            bytes to extension
+        }
+    }
+
+    private fun saveArtworkBytes(dir: File, bytes: ByteArray, extension: String): File {
+        dir.mkdirs()
+        val target = File(dir, "cover.$extension")
+        val temp = File(dir, "cover.$extension.tmp")
+        temp.writeBytes(bytes)
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name.startsWith("cover.") && file != target && file != temp) {
+                runCatching { file.delete() }
+            }
+        }
+        if (!temp.renameTo(target)) {
+            temp.copyTo(target, overwrite = true)
+            temp.delete()
+        }
+        return target
     }
 
     private fun addOrReplace(entry: OfflineTrack) {

@@ -226,6 +226,7 @@ private fun ReleaseScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val strings = LocalStrings.current
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val isAlbum = origin is PlaybackOrigin.AlbumOrigin
     val kindLabel = if (isAlbum) "album" else "playlist"
@@ -242,6 +243,7 @@ private fun ReleaseScreen(
     var showRemoveDownloadsConfirm by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var aboutSongTrack by remember { mutableStateOf<Track?>(null) }
+    var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     var actionNotice by remember { mutableStateOf<String?>(null) }
     var highlightedTrackKey by remember(loadKey, focusTrackKey) { mutableStateOf(focusTrackKey) }
     var didAutoScrollToCurrent by remember(loadKey) { mutableStateOf(false) }
@@ -361,10 +363,17 @@ private fun ReleaseScreen(
         }
         error = null
         runCatching { load(force) }
-            .onSuccess { detail = it; syncError = null }
-            .onFailure {
-                val message = it.message ?: "Could not load this release."
-                if (detail == null) error = message else syncError = message
+            .onSuccess { detail = it; syncError = null; error = null }
+            .onFailure { failure ->
+                if (!isSilentNetworkFailure(context, failure)) {
+                    if (detail == null) {
+                        error = friendlyLoadMessage(failure, "Could not load this release.", strings)
+                    } else {
+                        syncError = null
+                        error = null
+                        showTransientLoadFailure(context, failure, "Could not load this release.", strings)
+                    }
+                }
             }
         loading = false
         syncing = false
@@ -384,6 +393,16 @@ private fun ReleaseScreen(
             downloads = downloads,
             activePlaybackQuality = activeQuality,
             onDismiss = { aboutSongTrack = null },
+        )
+    }
+
+    artworkLookupTrack?.let { track ->
+        OfflineArtworkLookupDialog(
+            track = track,
+            downloads = downloads,
+            playback = playback,
+            onDismiss = { artworkLookupTrack = null },
+            onApplied = { actionNotice = strings.artworkUpdated },
         )
     }
 
@@ -825,7 +844,7 @@ private fun ReleaseScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TrackRow(
-                                    track = track,
+                                    track = offlineDisplayTrack(track, offlineByKey),
                                     trailingNumber = index + 1,
                                     showArtwork = true,
                                     isCurrent = isCurrent,
@@ -934,6 +953,12 @@ private fun ReleaseScreen(
                                                 )
                                             }
                                             if (isOffline) {
+                                                ArtworkLookupMenuItem(
+                                                    onClick = {
+                                                        trackMenuOpen = false
+                                                        artworkLookupTrack = track
+                                                    },
+                                                )
                                                 RemoveDownloadMenuItem(
                                                     text = strings.removeDownload,
                                                     onClick = {
@@ -1196,6 +1221,7 @@ fun ChartsScreen(
     onOpenAlbum: (Album) -> Unit,
 ) {
     val strings = LocalStrings.current
+    val context = LocalContext.current
     val title = when (type) {
         "songs" -> strings.topSongs
         "albums" -> strings.topAlbums
@@ -1208,8 +1234,10 @@ fun ChartsScreen(
     var syncing by remember(type) { mutableStateOf(false) }
     var syncError by remember(type) { mutableStateOf<String?>(null) }
     var refreshTick by remember(type) { mutableIntStateOf(0) }
+    var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     val listState = rememberLazyListState()
     val offline by downloads.downloads.collectAsStateWithLifecycle()
+    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
     val active by downloads.active.collectAsStateWithLifecycle()
     val playbackState by playback.state.collectAsStateWithLifecycle()
 
@@ -1229,10 +1257,17 @@ fun ChartsScreen(
         }
         error = null
         runCatching { repo.loadCharts(type, force = force) }
-            .onSuccess { data = it; syncError = null }
-            .onFailure {
-                val message = it.message ?: "Could not load charts."
-                if (data == null) error = message else syncError = message
+            .onSuccess { data = it; syncError = null; error = null }
+            .onFailure { failure ->
+                if (!isSilentNetworkFailure(context, failure)) {
+                    if (data == null) {
+                        error = friendlyLoadMessage(failure, "Could not load charts.", strings)
+                    } else {
+                        syncError = null
+                        error = null
+                        showTransientLoadFailure(context, failure, "Could not load charts.", strings)
+                    }
+                }
             }
         loading = false
         syncing = false
@@ -1295,7 +1330,7 @@ fun ChartsScreen(
                             "songs" -> itemsIndexed(charts.songs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
                                 val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
                                 TrackRow(
-                                    track = track,
+                                    track = offlineDisplayTrack(track, offlineByKey),
                                     trailingNumber = index + 1,
                                     showArtwork = true,
                                     isCurrent = isCurrent,
@@ -1306,6 +1341,7 @@ fun ChartsScreen(
                                     downloadQualityTag = computeDownloadQualityTag(track, offline),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                     onRemoveDownload = { downloads.remove(track.stableKey) },
+                                    onArtworkLookup = { artworkLookupTrack = track },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
                             }
@@ -1341,6 +1377,15 @@ fun ChartsScreen(
                 }
             }
         }
+    }
+
+    artworkLookupTrack?.let { track ->
+        OfflineArtworkLookupDialog(
+            track = track,
+            downloads = downloads,
+            playback = playback,
+            onDismiss = { artworkLookupTrack = null },
+        )
     }
 }
 
@@ -1397,7 +1442,11 @@ fun ArtistScreen(
     var syncing by remember(artistId) { mutableStateOf(false) }
     var error by remember(artistId) { mutableStateOf<String?>(null) }
     var refreshTick by remember(artistId) { mutableIntStateOf(0) }
+    var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
+    val context = LocalContext.current
+    val strings = LocalStrings.current
     val offline by downloads.downloads.collectAsStateWithLifecycle()
+    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
     val active by downloads.active.collectAsStateWithLifecycle()
     val playbackState by playback.state.collectAsStateWithLifecycle()
 
@@ -1407,8 +1456,17 @@ fun ArtistScreen(
         if (force) syncing = true
         error = null
         runCatching { repo.loadArtist(artistId) }
-            .onSuccess { detail = it }
-            .onFailure { error = it.message ?: "Could not load this artist." }
+            .onSuccess { detail = it; error = null }
+            .onFailure { failure ->
+                if (!isSilentNetworkFailure(context, failure)) {
+                    if (detail == null) {
+                        error = friendlyLoadMessage(failure, "Could not load this artist.", strings)
+                    } else {
+                        error = null
+                        showTransientLoadFailure(context, failure, "Could not load this artist.", strings)
+                    }
+                }
+            }
         loading = false
         syncing = false
     }
@@ -1482,7 +1540,7 @@ fun ArtistScreen(
                             itemsIndexed(info.topSongs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
                                 val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
                                 TrackRow(
-                                    track = track,
+                                    track = offlineDisplayTrack(track, offlineByKey),
                                     trailingNumber = index + 1,
                                     showArtwork = true,
                                     isCurrent = isCurrent,
@@ -1493,6 +1551,7 @@ fun ArtistScreen(
                                     downloadQualityTag = computeDownloadQualityTag(track, offline),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                     onRemoveDownload = { downloads.remove(track.stableKey) },
+                                    onArtworkLookup = { artworkLookupTrack = track },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
                             }
@@ -1523,5 +1582,14 @@ fun ArtistScreen(
                 }
             }
         }
+    }
+
+    artworkLookupTrack?.let { track ->
+        OfflineArtworkLookupDialog(
+            track = track,
+            downloads = downloads,
+            playback = playback,
+            onDismiss = { artworkLookupTrack = null },
+        )
     }
 }

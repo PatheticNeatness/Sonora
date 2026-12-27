@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import androidx.annotation.OptIn
@@ -116,6 +117,9 @@ class PlaybackCoordinator(
     private var progressiveJob: Job? = null
     private var progressiveFailedTrackKey: String? = null
     private var progressiveFailure: String? = null
+    private var pendingSeekMs: Long? = null
+    private var pendingSeekAtElapsed: Long = 0L
+    private var pendingSeekRetryUsed: Boolean = false
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -151,6 +155,8 @@ class PlaybackCoordinator(
 
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "Player error ${error.errorCodeName}: ${error.message}", error)
+            pendingSeekMs = null
+            pendingSeekRetryUsed = false
             val now = _state.value.nowPlaying
             val activeMediaId = controller?.currentMediaItem?.mediaId
             if (now != null && (
@@ -229,11 +235,34 @@ class PlaybackCoordinator(
                 delay(500)
                 val c = controller
                 if (c != null) {
-                    val position = c.currentPosition.coerceAtLeast(0L)
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    val rawPosition = c.currentPosition.coerceAtLeast(0L)
+                    var reportedPosition = rawPosition
+                    val pending = pendingSeekMs
+                    if (pending != null) {
+                        if (kotlin.math.abs(rawPosition - pending) <= 600L) {
+                            pendingSeekMs = null
+                        } else {
+                            val elapsed = nowElapsed - pendingSeekAtElapsed
+                            if (elapsed > 900L && !pendingSeekRetryUsed) {
+                                pendingSeekRetryUsed = true
+                                pendingSeekAtElapsed = nowElapsed
+                                runCatching { c.seekTo(pending) }
+                            }
+                            if (elapsed > 10000L) {
+                                pendingSeekMs = null
+                            } else {
+                                reportedPosition = pending
+                            }
+                        }
+                    }
                     val duration = c.duration.takeIf { it > 0L }
                     _state.update { current ->
-                        if (!c.isPlaying && !current.isBuffering) current
-                        else current.copy(positionMs = position, durationMs = duration ?: current.durationMs)
+                        if (!c.isPlaying && !current.isBuffering && pendingSeekMs == null) {
+                            current
+                        } else {
+                            current.copy(positionMs = reportedPosition, durationMs = duration ?: current.durationMs)
+                        }
                     }
                 }
             }
@@ -310,8 +339,7 @@ class PlaybackCoordinator(
         val current = _state.value
         val c = controller
         if (c != null && c.currentPosition > 3_000L && current.nowPlaying != null) {
-            c.seekTo(0L)
-            _state.update { it.copy(positionMs = 0L) }
+            seekTo(0L)
             return
         }
         if (current.queue.isEmpty()) return
@@ -327,8 +355,28 @@ class PlaybackCoordinator(
         val c = controller ?: return
         val duration = _state.value.durationMs.takeIf { it > 0L } ?: c.duration.coerceAtLeast(0L)
         val target = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
+        pendingSeekMs = target
+        pendingSeekAtElapsed = SystemClock.elapsedRealtime()
+        pendingSeekRetryUsed = false
         c.seekTo(target)
         _state.update { it.copy(positionMs = target) }
+    }
+
+    /** Updates the artwork shown for a track after the offline cover was changed. */
+    fun updateTrackArtwork(trackKey: String, artworkUrl: String) {
+        _state.update { current ->
+            val queue = current.queue.map { track ->
+                if (track.stableKey == trackKey) track.copy(artworkUrl = artworkUrl) else track
+            }
+            val now = current.nowPlaying?.let { playing ->
+                if (playing.track.stableKey == trackKey) {
+                    playing.copy(track = playing.track.copy(artworkUrl = artworkUrl))
+                } else {
+                    playing
+                }
+            }
+            current.copy(queue = queue, nowPlaying = now)
+        }
     }
 
     fun toggleShuffle() {
@@ -372,6 +420,8 @@ class PlaybackCoordinator(
         loadedFullOnlineKey = null
         loadedFullOnlineLossless = false
         loadedOfflineKey = null
+        pendingSeekMs = null
+        pendingSeekRetryUsed = false
         _state.update {
             it.copy(
                 index = index,
@@ -383,7 +433,7 @@ class PlaybackCoordinator(
                 notice = null,
                 positionMs = 0L,
                 durationMs = track.durationMs,
-                nowPlaying = NowPlaying(track, "Preparing…"),
+                nowPlaying = NowPlaying(offlineAwareTrack(track), "Preparing…"),
             )
         }
         activeLoadJob = scope.launch { playIndex(index, token) }
@@ -417,7 +467,7 @@ class PlaybackCoordinator(
                         isBuffering = false,
                         isPlaying = false,
                         loadingProgress = null,
-                        nowPlaying = NowPlaying(track, "Unavailable"),
+                        nowPlaying = NowPlaying(offlineAwareTrack(track), "Unavailable"),
                         error = friendlyError(error),
                     )
                 }
@@ -453,7 +503,7 @@ class PlaybackCoordinator(
                 isLoading = false,
                 loadingProgress = null,
                 nowPlaying = NowPlaying(
-                    track = track,
+                    track = offlineAwareTrack(track),
                     sourceLabel = resolved.sourceLabel,
                     isPreview = resolved.isPreview,
                     isOffline = resolved.isOffline,
@@ -482,7 +532,7 @@ class PlaybackCoordinator(
                             isLoading = false,
                             isBuffering = false,
                             isPlaying = false,
-                            nowPlaying = NowPlaying(track, "Unavailable"),
+                            nowPlaying = NowPlaying(offlineAwareTrack(track), "Unavailable"),
                             error = friendlyError(error),
                         )
                     }
@@ -517,7 +567,7 @@ class PlaybackCoordinator(
             it.copy(
                 isLoading = false,
                 nowPlaying = NowPlaying(
-                    track = track,
+                    track = offlineAwareTrack(track),
                     sourceLabel = resolved.sourceLabel,
                     isPreview = resolved.isPreview,
                     isOffline = resolved.isOffline,
@@ -543,7 +593,7 @@ class PlaybackCoordinator(
                         isLoading = false,
                         isBuffering = false,
                         isPlaying = false,
-                        nowPlaying = NowPlaying(track, "Unavailable"),
+                        nowPlaying = NowPlaying(offlineAwareTrack(track), "Unavailable"),
                         error = friendlyError(error),
                     )
                 }
@@ -577,7 +627,7 @@ class PlaybackCoordinator(
             it.copy(
                 isLoading = false,
                 nowPlaying = NowPlaying(
-                    track = track,
+                    track = offlineAwareTrack(track),
                     sourceLabel = resolved.sourceLabel,
                     isPreview = resolved.isPreview,
                     isOffline = resolved.isOffline,
@@ -618,7 +668,7 @@ class PlaybackCoordinator(
         _state.update {
             it.copy(
                 isLoading = false,
-                nowPlaying = NowPlaying(track, "Preview clip", isPreview = true),
+                nowPlaying = NowPlaying(offlineAwareTrack(track), "Preview clip", isPreview = true),
                 notice = "Full playback failed ($detail) — playing preview clip",
             )
         }
@@ -999,17 +1049,27 @@ class PlaybackCoordinator(
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    private fun offlineAwareTrack(track: Track): Track {
+        val artwork = downloads.readyFor(track.stableKey)?.displayArtworkUrl
+        return if (!artwork.isNullOrBlank() && artwork != track.artworkUrl) {
+            track.copy(artworkUrl = artwork)
+        } else {
+            track
+        }
+    }
+
     private fun buildMediaItem(
         track: Track,
         uri: Uri,
         drm: MediaItem.DrmConfiguration? = null,
         extras: Bundle? = null,
     ): MediaItem {
+        val displayTrack = offlineAwareTrack(track)
         val metadata = MediaMetadata.Builder().apply {
-            setTitle(track.title)
-            setArtist(track.artist)
-            if (track.album.isNotBlank()) setAlbumTitle(track.album)
-            artworkAt(track.artworkUrl, 600)?.let { setArtworkUri(Uri.parse(it)) }
+            setTitle(displayTrack.title)
+            setArtist(displayTrack.artist)
+            if (displayTrack.album.isNotBlank()) setAlbumTitle(displayTrack.album)
+            artworkAt(displayTrack.artworkUrl, 600)?.let { setArtworkUri(Uri.parse(it)) }
             if (extras != null) setExtras(extras)
         }.build()
         val builder = MediaItem.Builder()

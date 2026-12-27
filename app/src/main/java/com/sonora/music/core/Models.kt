@@ -318,7 +318,18 @@ data class AudioQualityInfo(
     val sourceBitrateKbps: Int = 0,
 ) {
     val hasAnyInfo: Boolean
-        get() = codec.isNotBlank() || bitrateKbps > 0 || sampleRateHz > 0
+        get() = codec.isNotBlank() || effectiveBitrateKbps > 0 || sampleRateHz > 0
+
+    /**
+     * Bitrate to show to the user. Some Apple HLS `#EXT-X-MEDIA` audio entries omit BANDWIDTH
+     * attributes, leaving bitrateKbps at 0 even though their group encodes it (e.g. audio-stereo-256).
+     */
+    val effectiveBitrateKbps: Int
+        get() {
+            if (bitrateKbps > 0) return bitrateKbps
+            val match = Regex("""(?:stereo-|HE-stereo-)(\d+)""").find(group) ?: return 0
+            return match.groupValues.getOrNull(1)?.toIntOrNull() ?: 0
+        }
 
     val transcodeLabel: String
         get() = when {
@@ -356,8 +367,8 @@ data class AudioQualityInfo(
         } else if (sampleRateHz > 0) {
             parts += formatSampleRate(sampleRateHz)
         }
-        if (bitrateKbps > 0) {
-            parts += "$bitrateKbps kbps"
+        if (effectiveBitrateKbps > 0) {
+            parts += "$effectiveBitrateKbps kbps"
         }
         if (transcoded && includeTranscode) {
             parts += transcodeLabel
@@ -376,7 +387,7 @@ data class AudioQualityInfo(
         } else {
             val parts = mutableListOf<String>()
             if (codec.isNotBlank()) parts += codec
-            if (bitrateKbps > 0) parts += "${bitrateKbps}k"
+            if (effectiveBitrateKbps > 0) parts += "${effectiveBitrateKbps}k"
             parts.joinToString(" ")
         }
         return if (transcoded) "$base (transcoded)" else base
@@ -413,7 +424,13 @@ data class OfflineTrack(
     /** Catalog Adam ID matching the saved Widevine asset when it differs from the track's ID. */
     val licenseAdamId: String? = null,
     val licenseIsLibrary: Boolean? = null,
-)
+    /** Cached local artwork URI (file://...) stored alongside the downloaded audio. */
+    val artworkUri: String? = null,
+) {
+    /** Artwork shown for this offline entry: local cached/custom cover when present, else remote. */
+    val displayArtworkUrl: String?
+        get() = artworkUri?.takeIf { it.isNotBlank() } ?: track.artworkUrl
+}
 
 data class TrackPage(
     val title: String,

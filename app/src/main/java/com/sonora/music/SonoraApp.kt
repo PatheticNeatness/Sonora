@@ -1,6 +1,10 @@
 package com.sonora.music
 
 import android.app.Application
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
 import com.sonora.music.api.AppleMusicApi
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
@@ -15,6 +19,7 @@ import com.sonora.music.playback.AppleHlsResolver
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.update.UpdateChecker
 import okhttp3.OkHttpClient
+import okio.Path.Companion.toPath
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -40,12 +45,22 @@ class AppContainer(application: Application) {
     val updater = UpdateChecker(application, httpClient)
 }
 
-class SonoraApp : Application() {
+class SonoraApp : Application(), SingletonImageLoader.Factory {
     lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        val diskCache = DiskCache.Builder()
+            .directory(File(context.cacheDir, "image_cache").absolutePath.toPath())
+            .maxSizeBytes(256L * 1024L * 1024L)
+            .build()
+        return ImageLoader.Builder(context)
+            .diskCache(diskCache)
+            .build()
     }
 }

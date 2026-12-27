@@ -102,6 +102,7 @@ fun LibraryScreen(
 ) {
     val token = session?.mediaUserToken
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val strings = LocalStrings.current
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val cached = remember(token) { if (token != null) repo.peekLibrary() else null }
@@ -120,6 +121,7 @@ fun LibraryScreen(
     var deletingPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var aboutSongTrack by remember { mutableStateOf<Track?>(null) }
+    var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     var actionNotice by remember { mutableStateOf<String?>(null) }
     var pendingFocusTrackKey by remember { mutableStateOf<String?>(null) }
     val listState = remember(selectedTab) { LazyListState() }
@@ -187,10 +189,17 @@ fun LibraryScreen(
         }
         error = null
         runCatching { repo.loadLibrary(force = force) }
-            .onSuccess { data = it; syncError = null }
-            .onFailure {
-                val message = it.message ?: "Could not load your library."
-                if (data == null) error = message else syncError = message
+            .onSuccess { data = it; syncError = null; error = null }
+            .onFailure { failure ->
+                if (!isSilentNetworkFailure(context, failure)) {
+                    if (data == null) {
+                        error = friendlyLoadMessage(failure, "Could not load your library.", strings)
+                    } else {
+                        syncError = null
+                        error = null
+                        showTransientLoadFailure(context, failure, "Could not load your library.", strings)
+                    }
+                }
             }
         loading = false
         syncing = false
@@ -210,6 +219,16 @@ fun LibraryScreen(
             downloads = downloads,
             activePlaybackQuality = activeQuality,
             onDismiss = { aboutSongTrack = null },
+        )
+    }
+
+    artworkLookupTrack?.let { track ->
+        OfflineArtworkLookupDialog(
+            track = track,
+            downloads = downloads,
+            playback = playback,
+            onDismiss = { artworkLookupTrack = null },
+            onApplied = { actionNotice = strings.artworkUpdated },
         )
     }
 
@@ -576,6 +595,7 @@ fun LibraryScreen(
                     onDeletePlaylist = { deletingPlaylist = it },
                     onAddSongToPlaylist = { addToPlaylistTrack = it },
                     onAboutSong = { aboutSongTrack = it },
+                    onArtworkLookup = { artworkLookupTrack = it },
                     onRemoveSongDownload = { track ->
                         downloads.remove(track.stableKey)
                         actionNotice = "Removed download for \"${track.title}\""
@@ -615,6 +635,7 @@ private fun keyedLibraryContent(
     onDeletePlaylist: (Playlist) -> Unit,
     onAddSongToPlaylist: (Track) -> Unit,
     onAboutSong: (Track) -> Unit,
+    onArtworkLookup: (Track) -> Unit,
     onRemoveSongDownload: (Track) -> Unit,
     onRestoreHidden: () -> Unit,
     listState: LazyListState,
@@ -706,7 +727,7 @@ private fun keyedLibraryContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TrackRow(
-                            track = track,
+                            track = offlineDisplayTrack(track, offlineByKey),
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && isTrackPlaying,
                             onClick = { playback.playQueue(data.songs, index, origin = PlaybackOrigin.LibrarySongsOrigin) },
@@ -776,6 +797,12 @@ private fun keyedLibraryContent(
                                         },
                                     )
                                     if (isOffline) {
+                                        ArtworkLookupMenuItem(
+                                            onClick = {
+                                                trackMenuOpen = false
+                                                onArtworkLookup(track)
+                                            },
+                                        )
                                         RemoveDownloadMenuItem(
                                             text = strings.removeDownload,
                                             onClick = {

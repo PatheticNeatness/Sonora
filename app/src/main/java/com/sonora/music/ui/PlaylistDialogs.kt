@@ -72,7 +72,7 @@ fun AddToPlaylistDialog(
         if (playlists.isEmpty()) loading = true
         runCatching { repo.loadLibrary(force = false) }
             .onSuccess { playlists = it.playlists }
-            .onFailure { if (playlists.isEmpty()) error = it.message ?: "Could not load your playlists." }
+            .onFailure { if (playlists.isEmpty()) error = friendlyLoadMessage(it, "Could not load your playlists.", strings) }
         loading = false
     }
 

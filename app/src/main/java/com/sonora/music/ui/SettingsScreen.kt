@@ -3,6 +3,7 @@ package com.sonora.music.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -62,6 +64,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -864,23 +868,67 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            val styles = PlayerProgressBarStyle.entries
-                            styles.forEachIndexed { index, style ->
-                                SegmentedButton(
-                                    selected = settings.nowPlayingProgressBarStyle == style,
-                                    onClick = { prefs.setNowPlayingProgressBarStyle(style) },
-                                    shape = SegmentedButtonDefaults.itemShape(index = index, count = styles.size),
-                                ) {
-                                    Text(strings.progressBarStyleLabel(style), maxLines = 1)
-                                }
-                            }
-                        }
                         Text(
                             strings.progressBarSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        val styles = PlayerProgressBarStyle.entries
+                        styles.chunked(2).forEach { rowStyles ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                rowStyles.forEach { style ->
+                                    val selected = settings.nowPlayingProgressBarStyle == style
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable { prefs.setNowPlayingProgressBarStyle(style) },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                        border = if (selected) {
+                                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                        } else {
+                                            null
+                                        },
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text(
+                                                    text = strings.progressBarStyleLabel(style),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                )
+                                                if (selected) {
+                                                    Icon(
+                                                        Icons.Rounded.Check,
+                                                        contentDescription = strings.selected,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            }
+                                            ProgressStylePreview(style = style)
+                                        }
+                                    }
+                                }
+                                if (rowStyles.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1426,6 +1474,42 @@ private fun SubscriptionStatusRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProgressStylePreview(style: PlayerProgressBarStyle) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    if (style == PlayerProgressBarStyle.SLIDER) {
+        Box(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Slider(
+                value = 0.42f,
+                onValueChange = {},
+                enabled = false,
+                valueRange = 0f..1f,
+                colors = SliderDefaults.colors(
+                    disabledThumbColor = activeColor,
+                    disabledActiveTrackColor = activeColor,
+                    disabledInactiveTrackColor = trackColor,
+                    disabledActiveTickColor = activeColor,
+                    disabledInactiveTickColor = trackColor,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    } else {
+        ProgressBarVisual(
+            style = style,
+            fraction = 0.42f,
+            isPlaying = true,
+            activeColor = activeColor,
+            trackColor = trackColor,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+        )
     }
 }
 

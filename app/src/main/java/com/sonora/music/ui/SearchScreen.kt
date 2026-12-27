@@ -48,6 +48,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -82,10 +83,13 @@ fun SearchScreen(
     var results by remember { mutableStateOf<SearchData?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var artworkLookupTrack by remember { mutableStateOf<com.sonora.music.core.Track?>(null) }
     val recentSearches by prefs.recentSearches.collectAsStateWithLifecycle()
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val active by downloads.active.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    val strings = LocalStrings.current
     val scope = rememberCoroutineScope()
 
     fun submit(term: String) {
@@ -103,13 +107,14 @@ fun SearchScreen(
         loading = true
         error = null
         runCatching { repo.search(pendingTerm) }
-            .onSuccess { results = it }
-            .onFailure { error = it.message ?: "Search failed." }
+            .onSuccess { results = it; error = null }
+            .onFailure { failure ->
+                error = if (isSilentNetworkFailure(context, failure)) null else friendlyLoadMessage(failure, "Search failed.", strings)
+            }
         loading = false
     }
 
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
-    val strings = LocalStrings.current
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -213,9 +218,19 @@ fun SearchScreen(
                     onOpenPlaylist = { focusManager.clearFocus(); onOpenPlaylist(it) },
                     onOpenAlbum = { focusManager.clearFocus(); onOpenAlbum(it) },
                     onOpenArtist = { focusManager.clearFocus(); onOpenArtist(it) },
+                    onArtworkLookup = { artworkLookupTrack = it },
                 )
             }
         }
+    }
+
+    artworkLookupTrack?.let { track ->
+        OfflineArtworkLookupDialog(
+            track = track,
+            downloads = downloads,
+            playback = playback,
+            onDismiss = { artworkLookupTrack = null },
+        )
     }
 }
 
@@ -231,6 +246,7 @@ private fun SearchResults(
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
     onOpenArtist: (Artist) -> Unit,
+    onArtworkLookup: (com.sonora.music.core.Track) -> Unit,
 ) {
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val strings = LocalStrings.current
@@ -245,7 +261,7 @@ private fun SearchResults(
             itemsIndexed(data.songs.take(8), key = { index, t -> "song-${t.stableKey}-$index" }) { index, track ->
                 val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
                 TrackRow(
-                    track = track,
+                    track = offlineDisplayTrack(track, offline),
                     isCurrent = isCurrent,
                     isPlaying = isCurrent && playbackState.isPlaying,
                     onClick = { playback.playQueue(data.songs, index) },
@@ -254,6 +270,7 @@ private fun SearchResults(
                     downloadQualityTag = computeDownloadQualityTag(track, offline),
                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                     onRemoveDownload = { downloads.remove(track.stableKey) },
+                    onArtworkLookup = { onArtworkLookup(track) },
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
