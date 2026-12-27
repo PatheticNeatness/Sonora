@@ -210,6 +210,7 @@ class AppleMusicApi(
             path = "/v1/me/library/songs",
             pageLimit = limit.coerceIn(1, 100),
             maxPages = MAX_LIBRARY_SONG_PAGES,
+            includeCatalog = true,
         )
 
     suspend fun libraryAlbums(limit: Int = 100): LibraryCollectionPage =
@@ -217,20 +218,24 @@ class AppleMusicApi(
             path = "/v1/me/library/albums",
             pageLimit = limit.coerceIn(1, 100),
             maxPages = MAX_LIBRARY_COLLECTION_PAGES,
+            includeCatalog = true,
         )
 
     /**
      * Fetches a paginated library collection (songs, playlists, or albums) requesting Apple's
      * server-side Recently Added ordering (`sort=-dateAdded`) and the `dateAdded` attribute so
      * "Date Added" matches Apple Music's Recently Added order even for libraries with >100 items.
-     * Gracefully falls back if Apple's API rejects `sort` or `dateAdded` on a given endpoint.
+     * When [includeCatalog] is true, also asks for `include=catalog` so matched library items with
+     * missing or placeholder cloud tags ("Unknown" / "Неизвестно") can fall back to catalog metadata.
+     * Gracefully falls back if Apple's API rejects `sort`, `dateAdded`, or `include` on an endpoint.
      */
     private suspend fun fetchLibraryCollection(
         path: String,
         pageLimit: Int,
         maxPages: Int,
+        includeCatalog: Boolean = false,
     ): LibraryCollectionPage {
-        val strategies = listOf(
+        val baseStrategies = listOf(
             Triple(listOf("sort" to "-dateAdded", "extend" to "extendedAssetUrls,dateAdded,lastModifiedDate"), true, "sort+dates"),
             Triple(listOf("sort" to "-dateAdded", "extend" to "extendedAssetUrls,dateAdded"), true, "sort+dateAdded"),
             Triple(listOf("sort" to "-dateAdded", "extend" to "extendedAssetUrls"), true, "sort"),
@@ -238,6 +243,12 @@ class AppleMusicApi(
             Triple(listOf("extend" to "extendedAssetUrls,dateAdded"), false, "dateAdded"),
             Triple(listOf("extend" to "extendedAssetUrls"), false, "basic"),
         )
+        val strategies = if (includeCatalog) {
+            baseStrategies.map { (params, sorted, tag) -> Triple(params + ("include" to "catalog"), sorted, "$tag+catalog") } +
+                baseStrategies
+        } else {
+            baseStrategies
+        }
         var chosenParams: List<Pair<String, String>> = listOf("extend" to "extendedAssetUrls")
         var sortedByDateAdded = false
         var firstResponse: AppleResourceListResponse? = null
@@ -314,45 +325,60 @@ class AppleMusicApi(
     }
 
     suspend fun libraryPlaylist(id: String): Pair<AppleResource, List<AppleResource>> {
-        var trackExtend = "extendedAssetUrls,dateAdded"
-        val body = try {
-            get(
-                "/v1/me/library/playlists/$id",
-                listOf(
-                    "include" to "tracks",
-                    "limit[tracks]" to TRACK_PAGE_LIMIT.toString(),
-                    "extend" to trackExtend,
-                ),
-                requiresSession = true,
-            )
-        } catch (err: AppleApiException) {
-            if (err.statusCode != 400) throw err
-            trackExtend = "extendedAssetUrls"
-            get(
-                "/v1/me/library/playlists/$id",
-                listOf(
-                    "include" to "tracks",
-                    "limit[tracks]" to TRACK_PAGE_LIMIT.toString(),
-                    "extend" to trackExtend,
-                ),
-                requiresSession = true,
-            )
+        val attempts = listOf(
+            Pair("extendedAssetUrls,dateAdded", true),
+            Pair("extendedAssetUrls", true),
+            Pair("extendedAssetUrls,dateAdded", false),
+            Pair("extendedAssetUrls", false),
+        )
+        var trackExtend = "extendedAssetUrls"
+        var includeCatalog = false
+        var body: String? = null
+        var lastErr: Throwable? = null
+        for ((ext, withCatalog) in attempts) {
+            val params = buildList {
+                add("include" to "tracks")
+                if (withCatalog) add("include[library-songs]" to "catalog")
+                add("limit[tracks]" to TRACK_PAGE_LIMIT.toString())
+                add("extend" to ext)
+            }
+            try {
+                body = get("/v1/me/library/playlists/$id", params, requiresSession = true)
+                trackExtend = ext
+                includeCatalog = withCatalog
+                break
+            } catch (err: AppleApiException) {
+                lastErr = err
+                if (err.statusCode != 400) throw err
+            }
         }
-        val resource = json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
+        val responseBody = body ?: throw (lastErr ?: AppleApiException(400, "Could not load library playlist."))
+        val resource = json.decodeFromString<AppleResourceResponse>(responseBody).data.firstOrNull()
             ?: throw AppleApiException(404, "This library playlist could not be found.")
         val tracks = loadRemainingTracks(
             initial = resource.relationships.tracks.data,
             trackCount = resource.attributes.trackCount,
             fetchPage = { offset ->
-                val tracksBody = get(
-                    "/v1/me/library/playlists/$id/tracks",
-                    listOf(
-                        "limit" to TRACK_PAGE_LIMIT.toString(),
-                        "offset" to offset.toString(),
-                        "extend" to trackExtend,
-                    ),
-                    requiresSession = true,
+                val baseParams = listOf(
+                    "limit" to TRACK_PAGE_LIMIT.toString(),
+                    "offset" to offset.toString(),
+                    "extend" to trackExtend,
                 )
+                val tracksBody = if (includeCatalog) {
+                    try {
+                        get(
+                            "/v1/me/library/playlists/$id/tracks",
+                            baseParams + ("include" to "catalog"),
+                            requiresSession = true,
+                        )
+                    } catch (err: AppleApiException) {
+                        if (err.statusCode != 400) throw err
+                        includeCatalog = false
+                        get("/v1/me/library/playlists/$id/tracks", baseParams, requiresSession = true)
+                    }
+                } else {
+                    get("/v1/me/library/playlists/$id/tracks", baseParams, requiresSession = true)
+                }
                 json.decodeFromString<AppleResourceListResponse>(tracksBody).data
             },
         )
@@ -394,16 +420,36 @@ class AppleMusicApi(
     }
 
     suspend fun libraryAlbum(id: String): Pair<AppleResource, List<AppleResource>> {
-        val body = get(
-            "/v1/me/library/albums/$id",
-            listOf("include" to "tracks", "limit[tracks]" to "100", "extend" to "extendedAssetUrls"),
-            requiresSession = true,
-        )
+        val body = try {
+            get(
+                "/v1/me/library/albums/$id",
+                listOf(
+                    "include" to "tracks,catalog",
+                    "include[library-songs]" to "catalog",
+                    "limit[tracks]" to "100",
+                    "extend" to "extendedAssetUrls",
+                ),
+                requiresSession = true,
+            )
+        } catch (err: AppleApiException) {
+            if (err.statusCode != 400) throw err
+            get(
+                "/v1/me/library/albums/$id",
+                listOf("include" to "tracks", "limit[tracks]" to "100", "extend" to "extendedAssetUrls"),
+                requiresSession = true,
+            )
+        }
         val resource = json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
             ?: throw AppleApiException(404, "This library album could not be found.")
         var tracks = resource.relationships.tracks.data
         if (tracks.isEmpty()) {
             val tracksBody = runCatching {
+                get(
+                    "/v1/me/library/albums/$id/tracks",
+                    listOf("limit" to "100", "include" to "catalog", "extend" to "extendedAssetUrls"),
+                    requiresSession = true,
+                )
+            }.getOrNull() ?: runCatching {
                 get(
                     "/v1/me/library/albums/$id/tracks",
                     listOf("limit" to "100", "extend" to "extendedAssetUrls"),

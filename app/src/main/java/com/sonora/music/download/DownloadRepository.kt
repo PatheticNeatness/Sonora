@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Base64
 import android.util.Log
@@ -28,6 +29,8 @@ import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
 import com.sonora.music.data.MusicRepository
+import com.sonora.music.data.isApplePlaceholderText
+import com.sonora.music.data.takeIfMeaningful
 import com.sonora.music.data.toTrack
 import com.sonora.music.lyrics.LyricsRepository
 import com.sonora.music.playback.AppleHlsResolver
@@ -133,8 +136,9 @@ class DownloadRepository(
             }
         }
         scope.launch {
-            // Backfill local covers for downloads saved by versions that only kept remote URLs.
+            // Backfill local covers & embedded tags for existing downloads.
             delay(1800)
+            enrichExistingOfflineMetadata()
             while (_active.value.values.any { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.RUNNING }) {
                 delay(1500)
             }
@@ -989,10 +993,66 @@ class DownloadRepository(
         return target
     }
 
-    private fun addOrReplace(entry: OfflineTrack) {
+    private fun enrichTrackFromLocalMetadata(entry: OfflineTrack): OfflineTrack {
+        val track = entry.track
+        val needsTitle = isApplePlaceholderText(track.title)
+        val needsArtist = isApplePlaceholderText(track.artist)
+        val needsAlbum = isApplePlaceholderText(track.album)
+        if (!needsTitle && !needsArtist && !needsAlbum) return entry
+        val file = offlineFile(entry)?.takeIf {
+            it.isFile && !it.extension.equals("m3u8", ignoreCase = true)
+        } ?: return entry
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val embeddedTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE).takeIfMeaningful()
+            val embeddedArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).takeIfMeaningful()
+                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST).takeIfMeaningful()
+            val embeddedAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).takeIfMeaningful()
+            val nextTrack = track.copy(
+                title = if (needsTitle && embeddedTitle != null) embeddedTitle else track.title,
+                artist = if (needsArtist && embeddedArtist != null) embeddedArtist else track.artist,
+                album = if (needsAlbum && embeddedAlbum != null) embeddedAlbum else track.album,
+            )
+            if (nextTrack == track) entry else entry.copy(track = nextTrack)
+        } catch (_: Exception) {
+            entry
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun enrichExistingOfflineMetadata() {
+        val snapshot = _downloads.value
+        val candidates = snapshot.filter { entry ->
+            isApplePlaceholderText(entry.track.title) ||
+                isApplePlaceholderText(entry.track.artist) ||
+                isApplePlaceholderText(entry.track.album)
+        }
+        if (candidates.isEmpty()) return
+        val updatedByKey = mutableMapOf<String, Track>()
+        for (entry in candidates) {
+            val enriched = enrichTrackFromLocalMetadata(entry)
+            if (enriched.track != entry.track) {
+                updatedByKey[entry.track.stableKey] = enriched.track
+            }
+        }
+        if (updatedByKey.isEmpty()) return
         synchronized(lock) {
-            val key = entry.track.stableKey
-            val updated = _downloads.value.filterNot { it.track.stableKey == key } + entry
+            val next = _downloads.value.map { entry ->
+                val enrichedTrack = updatedByKey[entry.track.stableKey] ?: return@map entry
+                entry.copy(track = enrichedTrack)
+            }
+            _downloads.value = next
+            persistLocked()
+        }
+    }
+
+    private fun addOrReplace(entry: OfflineTrack) {
+        val enriched = enrichTrackFromLocalMetadata(entry)
+        synchronized(lock) {
+            val key = enriched.track.stableKey
+            val updated = _downloads.value.filterNot { it.track.stableKey == key } + enriched
             _downloads.value = updated.sortedByDescending { it.downloadedAt }
             persistLocked()
         }

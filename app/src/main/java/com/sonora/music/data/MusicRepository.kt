@@ -840,29 +840,89 @@ class MusicRepository(
     }
 }
 
+private val APPLE_PLACEHOLDER_STRINGS: Set<String> = setOf(
+    "unknown",
+    "unknown artist",
+    "unknown album",
+    "unknown title",
+    "unknown song",
+    "unknown track",
+    "untitled",
+    "неизвестно",
+    "неизвестный",
+    "неизвестная",
+    "неизвестный исполнитель",
+    "неизвестный артист",
+    "неизвестный альбом",
+    "неизвестная композиция",
+    "без названия",
+    "inconnu",
+    "inconnue",
+    "artiste inconnu",
+    "album inconnu",
+    "sans titre",
+    "알 수 없음",
+    "알 수 없는 아티스트",
+    "알 수 없는 앨범",
+    "제목 없음",
+)
+
+fun isApplePlaceholderText(value: String?): Boolean {
+    val normalized = value?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+    return normalized.isEmpty() || normalized in APPLE_PLACEHOLDER_STRINGS
+}
+
+fun String?.takeIfMeaningful(): String? =
+    this?.trim()?.takeIf { it.isNotBlank() && !isApplePlaceholderText(it) }
+
 fun AppleResource.toTrack(storefront: String, addedOrder: Int = -1): Track? {
-    if (id.isBlank() || attributes.name.isBlank()) return null
     val attr = attributes
+    val catalogRes = relationships.catalog.data.firstOrNull()
+    val catalogAttr = catalogRes?.attributes
+    val resolvedTitle = attr.name.takeIfMeaningful()
+        ?: catalogAttr?.name.takeIfMeaningful()
+        ?: attr.name.trim().ifBlank { catalogAttr?.name?.trim().orEmpty() }
+    if (id.isBlank() || resolvedTitle.isBlank()) return null
+
     val isLibrary = type.startsWith("library-")
     val play = attr.playParams
     val catalogId = play.catalogId.takeIf { it.isNotBlank() && !it.startsWith("i.") }
+        ?: catalogRes?.id?.takeIf { it.isNotBlank() && !it.startsWith("i.") }
         ?: play.id.takeIf { it.isNotBlank() && !it.startsWith("i.") && !isLibrary }
         ?: id.takeIf { !isLibrary && !it.startsWith("i.") }
+    val resolvedArtist = attr.artistName.takeIfMeaningful()
+        ?: attr.albumArtistName.takeIfMeaningful()
+        ?: catalogAttr?.artistName.takeIfMeaningful()
+        ?: catalogAttr?.albumArtistName.takeIfMeaningful()
+        ?: attr.composerName.takeIfMeaningful()
+        ?: catalogAttr?.composerName.takeIfMeaningful()
+        ?: attr.artistName.trim().ifBlank { "Unknown Artist" }
+    val resolvedAlbum = attr.albumName.takeIfMeaningful()
+        ?: catalogAttr?.albumName.takeIfMeaningful()
+        ?: attr.albumName.trim()
+    val resolvedArtwork = attr.artwork.url.takeIf { it.isNotBlank() }
+        ?: catalogAttr?.artwork?.url?.takeIf { it.isNotBlank() }
+    val resolvedPreview = attr.previews.firstOrNull()?.url?.takeIf { it.isNotBlank() }
+        ?: catalogAttr?.previews?.firstOrNull()?.url?.takeIf { it.isNotBlank() }
+    val resolvedHls = attr.extendedAssetUrls.enhancedHls.takeIf { it.isNotBlank() }
+        ?: catalogAttr?.extendedAssetUrls?.enhancedHls?.takeIf { it.isNotBlank() }
+
     return Track(
         id = catalogId ?: id,
-        title = attr.name.trim(),
-        artist = attr.artistName.ifBlank { attr.albumArtistName }.trim().ifBlank { "Unknown Artist" },
-        album = attr.albumName.trim(),
-        albumId = attr.albumId?.takeIf { it.isNotBlank() },
-        artworkUrl = attr.artwork.url.takeIf { it.isNotBlank() },
-        durationMs = attr.durationInMillis,
-        previewUrl = attr.previews.firstOrNull()?.url?.takeIf { it.isNotBlank() },
+        title = resolvedTitle,
+        artist = resolvedArtist,
+        album = resolvedAlbum,
+        albumId = attr.albumId?.takeIf { it.isNotBlank() } ?: catalogAttr?.albumId?.takeIf { it.isNotBlank() },
+        artworkUrl = resolvedArtwork,
+        durationMs = attr.durationInMillis.takeIf { it > 0L } ?: (catalogAttr?.durationInMillis ?: 0L),
+        previewUrl = resolvedPreview,
         storefront = storefront,
-        isExplicit = attr.contentRating.equals("explicit", ignoreCase = true),
-        trackNumber = attr.trackNumber ?: 0,
-        discNumber = attr.discNumber ?: 0,
-        enhancedHls = attr.extendedAssetUrls.enhancedHls.takeIf { it.isNotBlank() },
-        appleMusicUrl = attr.url.takeIf { it.isNotBlank() },
+        isExplicit = attr.contentRating.equals("explicit", ignoreCase = true) ||
+            catalogAttr?.contentRating.equals("explicit", ignoreCase = true),
+        trackNumber = attr.trackNumber ?: catalogAttr?.trackNumber ?: 0,
+        discNumber = attr.discNumber ?: catalogAttr?.discNumber ?: 0,
+        enhancedHls = resolvedHls,
+        appleMusicUrl = attr.url.takeIf { it.isNotBlank() } ?: catalogAttr?.url?.takeIf { it.isNotBlank() },
         isLibrary = isLibrary,
         libraryId = id.takeIf { isLibrary },
         catalogId = catalogId,
@@ -872,19 +932,29 @@ fun AppleResource.toTrack(storefront: String, addedOrder: Int = -1): Track? {
 }
 
 fun AppleResource.toAlbum(storefront: String, forceLibrary: Boolean = false, addedOrder: Int = -1): Album? {
-    if (id.isBlank() || attributes.name.isBlank()) return null
     val attr = attributes
+    val catalogAttr = relationships.catalog.data.firstOrNull()?.attributes
+    val resolvedTitle = attr.name.takeIfMeaningful()
+        ?: catalogAttr?.name.takeIfMeaningful()
+        ?: attr.name.trim().ifBlank { catalogAttr?.name?.trim().orEmpty() }
+    if (id.isBlank() || resolvedTitle.isBlank()) return null
+    val resolvedArtist = attr.artistName.takeIfMeaningful()
+        ?: attr.albumArtistName.takeIfMeaningful()
+        ?: catalogAttr?.artistName.takeIfMeaningful()
+        ?: attr.artistName.trim().ifBlank { "Unknown Artist" }
+    val resolvedArtwork = attr.artwork.url.takeIf { it.isNotBlank() }
+        ?: catalogAttr?.artwork?.url?.takeIf { it.isNotBlank() }
     return Album(
         id = id,
-        title = attr.name.trim(),
-        artist = attr.artistName.trim().ifBlank { "Unknown Artist" },
-        artworkUrl = attr.artwork.url.takeIf { it.isNotBlank() },
-        trackCount = attr.trackCount,
-        releaseDate = attr.releaseDate,
-        genre = attr.genreNames.firstOrNull().orEmpty(),
+        title = resolvedTitle,
+        artist = resolvedArtist,
+        artworkUrl = resolvedArtwork,
+        trackCount = attr.trackCount.takeIf { it > 0 } ?: (catalogAttr?.trackCount ?: 0),
+        releaseDate = attr.releaseDate.ifBlank { catalogAttr?.releaseDate.orEmpty() },
+        genre = attr.genreNames.firstOrNull() ?: catalogAttr?.genreNames?.firstOrNull().orEmpty(),
         storefront = storefront,
         isLibrary = forceLibrary || type.startsWith("library-"),
-        isSingle = attr.isSingle == true,
+        isSingle = attr.isSingle ?: (catalogAttr?.isSingle == true),
         dateAdded = attr.dateAdded.ifBlank { attr.lastModifiedDate },
         addedOrder = addedOrder,
     )
