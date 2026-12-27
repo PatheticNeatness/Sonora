@@ -163,6 +163,24 @@ class DownloadRepository(
         }
     }
 
+    /** Removes all offline downloads (audio + lyrics) matching [tracks]. Returns how many were removed. */
+    fun removeAll(tracks: List<Track>): Int {
+        val keys = tracks.map { it.stableKey }.filter { it.isNotBlank() }.toSet()
+        if (keys.isEmpty()) return 0
+        val toRemove = _downloads.value.filter { it.track.stableKey in keys }
+        if (toRemove.isEmpty()) return 0
+        scope.launch {
+            for (entry in toRemove) {
+                File(offlineRoot, entry.dirName).deleteRecursively()
+            }
+            synchronized(lock) {
+                _downloads.value = _downloads.value.filterNot { it.track.stableKey in keys }
+                persistLocked()
+            }
+        }
+        return toRemove.size
+    }
+
     fun totalDownloadedBytes(): Long = _downloads.value.sumOf { it.bytes }
 
     private suspend fun process(track: Track) {

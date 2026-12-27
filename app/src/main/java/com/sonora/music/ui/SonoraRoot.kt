@@ -13,8 +13,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -217,6 +221,7 @@ fun SonoraRoot() {
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var route by remember { mutableStateOf<Route>(Route.Tabs) }
+    var showSettings by remember { mutableStateOf(false) }
     var showLogin by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var dismissedUpdateTag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -225,7 +230,9 @@ fun SonoraRoot() {
     var libraryRevision by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
-        container.updater.checkForUpdates(manual = false)
+        if (container.prefs.settings.value.checkUpdatesOnStartup) {
+            container.updater.checkForUpdates(manual = false)
+        }
     }
 
     // The floating bottom chrome hides as soon as a tab's list scrolls and slides right back
@@ -283,21 +290,21 @@ fun SonoraRoot() {
         val nowPlayingOpen = showNowPlaying && playbackState.nowPlaying != null
         BackHandler(enabled = showLogin) { showLogin = false }
         BackHandler(enabled = nowPlayingOpen && !showLogin) { showNowPlaying = false }
-        BackHandler(enabled = route != Route.Tabs && !nowPlayingOpen && !showLogin) { route = Route.Tabs }
+        BackHandler(enabled = showSettings && !nowPlayingOpen && !showLogin) { showSettings = false }
+        BackHandler(enabled = route != Route.Tabs && !showSettings && !nowPlayingOpen && !showLogin) { route = Route.Tabs }
 
-        // Layer tabs, detail, Now Playing and sign-in instead of replacing them, so the
-        // Home/Search scroll position, search results and loaded detail pages survive a trip
-        // into Now Playing or back from a detail page.
+        // Layer tabs, detail, Settings, Now Playing and sign-in instead of replacing them, so the
+        // Home/Search scroll position, search results and loaded detail pages survive navigation.
         Box(modifier = Modifier.fillMaxSize().nestedScroll(chromeScrollConnection)) {
-            val tabsCovered = route != Route.Tabs || nowPlayingOpen || showLogin
+            val tabsCovered = route != Route.Tabs || showSettings || nowPlayingOpen || showLogin
             ScreenLayer(covered = tabsCovered) {
                 val tabs = listOf(
                     TabSpec("Home", Icons.Rounded.Home),
                     TabSpec("Search", Icons.Rounded.Search),
                     TabSpec("Library", Icons.Rounded.LibraryMusic),
                     TabSpec("Downloads", Icons.Rounded.Download),
-                    TabSpec("Settings", Icons.Rounded.Settings),
                 )
+                val safeTab = tab.coerceIn(0, tabs.lastIndex)
                 val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val bottomOverlayClearance = navBarBottom + if (playbackState.nowPlaying != null) 172.dp else 96.dp
                 Surface(
@@ -306,7 +313,7 @@ fun SonoraRoot() {
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         CompositionLocalProvider(LocalBottomOverlayPadding provides bottomOverlayClearance) {
-                            when (tab) {
+                            when (safeTab) {
                                 0 -> HomeScreen(
                                     repo = container.repo,
                                     playback = container.playback,
@@ -314,6 +321,7 @@ fun SonoraRoot() {
                                     session = session,
                                     storefront = activeStorefront,
                                     onSignIn = { showLogin = true },
+                                    onOpenSettings = { showSettings = true },
                                     onOpenPlaylist = { route = Route.PlaylistRoute(it) },
                                     onOpenAlbum = { route = Route.AlbumRoute(it) },
                                     onOpenArtist = { route = Route.ArtistRoute(it.id, it.name) },
@@ -332,6 +340,7 @@ fun SonoraRoot() {
                                     repo = container.repo,
                                     playback = container.playback,
                                     downloads = container.downloads,
+                                    prefs = container.prefs,
                                     session = session,
                                     storefront = activeStorefront,
                                     revision = libraryRevision,
@@ -341,19 +350,12 @@ fun SonoraRoot() {
                                     onOpenPlaylist = { route = Route.PlaylistRoute(it) },
                                     onOpenAlbum = { route = Route.AlbumRoute(it) },
                                 )
-                                3 -> DownloadsScreen(
+                                else -> DownloadsScreen(
                                     downloads = container.downloads,
                                     playback = container.playback,
                                     session = session,
                                     focusTrackKey = downloadsFocusTrackKey,
                                     onFocusHandled = { downloadsFocusTrackKey = null },
-                                    onSignIn = { showLogin = true },
-                                )
-                                else -> SettingsScreen(
-                                    prefs = container.prefs,
-                                    sessionStore = container.sessionStore,
-                                    repo = container.repo,
-                                    updater = container.updater,
                                     onSignIn = { showLogin = true },
                                 )
                             }
@@ -385,7 +387,7 @@ fun SonoraRoot() {
                                 )
                                 SonoraPillNav(
                                     tabs = tabs,
-                                    selectedIndex = tab,
+                                    selectedIndex = safeTab,
                                     onSelect = { tab = it },
                                 )
                             }
@@ -394,7 +396,7 @@ fun SonoraRoot() {
                 }
             }
 
-            val detailCovered = nowPlayingOpen || showLogin
+            val detailCovered = showSettings || nowPlayingOpen || showLogin
             when (val current = route) {
                 Route.Tabs -> Unit
                 is Route.PlaylistRoute -> ScreenLayer(covered = detailCovered) {
@@ -403,6 +405,7 @@ fun SonoraRoot() {
                         repo = container.repo,
                         playback = container.playback,
                         downloads = container.downloads,
+                        prefs = container.prefs,
                         signedIn = session != null,
                         focusTrackKey = current.focusTrackKey,
                         onRequireSignIn = { showLogin = true },
@@ -417,6 +420,7 @@ fun SonoraRoot() {
                         repo = container.repo,
                         playback = container.playback,
                         downloads = container.downloads,
+                        prefs = container.prefs,
                         signedIn = session != null,
                         focusTrackKey = current.focusTrackKey,
                         onRequireSignIn = { showLogin = true },
@@ -447,6 +451,27 @@ fun SonoraRoot() {
                         onOpenNowPlaying = { showNowPlaying = true },
                         onOpenPlaylist = { route = Route.PlaylistRoute(it) },
                         onOpenAlbum = { route = Route.AlbumRoute(it) },
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showSettings,
+                enter = slideInHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 4 } +
+                    scaleIn(MaterialTheme.motionScheme.defaultSpatialSpec(), initialScale = 0.94f) +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = slideOutHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 4 } +
+                    scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.94f) +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+                ScreenLayer(covered = nowPlayingOpen || showLogin) {
+                    SettingsScreen(
+                        prefs = container.prefs,
+                        sessionStore = container.sessionStore,
+                        repo = container.repo,
+                        updater = container.updater,
+                        onBack = { showSettings = false },
+                        onSignIn = { showLogin = true },
                     )
                 }
             }

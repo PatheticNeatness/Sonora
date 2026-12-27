@@ -76,6 +76,56 @@ data class AppleSession(
     val savedAt: Long = System.currentTimeMillis(),
 )
 
+enum class SongSortOption(val label: String) {
+    DEFAULT("Default Order"),
+    TITLE_ASC("Title (A–Z)"),
+    TITLE_DESC("Title (Z–A)"),
+    ARTIST_ASC("Artist (A–Z)"),
+    ALBUM_ASC("Album (A–Z)"),
+    DURATION_ASC("Shortest First"),
+    DURATION_DESC("Longest First"),
+}
+
+enum class PlaylistSortOption(val label: String) {
+    RECENTLY_ADDED("Recently Added"),
+    TITLE_ASC("Title (A–Z)"),
+    TITLE_DESC("Title (Z–A)"),
+    TRACK_COUNT_DESC("Most Tracks"),
+}
+
+enum class AlbumSortOption(val label: String) {
+    RECENTLY_ADDED("Recently Added"),
+    TITLE_ASC("Title (A–Z)"),
+    ARTIST_ASC("Artist (A–Z)"),
+    RELEASE_DATE_DESC("Newest Release"),
+    RELEASE_DATE_ASC("Oldest Release"),
+}
+
+fun List<Track>.sortedByOption(option: SongSortOption): List<Track> = when (option) {
+    SongSortOption.DEFAULT -> this
+    SongSortOption.TITLE_ASC -> sortedBy { it.title.lowercase() }
+    SongSortOption.TITLE_DESC -> sortedByDescending { it.title.lowercase() }
+    SongSortOption.ARTIST_ASC -> sortedWith(compareBy<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
+    SongSortOption.ALBUM_ASC -> sortedWith(compareBy<Track> { it.album.lowercase() }.thenBy { it.trackNumber }.thenBy { it.title.lowercase() })
+    SongSortOption.DURATION_ASC -> sortedBy { if (it.durationMs > 0L) it.durationMs else Long.MAX_VALUE }
+    SongSortOption.DURATION_DESC -> sortedByDescending { it.durationMs }
+}
+
+fun List<Playlist>.sortedByOption(option: PlaylistSortOption): List<Playlist> = when (option) {
+    PlaylistSortOption.RECENTLY_ADDED -> this
+    PlaylistSortOption.TITLE_ASC -> sortedBy { it.title.lowercase() }
+    PlaylistSortOption.TITLE_DESC -> sortedByDescending { it.title.lowercase() }
+    PlaylistSortOption.TRACK_COUNT_DESC -> sortedWith(compareByDescending<Playlist> { it.trackCount }.thenBy { it.title.lowercase() })
+}
+
+fun List<Album>.sortedByOption(option: AlbumSortOption): List<Album> = when (option) {
+    AlbumSortOption.RECENTLY_ADDED -> this
+    AlbumSortOption.TITLE_ASC -> sortedBy { it.title.lowercase() }
+    AlbumSortOption.ARTIST_ASC -> sortedWith(compareBy<Album> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
+    AlbumSortOption.RELEASE_DATE_DESC -> sortedByDescending { it.releaseDate }
+    AlbumSortOption.RELEASE_DATE_ASC -> sortedBy { it.releaseDate.ifBlank { "9999" } }
+}
+
 @Serializable
 enum class AudioQuality(
     val label: String,

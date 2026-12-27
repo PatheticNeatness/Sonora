@@ -20,12 +20,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,6 +72,7 @@ fun HomeScreen(
     session: AppleSession?,
     storefront: String,
     onSignIn: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
     onOpenArtist: (Artist) -> Unit,
@@ -78,6 +84,7 @@ fun HomeScreen(
     var syncing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var showMenu by remember { mutableStateOf(false) }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val active by downloads.active.collectAsStateWithLifecycle()
     val playbackState by playback.state.collectAsStateWithLifecycle()
@@ -123,6 +130,31 @@ fun HomeScreen(
                         onSync = { if (!syncing) refreshTick++ },
                         contentDescription = "Sync charts",
                     )
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Settings") },
+                                leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onOpenSettings()
+                                },
+                            )
+                            if (!signedIn) {
+                                DropdownMenuItem(
+                                    text = { Text("Sign in with Apple ID") },
+                                    leadingIcon = { Icon(Icons.Rounded.AccountCircle, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onSignIn()
+                                    },
+                                )
+                            }
+                        }
+                    }
                 },
             )
         },

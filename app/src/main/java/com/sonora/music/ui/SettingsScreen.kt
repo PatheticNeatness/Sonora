@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -44,6 +47,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -91,6 +95,7 @@ fun SettingsScreen(
     sessionStore: SessionStore,
     repo: MusicRepository,
     updater: UpdateChecker,
+    onBack: () -> Unit = {},
     onSignIn: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -98,7 +103,7 @@ fun SettingsScreen(
     val session by sessionStore.session.collectAsStateWithLifecycle()
     val updateState by updater.state.collectAsStateWithLifecycle()
     val alacSupported = remember { AppleHlsResolver.hasDeviceAlacDecoder() }
-    val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val activeStorefront = settings.preferredStorefront.takeIf { it.isNotBlank() }
         ?: session?.storefront?.takeIf { it.isNotBlank() }
         ?: "us"
@@ -180,11 +185,20 @@ fun SettingsScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = { TopAppBar(title = { Text("Settings", fontWeight = FontWeight.SemiBold) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+            )
+        },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomOverlayPadding + 16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = navBottom + 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // ── Account ──────────────────────────────────────────────
@@ -442,6 +456,13 @@ fun SettingsScreen(
                             )
                         }
                     }
+
+                    SettingsSwitchRow(
+                        title = "Check for updates on startup",
+                        subtitle = "Automatically check GitHub Releases when Sonora opens",
+                        checked = settings.checkUpdatesOnStartup,
+                        onCheckedChange = { prefs.setCheckUpdatesOnStartup(it) },
+                    )
 
                     when (val state = updateState) {
                         UpdateState.Idle -> {

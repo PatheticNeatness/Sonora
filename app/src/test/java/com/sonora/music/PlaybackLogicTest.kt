@@ -7,10 +7,16 @@ import com.sonora.music.api.ApplePlayParams
 import com.sonora.music.api.ApplePreview
 import com.sonora.music.api.AppleResource
 import com.sonora.music.auth.AppleAuthManager
+import com.sonora.music.core.Album
+import com.sonora.music.core.AlbumSortOption
 import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.AudioQualityInfo
+import com.sonora.music.core.Playlist
+import com.sonora.music.core.PlaylistSortOption
+import com.sonora.music.core.SongSortOption
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
+import com.sonora.music.core.sortedByOption
 import com.sonora.music.data.LibraryData
 import com.sonora.music.data.MusicDiskCache
 import com.sonora.music.data.toTrack
@@ -441,6 +447,35 @@ class PlaybackLogicTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun appleMusicSortOptionsOrderSongsPlaylistsAndAlbums() {
+        val tracks = listOf(
+            Track(id = "1", title = "Zebra", artist = "Beta", album = "Second", durationMs = 240_000),
+            Track(id = "2", title = "Alpha", artist = "Gamma", album = "First", durationMs = 120_000),
+            Track(id = "3", title = "Middle", artist = "Alpha", album = "Third", durationMs = 180_000),
+        )
+        assertEquals(listOf("2", "3", "1"), tracks.sortedByOption(SongSortOption.TITLE_ASC).map { it.id })
+        assertEquals(listOf("1", "3", "2"), tracks.sortedByOption(SongSortOption.TITLE_DESC).map { it.id })
+        assertEquals(listOf("3", "1", "2"), tracks.sortedByOption(SongSortOption.ARTIST_ASC).map { it.id })
+        assertEquals(listOf("2", "1", "3"), tracks.sortedByOption(SongSortOption.ALBUM_ASC).map { it.id })
+        assertEquals(listOf("2", "3", "1"), tracks.sortedByOption(SongSortOption.DURATION_ASC).map { it.id })
+        assertEquals(listOf("1", "3", "2"), tracks.sortedByOption(SongSortOption.DURATION_DESC).map { it.id })
+
+        val playlists = listOf(
+            Playlist(id = "a", title = "Workout", trackCount = 10),
+            Playlist(id = "b", title = "Chill", trackCount = 45),
+        )
+        assertEquals(listOf("b", "a"), playlists.sortedByOption(PlaylistSortOption.TITLE_ASC).map { it.id })
+        assertEquals(listOf("b", "a"), playlists.sortedByOption(PlaylistSortOption.TRACK_COUNT_DESC).map { it.id })
+
+        val albums = listOf(
+            Album(id = "x", title = "Old", artist = "B", releaseDate = "2018-05-01"),
+            Album(id = "y", title = "New", artist = "A", releaseDate = "2025-11-12"),
+        )
+        assertEquals(listOf("y", "x"), albums.sortedByOption(AlbumSortOption.RELEASE_DATE_DESC).map { it.id })
+        assertEquals(listOf("y", "x"), albums.sortedByOption(AlbumSortOption.ARTIST_ASC).map { it.id })
     }
 
     private fun hex(value: String): ByteArray =

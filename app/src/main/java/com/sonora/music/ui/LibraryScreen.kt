@@ -18,8 +18,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -61,8 +63,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.Album
+import com.sonora.music.core.AlbumSortOption
+import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AppleSession
 import com.sonora.music.core.Playlist
+import com.sonora.music.core.PlaylistSortOption
+import com.sonora.music.core.SongSortOption
+import com.sonora.music.core.sortedByOption
 import com.sonora.music.data.LibraryData
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.download.DownloadRepository
@@ -77,6 +84,7 @@ fun LibraryScreen(
     repo: MusicRepository,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
+    prefs: AppPrefs,
     session: AppleSession?,
     storefront: String,
     revision: Int = 0,
@@ -88,6 +96,7 @@ fun LibraryScreen(
 ) {
     val token = session?.mediaUserToken
     val scope = rememberCoroutineScope()
+    val settings by prefs.settings.collectAsStateWithLifecycle()
     val cached = remember(token) { if (token != null) repo.peekLibrary() else null }
     var data by remember(token) { mutableStateOf(cached) }
     var loading by remember(token) { mutableStateOf(token != null && cached == null) }
@@ -96,6 +105,7 @@ fun LibraryScreen(
     var syncError by remember(token) { mutableStateOf<String?>(null) }
     var refreshTick by remember(token) { mutableIntStateOf(0) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var showSortMenu by remember { mutableStateOf(false) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var editingPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var deletingPlaylist by remember { mutableStateOf<Playlist?>(null) }
@@ -122,9 +132,9 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(pendingFocusTrackKey, selectedTab, data?.songs?.size) {
+    LaunchedEffect(pendingFocusTrackKey, selectedTab, data?.songs?.size, settings.librarySongSort) {
         val key = pendingFocusTrackKey ?: return@LaunchedEffect
-        val songs = data?.songs ?: return@LaunchedEffect
+        val songs = data?.songs?.sortedByOption(settings.librarySongSort) ?: return@LaunchedEffect
         if (selectedTab != 1) return@LaunchedEffect
         val idx = songs.indexOfFirst { it.stableKey == key }
         if (idx >= 0) {
@@ -267,6 +277,69 @@ fun LibraryScreen(
                 },
                 actions = {
                     if (session != null) {
+                        Box {
+                            IconButton(onClick = { showSortMenu = true }) {
+                                Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort")
+                            }
+                            DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                                when (selectedTab) {
+                                    0 -> PlaylistSortOption.entries.forEach { option ->
+                                        val activeSort = settings.libraryPlaylistSort == option
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    option.label,
+                                                    fontWeight = if (activeSort) FontWeight.SemiBold else FontWeight.Normal,
+                                                )
+                                            },
+                                            trailingIcon = if (activeSort) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = "Selected") }
+                                            } else null,
+                                            onClick = {
+                                                showSortMenu = false
+                                                prefs.setLibraryPlaylistSort(option)
+                                            },
+                                        )
+                                    }
+                                    1 -> SongSortOption.entries.forEach { option ->
+                                        val activeSort = settings.librarySongSort == option
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (option == SongSortOption.DEFAULT) "Recently Added" else option.label,
+                                                    fontWeight = if (activeSort) FontWeight.SemiBold else FontWeight.Normal,
+                                                )
+                                            },
+                                            trailingIcon = if (activeSort) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = "Selected") }
+                                            } else null,
+                                            onClick = {
+                                                showSortMenu = false
+                                                prefs.setLibrarySongSort(option)
+                                            },
+                                        )
+                                    }
+                                    else -> AlbumSortOption.entries.forEach { option ->
+                                        val activeSort = settings.libraryAlbumSort == option
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    option.label,
+                                                    fontWeight = if (activeSort) FontWeight.SemiBold else FontWeight.Normal,
+                                                )
+                                            },
+                                            trailingIcon = if (activeSort) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = "Selected") }
+                                            } else null,
+                                            onClick = {
+                                                showSortMenu = false
+                                                prefs.setLibraryAlbumSort(option)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         IconButton(onClick = { showCreatePlaylist = true }) {
                             Icon(Icons.Rounded.Add, contentDescription = "New playlist")
                         }
@@ -336,7 +409,11 @@ fun LibraryScreen(
                 library == null -> Unit
                 else -> keyedLibraryContent(
                     tab = selectedTab,
-                    data = library,
+                    data = library.copy(
+                        playlists = library.playlists.sortedByOption(settings.libraryPlaylistSort),
+                        songs = library.songs.sortedByOption(settings.librarySongSort),
+                        albums = library.albums.sortedByOption(settings.libraryAlbumSort),
+                    ),
                     playback = playback,
                     downloads = downloads,
                     playbackState = playbackState,

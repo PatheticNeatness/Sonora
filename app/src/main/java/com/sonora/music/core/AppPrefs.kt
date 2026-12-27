@@ -18,6 +18,11 @@ data class AppSettings(
     val nowPlayingArtworkBackground: Boolean = true,
     val nowPlayingAnimateBackground: Boolean = true,
     val appIcon: AppIconOption = AppIconOption.DEFAULT,
+    val checkUpdatesOnStartup: Boolean = true,
+    val librarySongSort: SongSortOption = SongSortOption.DEFAULT,
+    val playlistTrackSort: SongSortOption = SongSortOption.DEFAULT,
+    val libraryPlaylistSort: PlaylistSortOption = PlaylistSortOption.RECENTLY_ADDED,
+    val libraryAlbumSort: AlbumSortOption = AlbumSortOption.RECENTLY_ADDED,
 )
 
 class AppPrefs(context: Context) {
@@ -47,8 +52,16 @@ class AppPrefs(context: Context) {
             appIcon = prefs.getString(KEY_APP_ICON, null)
                 ?.let { runCatching { AppIconOption.valueOf(it) }.getOrNull() }
                 ?: AppIconOption.DEFAULT,
+            checkUpdatesOnStartup = prefs.getBoolean(KEY_CHECK_UPDATES_STARTUP, true),
+            librarySongSort = readEnum(KEY_LIBRARY_SONG_SORT, SongSortOption.DEFAULT),
+            playlistTrackSort = readEnum(KEY_PLAYLIST_TRACK_SORT, SongSortOption.DEFAULT),
+            libraryPlaylistSort = readEnum(KEY_LIBRARY_PLAYLIST_SORT, PlaylistSortOption.RECENTLY_ADDED),
+            libraryAlbumSort = readEnum(KEY_LIBRARY_ALBUM_SORT, AlbumSortOption.RECENTLY_ADDED),
         )
     }
+
+    private inline fun <reified T : Enum<T>> readEnum(key: String, fallback: T): T =
+        prefs.getString(key, null)?.let { runCatching { enumValueOf<T>(it) }.getOrNull() } ?: fallback
 
     private fun readQuality(key: String, fallback: AudioQuality): AudioQuality =
         prefs.getString(key, null)?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() } ?: fallback
@@ -106,7 +119,35 @@ class AppPrefs(context: Context) {
     fun setAppIcon(option: AppIconOption) {
         prefs.edit().putString(KEY_APP_ICON, option.name).apply()
         _settings.value = _settings.value.copy(appIcon = option)
-        runCatching { AppIconManager.apply(appContext, option) }
+        try {
+            AppIconManager.apply(appContext, option)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun setCheckUpdatesOnStartup(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CHECK_UPDATES_STARTUP, enabled).apply()
+        _settings.value = _settings.value.copy(checkUpdatesOnStartup = enabled)
+    }
+
+    fun setLibrarySongSort(option: SongSortOption) {
+        prefs.edit().putString(KEY_LIBRARY_SONG_SORT, option.name).apply()
+        _settings.value = _settings.value.copy(librarySongSort = option)
+    }
+
+    fun setPlaylistTrackSort(option: SongSortOption) {
+        prefs.edit().putString(KEY_PLAYLIST_TRACK_SORT, option.name).apply()
+        _settings.value = _settings.value.copy(playlistTrackSort = option)
+    }
+
+    fun setLibraryPlaylistSort(option: PlaylistSortOption) {
+        prefs.edit().putString(KEY_LIBRARY_PLAYLIST_SORT, option.name).apply()
+        _settings.value = _settings.value.copy(libraryPlaylistSort = option)
+    }
+
+    fun setLibraryAlbumSort(option: AlbumSortOption) {
+        prefs.edit().putString(KEY_LIBRARY_ALBUM_SORT, option.name).apply()
+        _settings.value = _settings.value.copy(libraryAlbumSort = option)
     }
 
     fun addRecentSearch(query: String) {
@@ -138,6 +179,11 @@ class AppPrefs(context: Context) {
         const val KEY_NP_ARTWORK_BG = "np_artwork_bg"
         const val KEY_NP_ANIMATE_BG = "np_animate_bg"
         const val KEY_APP_ICON = "app_icon"
+        const val KEY_CHECK_UPDATES_STARTUP = "check_updates_on_startup"
+        const val KEY_LIBRARY_SONG_SORT = "library_song_sort"
+        const val KEY_PLAYLIST_TRACK_SORT = "playlist_track_sort"
+        const val KEY_LIBRARY_PLAYLIST_SORT = "library_playlist_sort"
+        const val KEY_LIBRARY_ALBUM_SORT = "library_album_sort"
         const val KEY_RECENT_SEARCHES = "recent_searches"
     }
 }
