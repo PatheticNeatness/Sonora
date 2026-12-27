@@ -58,6 +58,8 @@ import com.sonora.music.download.DownloadRepository
 import com.sonora.music.download.DownloadStatus
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,10 +73,19 @@ fun DownloadsScreen(
 ) {
     val saved by downloads.downloads.collectAsStateWithLifecycle()
     val activeMap by downloads.active.collectAsStateWithLifecycle()
-    val playbackState by playback.state.collectAsStateWithLifecycle()
+    val activeTrackState by remember(playback) {
+        playback.state
+            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
+    )
+    val activeTrackKey = activeTrackState.first
+    val isTrackPlaying = activeTrackState.second
     val listState = rememberLazyListState()
-    val active = activeMap.values.toList()
-    val totalBytes = saved.sumOf { it.bytes }
+    val active = remember(activeMap) { activeMap.values.toList() }
+    val savedTracks = remember(saved) { saved.map { it.track } }
+    val totalBytes = remember(saved) { saved.sumOf { it.bytes } }
     var showMenu by remember { mutableStateOf(false) }
     var showRemoveAllConfirm by remember { mutableStateOf(false) }
     var artworkLookupTrack by remember { mutableStateOf<com.sonora.music.core.Track?>(null) }
@@ -198,13 +209,13 @@ fun DownloadsScreen(
             }
             if (saved.isNotEmpty()) {
                 item { SectionHeader(title = strings.savedOnDevice) }
-                itemsIndexed(saved, key = { _, entry -> "saved-${entry.track.stableKey}" }) { index, entry ->
-                    val isCurrent = playbackState.nowPlaying?.track?.stableKey == entry.track.stableKey
+                itemsIndexed(saved, key = { index, entry -> "saved-${entry.track.stableKey}-$index" }) { index, entry ->
+                    val isCurrent = activeTrackKey == entry.track.stableKey
                     var rowMenuOpen by remember { mutableStateOf(false) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { playback.playQueue(saved.map { it.track }, index, origin = PlaybackOrigin.DownloadsOrigin) }
+                            .clickable { playback.playQueue(savedTracks, index, origin = PlaybackOrigin.DownloadsOrigin) }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -213,6 +224,7 @@ fun DownloadsScreen(
                             url = entry.displayArtworkUrl,
                             contentDescription = null,
                             modifier = Modifier.size(56.dp),
+                            sizePx = 200,
                             shape = RoundedCornerShape(14.dp),
                             iconSize = 22.dp,
                         )
@@ -260,34 +272,36 @@ fun DownloadsScreen(
                             }
                         }
                         if (isCurrent) {
-                            TrackPlayingIndicator(isPlaying = playbackState.isPlaying)
+                            TrackPlayingIndicator(isPlaying = isTrackPlaying)
                         }
                         if (entry.kind == OfflineKind.PREVIEW) {
                             IconButton(onClick = { downloads.enqueue(entry.track) }) {
                                 Icon(Icons.Rounded.Download, contentDescription = strings.download)
                             }
                         }
-                        IconButton(onClick = { playback.playQueue(saved.map { it.track }, index, origin = PlaybackOrigin.DownloadsOrigin) }) {
+                        IconButton(onClick = { playback.playQueue(savedTracks, index, origin = PlaybackOrigin.DownloadsOrigin) }) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = strings.play)
                         }
                         Box {
                             IconButton(onClick = { rowMenuOpen = true }) {
                                 Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
                             }
-                            DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
-                                ArtworkLookupMenuItem(
-                                    onClick = {
-                                        rowMenuOpen = false
-                                        artworkLookupTrack = entry.track
-                                    },
-                                )
-                                RemoveDownloadMenuItem(
-                                    text = strings.removeDownload,
-                                    onClick = {
-                                        rowMenuOpen = false
-                                        downloads.remove(entry.track.stableKey)
-                                    },
-                                )
+                            if (rowMenuOpen) {
+                                DropdownMenu(expanded = true, onDismissRequest = { rowMenuOpen = false }) {
+                                    ArtworkLookupMenuItem(
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            artworkLookupTrack = entry.track
+                                        },
+                                    )
+                                    RemoveDownloadMenuItem(
+                                        text = strings.removeDownload,
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            downloads.remove(entry.track.stableKey)
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -321,6 +335,7 @@ private fun DownloadActiveCard(
                     url = item.track.artworkUrl,
                     contentDescription = null,
                     modifier = Modifier.size(44.dp),
+                    sizePx = 200,
                     shape = RoundedCornerShape(12.dp),
                     iconSize = 20.dp,
                 )

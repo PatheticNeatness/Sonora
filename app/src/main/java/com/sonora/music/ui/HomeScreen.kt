@@ -404,7 +404,7 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(home.topAlbums, key = { "album-${it.id}" }) { album ->
+                                itemsIndexed(home.topAlbums, key = { index, album -> "album-${album.id}-$index" }) { _, album ->
                                     AlbumCard(album = album, onClick = { onOpenAlbum(album) })
                                 }
                             }
@@ -417,7 +417,7 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(home.topPlaylists, key = { "playlist-${it.id}" }) { playlist ->
+                                itemsIndexed(home.topPlaylists, key = { index, playlist -> "playlist-${playlist.id}-$index" }) { _, playlist ->
                                     PlaylistCard(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
                                 }
                             }
@@ -457,7 +457,7 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(home.libraryPlaylists, key = { "lib-${it.id}" }) { playlist ->
+                                itemsIndexed(home.libraryPlaylists, key = { index, playlist -> "lib-${playlist.id}-$index" }) { _, playlist ->
                                     PlaylistCard(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
                                 }
                             }

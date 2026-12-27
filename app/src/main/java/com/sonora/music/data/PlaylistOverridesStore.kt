@@ -63,12 +63,22 @@ class PlaylistOverridesStore(context: Context) {
 
         coversDir.mkdirs()
         val file = File(coversDir, "${safeName(playlistId)}.jpg")
+        val tmp = File(coversDir, "${safeName(playlistId)}.jpg.tmp")
         val ok = runCatching {
-            FileOutputStream(file).use { out ->
-                square.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            FileOutputStream(tmp).use { out ->
+                if (!square.compress(Bitmap.CompressFormat.JPEG, 88, out)) {
+                    throw java.io.IOException("Failed to compress playlist cover")
+                }
+            }
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
             }
             true
-        }.getOrDefault(false)
+        }.getOrElse {
+            tmp.delete()
+            false
+        }
         square.recycle()
         if (!ok) return@withContext null
 

@@ -297,7 +297,7 @@ private fun SearchResults(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(data.albums, key = { "album-${it.id}" }) { album ->
+                    itemsIndexed(data.albums, key = { index, album -> "album-${album.id}-$index" }) { _, album ->
                         AlbumCard(album = album, onClick = { onOpenAlbum(album) })
                     }
                 }
@@ -310,7 +310,7 @@ private fun SearchResults(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(data.playlists, key = { "playlist-${it.id}" }) { playlist ->
+                    itemsIndexed(data.playlists, key = { index, playlist -> "playlist-${playlist.id}-$index" }) { _, playlist ->
                         PlaylistCard(playlist = playlist, onClick = { onOpenPlaylist(playlist) })
                     }
                 }
@@ -318,7 +318,7 @@ private fun SearchResults(
         }
         if (data.artists.isNotEmpty()) {
             item { SectionHeader(title = strings.artists) }
-            items(data.artists, key = { "artist-${it.id}" }) { artist ->
+            itemsIndexed(data.artists, key = { index, artist -> "artist-${artist.id}-$index" }) { _, artist ->
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { onOpenArtist(artist) }.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -328,6 +328,7 @@ private fun SearchResults(
                         url = artist.artworkUrl,
                         contentDescription = artist.name,
                         modifier = Modifier.size(52.dp),
+                        sizePx = 200,
                         shape = CircleShape,
                         icon = Icons.Rounded.Person,
                         iconSize = 24.dp,

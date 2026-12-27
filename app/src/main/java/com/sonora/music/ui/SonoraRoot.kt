@@ -88,11 +88,15 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
 import com.sonora.music.SonoraApp
 import com.sonora.music.core.Album
 import com.sonora.music.core.Artist
 import com.sonora.music.core.Playlist
+import com.sonora.music.core.artworkAt
 import com.sonora.music.core.formatBytes
+import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
 import com.sonora.music.update.UpdateState
@@ -228,12 +232,35 @@ fun SonoraRoot() {
     val container = remember { (context.applicationContext as SonoraApp).container }
     val settings by container.prefs.settings.collectAsStateWithLifecycle()
     val session by container.sessionStore.session.collectAsStateWithLifecycle()
-    val hasNowPlaying by remember(container.playback) {
+    val nowPlayingArtworkKey by remember(container.playback) {
         container.playback.state
-            .map { it.nowPlaying != null }
+            .map { it.nowPlaying?.track?.stableKey to it.nowPlaying?.track?.artworkUrl }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = container.playback.state.value.nowPlaying != null)
+    }.collectAsStateWithLifecycle(
+        initialValue = container.playback.state.value.nowPlaying?.track?.stableKey to
+            container.playback.state.value.nowPlaying?.track?.artworkUrl,
+    )
+    val hasNowPlaying = nowPlayingArtworkKey.first != null
     val updateState by container.updater.state.collectAsStateWithLifecycle()
+
+    // As soon as a song starts playing, prefetch its high-resolution 1200x1200 artwork into
+    // Coil's persistent filesDir/image_cache so the fullscreen player displays crisp artwork
+    // immediately and keeps it cached.
+    LaunchedEffect(nowPlayingArtworkKey) {
+        val (trackKey, remoteUrl) = nowPlayingArtworkKey
+        if (trackKey == null) return@LaunchedEffect
+        val offlineEntry = container.downloads.downloads.value.firstOrNull { it.track.stableKey == trackKey }
+        val preferredUrl = offlineEntry?.displayArtworkUrl ?: remoteUrl
+        val hiResUrl = artworkAt(preferredUrl, DownloadRepository.OFFLINE_ARTWORK_SIZE) ?: return@LaunchedEffect
+        if (hiResUrl.startsWith("file:", ignoreCase = true) || hiResUrl.startsWith("content:", ignoreCase = true)) {
+            return@LaunchedEffect
+        }
+        val request = ImageRequest.Builder(context)
+            .data(hiResUrl)
+            .size(DownloadRepository.OFFLINE_ARTWORK_SIZE, DownloadRepository.OFFLINE_ARTWORK_SIZE)
+            .build()
+        SingletonImageLoader.get(context).enqueue(request)
+    }
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var route by remember { mutableStateOf<Route>(Route.Tabs) }

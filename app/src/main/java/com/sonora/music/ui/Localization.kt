@@ -12,7 +12,7 @@ import com.sonora.music.core.ThemeMode
 import java.util.Locale
 
 @Immutable
-data class SonoraStrings(
+class SonoraStrings(
     val languageCode: String,
     // Navigation & common actions
     val tabHome: String,
@@ -527,11 +527,262 @@ data class SonoraStrings(
     }
 
     fun trackCountText(count: Int): String = when (languageCode) {
-        "ru" -> "$count трек."
-        "fr" -> "$count titres"
+        "ru" -> {
+            val mod100 = kotlin.math.abs(count) % 100
+            val mod10 = mod100 % 10
+            val word = when {
+                mod100 in 11..14 -> "треков"
+                mod10 == 1 -> "трек"
+                mod10 in 2..4 -> "трека"
+                else -> "треков"
+            }
+            "$count $word"
+        }
+        "fr" -> if (count == 1) "1 titre" else "$count titres"
         "ko" -> "${count}곡"
-        else -> "$count $tracksWord"
+        else -> if (count == 1) "1 track" else "$count $tracksWord"
     }
+
+    val playlistSearchPlaceholder: String
+        get() = when (languageCode) {
+            "ru" -> "Найти трек, альбом или исполнителя"
+            "fr" -> "Rechercher un titre, album ou artiste"
+            "ko" -> "노래, 앨범 또는 아티스트 찾기"
+            else -> "Find song, album, or artist"
+        }
+
+    val noMatchingSongsTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Ничего не найдено"
+            "fr" -> "Aucun titre correspondant"
+            "ko" -> "일치하는 노래 없음"
+            else -> "No matching songs"
+        }
+
+    fun noMatchingSongsMessage(query: String): String = when (languageCode) {
+        "ru" -> "В этом плейлисте нет треков по запросу «$query»."
+        "fr" -> "Aucun titre ne correspond à « $query » dans cette playlist."
+        "ko" -> "이 플레이리스트에서 \"$query\"와 일치하는 노래가 없습니다."
+        else -> "No songs match \"$query\" in this playlist."
+    }
+
+    val noPlayableTracksTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Нет доступных треков"
+            "fr" -> "Aucun titre lisible"
+            "ko" -> "재생 가능한 트랙 없음"
+            else -> "No playable tracks"
+        }
+
+    val noPlayableTracksMessage: String
+        get() = when (languageCode) {
+            "ru" -> "В этом релизе нет треков, доступных для воспроизведения в выбранном регионе."
+            "fr" -> "Cette sortie ne contient aucun titre lisible dans cette région."
+            "ko" -> "선택한 스토어 지역에서 재생할 수 있는 트랙이 없습니다."
+            else -> "This release did not include any tracks Apple can play in this storefront."
+        }
+
+    val loadingTracksLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Загрузка треков…"
+            "fr" -> "Chargement des titres…"
+            "ko" -> "트랙 불러오는 중…"
+            else -> "Loading tracks…"
+        }
+
+    val loadingChartLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Загрузка чарта…"
+            "fr" -> "Chargement du classement…"
+            "ko" -> "차트 불러오는 중…"
+            else -> "Loading chart…"
+        }
+
+    val loadingArtistLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Загрузка исполнителя…"
+            "fr" -> "Chargement de l'artiste…"
+            "ko" -> "아티스트 불러오는 중…"
+            else -> "Loading artist…"
+        }
+
+    val chartEmptyTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Чарт пуст"
+            "fr" -> "Le classement est vide"
+            "ko" -> "차트가 비어 있습니다"
+            else -> "Chart is empty"
+        }
+
+    val chartEmptyMessage: String
+        get() = when (languageCode) {
+            "ru" -> "Apple Music не вернул треки для этого чарта в выбранном регионе."
+            "fr" -> "Apple Music n'a renvoyé aucun élément pour ce classement dans cette région."
+            "ko" -> "선택한 지역에서 이 차트에 대한 항목이 반환되지 않았습니다."
+            else -> "Apple Music returned no items for this chart in the selected storefront."
+        }
+
+    val playTopSongs: String
+        get() = when (languageCode) {
+            "ru" -> "Слушать топ треков"
+            "fr" -> "Lire les meilleurs titres"
+            "ko" -> "인기 곡 재생"
+            else -> "Play top songs"
+        }
+
+    val artistEmptyTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Пока ничего нет"
+            "fr" -> "Rien ici pour le moment"
+            "ko" -> "표시할 항목 없음"
+            else -> "Nothing here yet"
+        }
+
+    val artistEmptyMessage: String
+        get() = when (languageCode) {
+            "ru" -> "Apple Music не вернул треки или альбомы для этого исполнителя."
+            "fr" -> "Apple Music n'a renvoyé ni titres ni albums pour cet artiste."
+            "ko" -> "Apple Music에서 이 아티스트의 노래나 앨범을 반환하지 않았습니다."
+            else -> "Apple Music did not return songs or albums for this artist."
+        }
+
+    fun removePlaylistConfirmTitle(title: String): String = when (languageCode) {
+        "ru" -> "Удалить «$title»?"
+        "fr" -> "Supprimer « $title » ?"
+        "ko" -> "\"$title\" 플레이리스트를 삭제할까요?"
+        else -> "Remove \"$title\"?"
+    }
+
+    val removePlaylistConfirmMessage: String
+        get() = when (languageCode) {
+            "ru" -> "Sonora попытается удалить этот плейлист из вашей медиатеки Apple Music. Если веб-API Apple запретит удаление, он будет скрыт локально в Sonora."
+            "fr" -> "Sonora va tenter de supprimer cette playlist de votre bibliothèque Apple Music. Si l'API web d'Apple bloque la suppression, elle sera masquée localement dans Sonora."
+            "ko" -> "Apple Music 보관함에서 이 플레이리스트 삭제를 시도합니다. Apple 웹 API에서 삭제를 제한하는 경우 Sonora에서 로컬로 숨겨집니다."
+            else -> "Sonora will attempt to delete this playlist from your Apple Music library. If Apple's web API restricts deletion, it will be hidden locally in Sonora."
+        }
+
+    fun removeCollectionDownloadsConfirmText(count: Int, title: String): String = when (languageCode) {
+        "ru" -> "Удалить все загруженные треки ($count) и их офлайн-тексты из «$title»?"
+        "fr" -> "Supprimer tous les titres téléchargés ($count) et leurs paroles hors ligne de « $title » ?"
+        "ko" -> "\"$title\"에서 다운로드한 노래 ${count}곡과 오프라인 가사를 모두 삭제할까요?"
+        else -> "Remove all $count downloaded song${if (count == 1) "" else "s"} (and their offline lyrics) from \"$title\"?"
+    }
+
+    val removeLibrarySongDownloadsTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Удалить все загрузки треков?"
+            "fr" -> "Supprimer tous les titres téléchargés ?"
+            "ko" -> "모든 노래 다운로드를 삭제할까요?"
+            else -> "Remove all song downloads?"
+        }
+
+    fun removeLibrarySongDownloadsConfirmText(count: Int): String = when (languageCode) {
+        "ru" -> "Удалить все загруженные треки ($count) и их офлайн-тексты из вашей медиатеки?"
+        "fr" -> "Supprimer tous les titres téléchargés ($count) et leurs paroles hors ligne de votre bibliothèque ?"
+        "ko" -> "보관함 노래에서 다운로드한 ${count}곡과 오프라인 가사를 모두 삭제할까요?"
+        else -> "Remove all $count downloaded song${if (count == 1) "" else "s"} (and their offline lyrics) from your Library songs?"
+    }
+
+    fun downloadingProgressText(done: Int, total: Int): String = when (languageCode) {
+        "ru" -> "Загрузка $done/$total"
+        "fr" -> "Téléchargement $done/$total"
+        "ko" -> "다운로드 중 $done/$total"
+        else -> "Downloading $done/$total"
+    }
+
+    val customCoverUpdatedNotice: String
+        get() = when (languageCode) {
+            "ru" -> "Обложка обновлена"
+            "fr" -> "Pochette personnalisée mise à jour"
+            "ko" -> "사용자 지정 커버가 업데이트되었습니다"
+            else -> "Custom cover updated"
+        }
+
+    fun createdPlaylistNotice(title: String): String = when (languageCode) {
+        "ru" -> "Создан плейлист «$title»"
+        "fr" -> "Playlist « $title » créée"
+        "ko" -> "\"$title\" 플레이리스트가 생성되었습니다"
+        else -> "Created playlist \"$title\""
+    }
+
+    fun preparingPlaylistDownloadNotice(title: String): String = when (languageCode) {
+        "ru" -> "Подготовка «$title» к загрузке…"
+        "fr" -> "Préparation du téléchargement de « $title »…"
+        "ko" -> "\"$title\" 다운로드 준비 중…"
+        else -> "Preparing \"$title\" for download…"
+    }
+
+    fun queuedSongsNotice(count: Int): String = when (languageCode) {
+        "ru" -> "В очередь на загрузку добавлено: $count (с текстами)"
+        "fr" -> "$count titre${if (count == 1) "" else "s"} mis en file de téléchargement (avec paroles)"
+        "ko" -> "${count}곡(가사 포함)이 다운로드 대기열에 추가되었습니다"
+        else -> "Queued $count song${if (count == 1) "" else "s"} (with lyrics) for download"
+    }
+
+    val allSongsAlreadyDownloadedNotice: String
+        get() = when (languageCode) {
+            "ru" -> "Все треки уже загружены или загружаются"
+            "fr" -> "Tous les titres sont déjà téléchargés ou en cours"
+            "ko" -> "모든 노래가 이미 다운로드되었거나 진행 중입니다"
+            else -> "All songs are already downloaded or in progress"
+        }
+
+    fun queuedPlaylistSongsNotice(count: Int, title: String): String = when (languageCode) {
+        "ru" -> "В очередь добавлено $count из «$title»"
+        "fr" -> "$count titre${if (count == 1) "" else "s"} en attente depuis « $title »"
+        "ko" -> "\"$title\"에서 ${count}곡이 대기열에 추가되었습니다"
+        else -> "Queued $count song${if (count == 1) "" else "s"} from \"$title\""
+    }
+
+    fun noTracksInPlaylistNotice(title: String): String = when (languageCode) {
+        "ru" -> "В «$title» нет треков"
+        "fr" -> "Aucun titre dans « $title »"
+        "ko" -> "\"$title\"에 트랙이 없습니다"
+        else -> "No tracks in \"$title\""
+    }
+
+    fun allPlaylistSongsAlreadyDownloadedNotice(title: String): String = when (languageCode) {
+        "ru" -> "Все треки из «$title» уже загружены"
+        "fr" -> "Tous les titres de « $title » sont déjà téléchargés"
+        "ko" -> "\"$title\"의 모든 노래가 이미 다운로드되었습니다"
+        else -> "All songs in \"$title\" are already downloaded"
+    }
+
+    fun removedDownloadsNotice(count: Int, title: String): String = when (languageCode) {
+        "ru" -> "Удалено загрузок из «$title»: $count"
+        "fr" -> "$count téléchargement${if (count == 1) "" else "s"} supprimé${if (count == 1) "" else "s"} de « $title »"
+        "ko" -> "\"$title\"에서 다운로드 ${count}개가 삭제되었습니다"
+        else -> "Removed $count download${if (count == 1) "" else "s"} from \"$title\""
+    }
+
+    fun noDownloadedSongsInPlaylistNotice(title: String): String = when (languageCode) {
+        "ru" -> "В «$title» нет загруженных треков"
+        "fr" -> "Aucun titre téléchargé dans « $title »"
+        "ko" -> "\"$title\"에 다운로드된 노래가 없습니다"
+        else -> "No downloaded songs in \"$title\""
+    }
+
+    fun removedSongDownloadNotice(title: String): String = when (languageCode) {
+        "ru" -> "Удалена загрузка: «$title»"
+        "fr" -> "Téléchargement supprimé : « $title »"
+        "ko" -> "\"$title\" 다운로드가 삭제되었습니다"
+        else -> "Removed download for \"$title\""
+    }
+
+    fun retryingDownloadToast(reason: String): String = when (languageCode) {
+        "ru" -> if (reason.isNotBlank()) "Ошибка загрузки: $reason · Повтор…" else "Повторная попытка загрузки…"
+        "fr" -> if (reason.isNotBlank()) "Échec : $reason · Nouvelle tentative…" else "Nouvelle tentative de téléchargement…"
+        "ko" -> if (reason.isNotBlank()) "다운로드 실패: $reason · 다시 시도 중…" else "다운로드 다시 시도 중…"
+        else -> if (reason.isNotBlank()) "Download failed: $reason · Retrying…" else "Retrying download…"
+    }
+
+    val downloadingFullTrackToast: String
+        get() = when (languageCode) {
+            "ru" -> "Загрузка полного трека…"
+            "fr" -> "Téléchargement du titre complet…"
+            "ko" -> "전체 트랙 다운로드 중…"
+            else -> "Downloading full track…"
+        }
 
     fun pinToTopLabel(pinned: Boolean): String = when (languageCode) {
         "ru" -> if (pinned) "Открепить" else "Закрепить"

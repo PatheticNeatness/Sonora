@@ -315,7 +315,7 @@ private fun ReleaseScreen(
             scope.launch {
                 val saved = repo.playlistOverrides.saveCoverFromUri(pl.id, uri)
                 if (saved != null) {
-                    actionNotice = "Custom cover updated"
+                    actionNotice = strings.customCoverUpdatedNotice
                     onPlaylistMutated()
                     refreshTick++
                 }
@@ -429,12 +429,12 @@ private fun ReleaseScreen(
         val currentCover = detail?.artworkUrl ?: editablePlaylist.artworkUrl
         val hasCustomCover = overridesState.overrides[editablePlaylist.id]?.coverUri != null
         PlaylistEditorDialog(
-            title = "Edit playlist",
+            title = strings.editPlaylist,
             initialName = currentTitle,
             initialDescription = currentDesc,
             initialCoverUrl = currentCover,
             hasCustomCover = hasCustomCover,
-            confirmLabel = "Save",
+            confirmLabel = strings.save,
             onDismiss = { showEditDialog = false },
             onSubmit = { name, desc, pickedCover, clearCover ->
                 showEditDialog = false
@@ -452,7 +452,7 @@ private fun ReleaseScreen(
                         onPlaylistMutated()
                         refreshTick++
                     }.onFailure { err ->
-                        actionNotice = err.message ?: "Could not update playlist."
+                        actionNotice = err.message ?: strings.somethingWentWrong
                     }
                 }
             },
@@ -462,9 +462,9 @@ private fun ReleaseScreen(
     if (showDeleteConfirm && editablePlaylist != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Remove \"${detail?.title ?: editablePlaylist.title}\"?") },
+            title = { Text(strings.removePlaylistConfirmTitle(detail?.title ?: editablePlaylist.title)) },
             text = {
-                Text("Sonora will attempt to delete this playlist from your Apple Music library. If Apple's web API restricts deletion, it will be hidden locally in Sonora.")
+                Text(strings.removePlaylistConfirmMessage)
             },
             confirmButton = {
                 Button(onClick = {
@@ -476,33 +476,34 @@ private fun ReleaseScreen(
                                 onBack()
                             }
                             .onFailure { err ->
-                                actionNotice = err.message ?: "Could not remove playlist."
+                                actionNotice = err.message ?: strings.somethingWentWrong
                             }
                     }
-                }) { Text("Remove") }
+                }) { Text(strings.delete) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(strings.cancel) }
             },
         )
     }
 
     if (showRemoveDownloadsConfirm && detail != null) {
+        val collectionTitle = detail?.title ?: title
         AlertDialog(
             onDismissRequest = { showRemoveDownloadsConfirm = false },
-            title = { Text("Remove all downloads?") },
+            title = { Text(strings.removeAllDownloadsTitle) },
             text = {
-                Text("Remove all $downloadedCount downloaded song${if (downloadedCount == 1) "" else "s"} (and their offline lyrics) from \"${detail?.title ?: title}\"?")
+                Text(strings.removeCollectionDownloadsConfirmText(downloadedCount, collectionTitle))
             },
             confirmButton = {
                 Button(onClick = {
                     showRemoveDownloadsConfirm = false
                     val removed = downloads.removeAll(sortedTracks)
-                    actionNotice = "Removed $removed download${if (removed == 1) "" else "s"} from this $kindLabel"
-                }) { Text("Remove all") }
+                    actionNotice = strings.removedDownloadsNotice(removed, collectionTitle)
+                }) { Text(strings.removeAll) }
             },
             dismissButton = {
-                TextButton(onClick = { showRemoveDownloadsConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showRemoveDownloadsConfirm = false }) { Text(strings.cancel) }
             },
         )
     }
@@ -531,28 +532,32 @@ private fun ReleaseScreen(
                 }
             }
     }
-    val topBarScrollConnection = remember(searchRevealThresholdPx, isAlbum) {
+    val topBarScrollConnection = remember(loadKey, searchRevealThresholdPx, isAlbum) {
         object : NestedScrollConnection {
             private var pullDistance = 0f
 
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (isAlbum) return Offset.Zero
+                // Intercept the initial downward overscroll at the top of a playlist to reveal
+                // the search bar without simultaneously triggering PullToRefreshBox.
+                if (source == NestedScrollSource.UserInput &&
+                    !playlistSearchRevealed &&
+                    !listState.canScrollBackward &&
+                    available.y > 0f
+                ) {
+                    pullDistance += available.y
+                    if (!topBarVisible.value) topBarVisible.value = true
+                    if (pullDistance >= searchRevealThresholdPx) {
+                        playlistSearchRevealed = true
+                        pullDistance = 0f
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (isAlbum) return Offset.Zero
-                val atTop = !listState.canScrollBackward
-                val overscrollDown = source == NestedScrollSource.UserInput &&
-                    atTop &&
-                    (consumed.y > 0f || available.y > 0f)
-                if (overscrollDown) {
-                    val pullDelta = if (consumed.y > 0f) consumed.y else available.y
-                    if (!playlistSearchRevealed) {
-                        pullDistance += pullDelta
-                        if (pullDistance >= searchRevealThresholdPx) {
-                            playlistSearchRevealed = true
-                            pullDistance = 0f
-                        }
-                    }
-                    if (!topBarVisible.value) topBarVisible.value = true
-                    return Offset.Zero
-                }
                 if (playlistSearchRevealed && playlistSearchQuery.isBlank() &&
                     source == NestedScrollSource.UserInput && consumed.y < -8f
                 ) {
@@ -646,14 +651,14 @@ private fun ReleaseScreen(
                                     DropdownMenuItem(
                                         text = { Text(if (isAlbum) strings.downloadAlbum else strings.downloadPlaylist) },
                                         leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                                        enabled = displayedTracks.isNotEmpty(),
+                                        enabled = sortedTracks.isNotEmpty(),
                                         onClick = {
                                             showMenu = false
-                                            val queued = downloads.enqueueAll(displayedTracks)
+                                            val queued = downloads.enqueueAll(sortedTracks)
                                             actionNotice = if (queued > 0) {
-                                                "${strings.download}: $queued"
+                                                strings.queuedSongsNotice(queued)
                                             } else {
-                                                strings.downloadedAudio
+                                                strings.allSongsAlreadyDownloadedNotice
                                             }
                                         },
                                     )
@@ -711,9 +716,9 @@ private fun ReleaseScreen(
         },
     ) { _ ->
         val release = detail
-        Box(modifier = Modifier.fillMaxSize().nestedScroll(topBarScrollConnection)) {
+        Box(modifier = Modifier.fillMaxSize()) {
             when {
-                loading && release == null -> AppLoading(label = "Loading tracks…", modifier = Modifier.align(Alignment.Center))
+                loading && release == null -> AppLoading(label = strings.loadingTracksLabel, modifier = Modifier.align(Alignment.Center))
                 error != null && release == null -> ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 release == null -> Unit
                 else -> PullToRefreshBox(
@@ -723,7 +728,7 @@ private fun ReleaseScreen(
                 ) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().nestedScroll(topBarScrollConnection),
                         contentPadding = PaddingValues(top = listTopPadding, bottom = listBottomPadding),
                     ) {
                         if (!actionNotice.isNullOrBlank()) {
@@ -760,12 +765,12 @@ private fun ReleaseScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp, vertical = 4.dp),
-                                        placeholder = { Text("Find song, album, or artist") },
+                                        placeholder = { Text(strings.playlistSearchPlaceholder) },
                                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                                         trailingIcon = {
                                             if (playlistSearchQuery.isNotBlank()) {
                                                 IconButton(onClick = { playlistSearchQuery = "" }) {
-                                                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                                    Icon(Icons.Rounded.Close, contentDescription = strings.clearSearch)
                                                 }
                                             }
                                         },
@@ -780,6 +785,7 @@ private fun ReleaseScreen(
                         item {
                             ReleaseHeader(
                                 detail = release,
+                                canPlay = displayedTracks.isNotEmpty(),
                                 totalUniqueTracks = uniqueTracks.size,
                                 downloadedCount = downloadedCount,
                                 inProgressCount = inProgressCount,
@@ -802,11 +808,11 @@ private fun ReleaseScreen(
                                     if (allDownloaded) {
                                         showRemoveDownloadsConfirm = true
                                     } else {
-                                        val queued = downloads.enqueueAll(displayedTracks)
+                                        val queued = downloads.enqueueAll(sortedTracks)
                                         actionNotice = if (queued > 0) {
-                                            "Queued $queued song${if (queued == 1) "" else "s"} (with lyrics) for download"
+                                            strings.queuedSongsNotice(queued)
                                         } else {
-                                            "All songs are already downloaded or in progress"
+                                            strings.allSongsAlreadyDownloadedNotice
                                         }
                                     }
                                 },
@@ -817,14 +823,14 @@ private fun ReleaseScreen(
                                 if (!isAlbum && playlistSearchQuery.isNotBlank() && sortedTracks.isNotEmpty()) {
                                     EmptyState(
                                         icon = Icons.Rounded.Search,
-                                        title = "No matching songs",
-                                        message = "No songs match \"${playlistSearchQuery.trim()}\" in this playlist.",
+                                        title = strings.noMatchingSongsTitle,
+                                        message = strings.noMatchingSongsMessage(playlistSearchQuery.trim()),
                                     )
                                 } else {
                                     EmptyState(
                                         icon = Icons.Rounded.Album,
-                                        title = "No playable tracks",
-                                        message = "This release did not include any tracks Apple can play in this storefront.",
+                                        title = strings.noPlayableTracksTitle,
+                                        message = strings.noPlayableTracksMessage,
                                     )
                                 }
                             }
@@ -859,7 +865,7 @@ private fun ReleaseScreen(
                                     downloadProgress = computeDownloadProgress(track, active),
                                     downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                                     onDownload = {
-                                        handleTrackDownload(track, downloads, offline, active) {
+                                        handleTrackDownload(track, downloads, offline, active, strings) {
                                             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
                                         }
                                     },
@@ -1064,6 +1070,7 @@ private fun PlaylistJumpButton(
 @Composable
 private fun ReleaseHeader(
     detail: ReleaseDetail,
+    canPlay: Boolean = detail.tracks.isNotEmpty(),
     totalUniqueTracks: Int = detail.tracks.size,
     downloadedCount: Int = 0,
     inProgressCount: Int = 0,
@@ -1073,6 +1080,7 @@ private fun ReleaseHeader(
     onShuffle: () -> Unit,
     onDownloadIconClick: () -> Unit = {},
 ) {
+    val strings = LocalStrings.current
     val allDownloaded = totalUniqueTracks > 0 && downloadedCount >= totalUniqueTracks
     val remaining = (totalUniqueTracks - downloadedCount - inProgressCount).coerceAtLeast(0)
 
@@ -1146,10 +1154,10 @@ private fun ReleaseHeader(
                     Text(detail.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 val meta = buildList {
-                    if (detail.trackCount > 0) add("${detail.trackCount} tracks")
+                    if (detail.trackCount > 0) add(strings.trackCountText(detail.trackCount))
                     if (detail.genre.isNotBlank()) add(detail.genre)
                     if (detail.releaseDate.length >= 4) add(detail.releaseDate.take(4))
-                    if (inProgressCount > 0) add("Downloading $downloadedCount/$totalUniqueTracks")
+                    if (inProgressCount > 0) add(strings.downloadingProgressText(downloadedCount, totalUniqueTracks))
                 }.joinToString(" · ")
                 if (meta.isNotBlank()) {
                     Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1172,15 +1180,15 @@ private fun ReleaseHeader(
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = onPlay, enabled = detail.tracks.isNotEmpty(), modifier = Modifier.weight(1f)) {
+            Button(onClick = onPlay, enabled = canPlay, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.size(6.dp))
-                Text(LocalStrings.current.play)
+                Text(strings.play)
             }
-            FilledTonalButton(onClick = onShuffle, enabled = detail.tracks.isNotEmpty(), modifier = Modifier.weight(1f)) {
+            FilledTonalButton(onClick = onShuffle, enabled = canPlay, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.size(6.dp))
-                Text(LocalStrings.current.shuffle)
+                Text(strings.shuffle)
             }
         }
     }
@@ -1191,6 +1199,7 @@ fun handleTrackDownload(
     downloads: DownloadRepository,
     offline: List<com.sonora.music.core.OfflineTrack>,
     active: Map<String, com.sonora.music.download.DownloadProgress>,
+    strings: SonoraStrings = EnglishStrings,
     onFeedback: ((String) -> Unit)? = null,
 ) {
     val state = computeDownloadState(track, offline, active)
@@ -1199,14 +1208,11 @@ fun handleTrackDownload(
         TrackDownloadState.FAILED -> {
             val reason = active[track.stableKey]?.message?.trim().orEmpty()
             downloads.retry(track)
-            onFeedback?.invoke(
-                if (reason.isNotBlank()) "Download failed: $reason · Retrying…"
-                else "Retrying download…",
-            )
+            onFeedback?.invoke(strings.retryingDownloadToast(reason))
         }
         TrackDownloadState.OFFLINE_PREVIEW -> {
             downloads.enqueue(track)
-            onFeedback?.invoke("Downloading full track…")
+            onFeedback?.invoke(strings.downloadingFullTrackToast)
         }
         else -> Unit
     }
@@ -1244,7 +1250,15 @@ fun ChartsScreen(
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
     val active by downloads.active.collectAsStateWithLifecycle()
-    val playbackState by playback.state.collectAsStateWithLifecycle()
+    val activeTrackState by remember(playback) {
+        playback.state
+            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
+    )
+    val activeTrackKey = activeTrackState.first
+    val isTrackPlaying = activeTrackState.second
 
     LaunchedEffect(focusTrackKey, data?.songs?.size) {
         val key = focusTrackKey ?: return@LaunchedEffect
@@ -1313,7 +1327,7 @@ fun ChartsScreen(
         val charts = data
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when {
-                loading && charts == null -> AppLoading(label = "Loading chart…", modifier = Modifier.align(Alignment.Center))
+                loading && charts == null -> AppLoading(label = strings.loadingChartLabel, modifier = Modifier.align(Alignment.Center))
                 error != null && charts == null -> ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 charts == null -> Unit
                 else -> PullToRefreshBox(
@@ -1332,19 +1346,23 @@ fun ChartsScreen(
                             }
                         }
                         when (type) {
-                            "songs" -> itemsIndexed(charts.songs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
-                                val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+                            "songs" -> itemsIndexed(
+                                charts.songs,
+                                key = { index, t -> "${t.stableKey}-$index" },
+                                contentType = { _, _ -> "track" },
+                            ) { index, track ->
+                                val isCurrent = activeTrackKey == track.stableKey
                                 TrackRow(
                                     track = offlineDisplayTrack(track, offlineByKey),
                                     trailingNumber = index + 1,
                                     showArtwork = true,
                                     isCurrent = isCurrent,
-                                    isPlaying = isCurrent && playbackState.isPlaying,
+                                    isPlaying = isCurrent && isTrackPlaying,
                                     onClick = { playback.playQueue(charts.songs, index, origin = PlaybackOrigin.ChartsOrigin(type)) },
-                                    downloadState = computeDownloadState(track, offline, active),
+                                    downloadState = computeDownloadState(track, offlineByKey, active),
                                     downloadProgress = computeDownloadProgress(track, active),
-                                    downloadQualityTag = computeDownloadQualityTag(track, offline),
-                                    onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                    downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
+                                    onDownload = { handleTrackDownload(track, downloads, offline, active, strings) },
                                     onRemoveDownload = { downloads.remove(track.stableKey) },
                                     onArtworkLookup = { artworkLookupTrack = track },
                                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -1373,8 +1391,8 @@ fun ChartsScreen(
                             item {
                                 EmptyState(
                                     icon = Icons.Rounded.Album,
-                                    title = "Chart is empty",
-                                    message = "Apple Music returned no items for this chart in the selected storefront.",
+                                    title = strings.chartEmptyTitle,
+                                    message = strings.chartEmptyMessage,
                                 )
                             }
                         }
@@ -1418,6 +1436,7 @@ private fun SimpleChartRow(
             url = artworkUrl,
             contentDescription = title,
             modifier = Modifier.size(60.dp),
+            sizePx = 200,
             shape = RoundedCornerShape(14.dp),
             icon = Icons.Rounded.Album,
             iconSize = 24.dp,
@@ -1453,7 +1472,15 @@ fun ArtistScreen(
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
     val active by downloads.active.collectAsStateWithLifecycle()
-    val playbackState by playback.state.collectAsStateWithLifecycle()
+    val activeTrackState by remember(playback) {
+        playback.state
+            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
+    )
+    val activeTrackKey = activeTrackState.first
+    val isTrackPlaying = activeTrackState.second
 
     LaunchedEffect(artistId, refreshTick) {
         val force = refreshTick > 0
@@ -1499,7 +1526,7 @@ fun ArtistScreen(
         val info = detail
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when {
-                loading && info == null -> AppLoading(label = "Loading artist…", modifier = Modifier.align(Alignment.Center))
+                loading && info == null -> AppLoading(label = strings.loadingArtistLabel, modifier = Modifier.align(Alignment.Center))
                 error != null && info == null -> ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 info == null -> Unit
                 else -> PullToRefreshBox(
@@ -1535,26 +1562,30 @@ fun ArtistScreen(
                                     Button(onClick = { playback.playQueue(info.topSongs, 0) }) {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                                         Spacer(Modifier.size(6.dp))
-                                        Text("Play top songs")
+                                        Text(strings.playTopSongs)
                                     }
                                 }
                             }
                         }
                         if (info.topSongs.isNotEmpty()) {
-                            item { SectionHeader(title = "Top Songs") }
-                            itemsIndexed(info.topSongs, key = { index, t -> "${t.stableKey}-$index" }) { index, track ->
-                                val isCurrent = playbackState.nowPlaying?.track?.stableKey == track.stableKey
+                            item { SectionHeader(title = strings.topSongs) }
+                            itemsIndexed(
+                                info.topSongs,
+                                key = { index, t -> "${t.stableKey}-$index" },
+                                contentType = { _, _ -> "track" },
+                            ) { index, track ->
+                                val isCurrent = activeTrackKey == track.stableKey
                                 TrackRow(
                                     track = offlineDisplayTrack(track, offlineByKey),
                                     trailingNumber = index + 1,
                                     showArtwork = true,
                                     isCurrent = isCurrent,
-                                    isPlaying = isCurrent && playbackState.isPlaying,
+                                    isPlaying = isCurrent && isTrackPlaying,
                                     onClick = { playback.playQueue(info.topSongs, index) },
-                                    downloadState = computeDownloadState(track, offline, active),
+                                    downloadState = computeDownloadState(track, offlineByKey, active),
                                     downloadProgress = computeDownloadProgress(track, active),
-                                    downloadQualityTag = computeDownloadQualityTag(track, offline),
-                                    onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                    downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
+                                    onDownload = { handleTrackDownload(track, downloads, offline, active, strings) },
                                     onRemoveDownload = { downloads.remove(track.stableKey) },
                                     onArtworkLookup = { artworkLookupTrack = track },
                                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -1562,13 +1593,13 @@ fun ArtistScreen(
                             }
                         }
                         if (info.albums.isNotEmpty()) {
-                            item { SectionHeader(title = "Albums") }
+                            item { SectionHeader(title = strings.albums) }
                             item {
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    items(info.albums, key = { it.id }) { album ->
+                                    itemsIndexed(info.albums, key = { index, album -> "album-${album.id}-$index" }) { _, album ->
                                         AlbumCard(album = album, onClick = { onOpenAlbum(album) })
                                     }
                                 }
@@ -1578,8 +1609,8 @@ fun ArtistScreen(
                             item {
                                 EmptyState(
                                     icon = Icons.Rounded.Album,
-                                    title = "Nothing here yet",
-                                    message = "Apple Music did not return songs or albums for this artist.",
+                                    title = strings.artistEmptyTitle,
+                                    message = strings.artistEmptyMessage,
                                 )
                             }
                         }

@@ -67,7 +67,16 @@ private fun reconcileAlbum(old: Album?, fresh: Album): Album {
 
 private fun reconcilePlaylist(old: Playlist?, fresh: Playlist): Playlist {
     val artwork = keepSimilarArtwork(old?.artworkUrl, fresh.artworkUrl)
-    return if (artwork == fresh.artworkUrl) fresh else fresh.copy(artworkUrl = artwork)
+    val trackCount = if (fresh.trackCount < 0 && old != null && old.trackCount >= 0) {
+        old.trackCount
+    } else {
+        fresh.trackCount
+    }
+    return if (artwork == fresh.artworkUrl && trackCount == fresh.trackCount) {
+        fresh
+    } else {
+        fresh.copy(artworkUrl = artwork, trackCount = trackCount)
+    }
 }
 
 private fun reconcileArtist(old: Artist?, fresh: Artist): Artist {

@@ -111,13 +111,14 @@ fun LibraryScreen(
     val context = LocalContext.current
     val strings = LocalStrings.current
     val settings by prefs.settings.collectAsStateWithLifecycle()
-    val cached = remember(token) { if (token != null) repo.peekLibrary() else null }
-    var data by remember(token) { mutableStateOf(cached) }
-    var loading by remember(token) { mutableStateOf(token != null && cached == null) }
-    var error by remember(token) { mutableStateOf<String?>(null) }
-    var syncing by remember(token) { mutableStateOf(false) }
-    var syncError by remember(token) { mutableStateOf<String?>(null) }
-    var refreshTick by remember(token) { mutableIntStateOf(0) }
+    val cacheKey = "${token.orEmpty()}:$storefront"
+    val cached = remember(cacheKey) { if (token != null) repo.peekLibrary() else null }
+    var data by remember(cacheKey) { mutableStateOf(cached) }
+    var loading by remember(cacheKey) { mutableStateOf(token != null && cached == null) }
+    var error by remember(cacheKey) { mutableStateOf<String?>(null) }
+    var syncing by remember(cacheKey) { mutableStateOf(false) }
+    var syncError by remember(cacheKey) { mutableStateOf<String?>(null) }
+    var refreshTick by remember(cacheKey) { mutableIntStateOf(0) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val currentTab = if (selectedTab in 0..2) selectedTab else 0
     var showSortMenu by remember { mutableStateOf(false) }
@@ -180,7 +181,7 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(token, refreshTick, revision) {
+    LaunchedEffect(token, storefront, refreshTick, revision) {
         if (token == null) {
             data = null
             error = null
@@ -253,12 +254,12 @@ fun LibraryScreen(
 
     if (showCreatePlaylist) {
         PlaylistEditorDialog(
-            title = "New playlist",
+            title = strings.newPlaylist,
             initialName = "",
             initialDescription = "",
             initialCoverUrl = null,
             hasCustomCover = false,
-            confirmLabel = "Create",
+            confirmLabel = strings.create,
             onDismiss = { showCreatePlaylist = false },
             onSubmit = { name, desc, pickedCover, _ ->
                 showCreatePlaylist = false
@@ -266,10 +267,10 @@ fun LibraryScreen(
                     runCatching {
                         repo.createLibraryPlaylist(name = name, description = desc, coverUri = pickedCover)
                     }.onSuccess { created ->
-                        actionNotice = "Created playlist \"${created.title}\""
+                        actionNotice = strings.createdPlaylistNotice(created.title)
                         refreshTick++
                     }.onFailure { err ->
-                        actionNotice = err.message ?: "Could not create playlist."
+                        actionNotice = err.message ?: strings.somethingWentWrong
                     }
                 }
             },
@@ -279,12 +280,12 @@ fun LibraryScreen(
     editingPlaylist?.let { target ->
         val hasCustomCover = overridesState.overrides[target.id]?.coverUri != null
         PlaylistEditorDialog(
-            title = "Edit playlist",
+            title = strings.editPlaylist,
             initialName = target.title,
             initialDescription = target.description,
             initialCoverUrl = target.artworkUrl,
             hasCustomCover = hasCustomCover,
-            confirmLabel = "Save",
+            confirmLabel = strings.save,
             onDismiss = { editingPlaylist = null },
             onSubmit = { name, desc, pickedCover, clearCover ->
                 editingPlaylist = null
@@ -301,7 +302,7 @@ fun LibraryScreen(
                         actionNotice = res.message
                         refreshTick++
                     }.onFailure { err ->
-                        actionNotice = err.message ?: "Could not update playlist."
+                        actionNotice = err.message ?: strings.somethingWentWrong
                     }
                 }
             },
@@ -311,19 +312,19 @@ fun LibraryScreen(
     if (showRemoveAllSongDownloadsConfirm) {
         AlertDialog(
             onDismissRequest = { showRemoveAllSongDownloadsConfirm = false },
-            title = { Text("Remove all song downloads?") },
+            title = { Text(strings.removeLibrarySongDownloadsTitle) },
             text = {
-                Text("Remove all $downloadedLibrarySongsCount downloaded song${if (downloadedLibrarySongsCount == 1) "" else "s"} (and their offline lyrics) from your Library songs?")
+                Text(strings.removeLibrarySongDownloadsConfirmText(downloadedLibrarySongsCount))
             },
             confirmButton = {
                 Button(onClick = {
                     showRemoveAllSongDownloadsConfirm = false
                     val removed = downloads.removeAll(uniqueLibrarySongs)
-                    actionNotice = "Removed $removed download${if (removed == 1) "" else "s"} from Library songs"
-                }) { Text("Remove all") }
+                    actionNotice = strings.removedDownloadsNotice(removed, strings.songs)
+                }) { Text(strings.removeAll) }
             },
             dismissButton = {
-                TextButton(onClick = { showRemoveAllSongDownloadsConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showRemoveAllSongDownloadsConfirm = false }) { Text(strings.cancel) }
             },
         )
     }
@@ -331,9 +332,9 @@ fun LibraryScreen(
     deletingPlaylist?.let { target ->
         AlertDialog(
             onDismissRequest = { deletingPlaylist = null },
-            title = { Text("Remove \"${target.title}\"?") },
+            title = { Text(strings.removePlaylistConfirmTitle(target.title)) },
             text = {
-                Text("Sonora will attempt to delete this playlist from your Apple Music library. If Apple's web API restricts deletion, it will be hidden locally in Sonora.")
+                Text(strings.removePlaylistConfirmMessage)
             },
             confirmButton = {
                 Button(onClick = {
@@ -345,13 +346,13 @@ fun LibraryScreen(
                                 refreshTick++
                             }
                             .onFailure { err ->
-                                actionNotice = err.message ?: "Could not remove playlist."
+                                actionNotice = err.message ?: strings.somethingWentWrong
                             }
                     }
-                }) { Text("Remove") }
+                }) { Text(strings.delete) }
             },
             dismissButton = {
-                TextButton(onClick = { deletingPlaylist = null }) { Text("Cancel") }
+                TextButton(onClick = { deletingPlaylist = null }) { Text(strings.cancel) }
             },
         )
     }
@@ -542,33 +543,43 @@ fun LibraryScreen(
                 }
             }
             val library = data
+            val pinnedPlaylistIdSet = remember(settings.pinnedPlaylistIds) { settings.pinnedPlaylistIds.toSet() }
+            val sortedLibrary = remember(
+                library,
+                settings.pinnedPlaylistIds,
+                settings.libraryPlaylistSort,
+                settings.librarySongSort,
+                settings.libraryAlbumSort,
+            ) {
+                library?.copy(
+                    playlists = sortPlaylistsWithPinned(
+                        library.playlists,
+                        settings.pinnedPlaylistIds,
+                        settings.libraryPlaylistSort,
+                    ),
+                    songs = library.songs.sortedByOption(settings.librarySongSort),
+                    albums = library.albums.sortedByOption(settings.libraryAlbumSort),
+                )
+            }
             val recentLibraryItems = remember(library?.playlists, library?.albums) {
                 buildRecentLibraryItems(library?.playlists.orEmpty(), library?.albums.orEmpty())
             }
             when {
-                loading && library == null -> Box(Modifier.fillMaxSize()) {
+                loading && sortedLibrary == null -> Box(Modifier.fillMaxSize()) {
                     AppLoading(label = strings.loadingLibrary, modifier = Modifier.align(Alignment.Center))
                 }
-                error != null && library == null -> Box(Modifier.fillMaxSize()) {
+                error != null && sortedLibrary == null -> Box(Modifier.fillMaxSize()) {
                     ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 }
-                library == null -> Unit
+                sortedLibrary == null -> Unit
                 else -> keyedLibraryContent(
                     tab = currentTab,
-                    data = library.copy(
-                        playlists = sortPlaylistsWithPinned(
-                            library.playlists,
-                            settings.pinnedPlaylistIds,
-                            settings.libraryPlaylistSort,
-                        ),
-                        songs = library.songs.sortedByOption(settings.librarySongSort),
-                        albums = library.albums.sortedByOption(settings.libraryAlbumSort),
-                    ),
+                    data = sortedLibrary,
                     recentItems = recentLibraryItems,
-                    pinnedPlaylistIds = remember(settings.pinnedPlaylistIds) { settings.pinnedPlaylistIds.toSet() },
+                    pinnedPlaylistIds = pinnedPlaylistIdSet,
                     recentlyAddedGrid = settings.recentlyAddedGrid,
                     onTogglePinPlaylist = { playlist ->
-                        if (playlist.id in settings.pinnedPlaylistIds) {
+                        if (playlist.id in pinnedPlaylistIdSet) {
                             prefs.unpinPlaylist(playlist.id)
                         } else {
                             prefs.pinPlaylist(playlist.id)
@@ -585,20 +596,20 @@ fun LibraryScreen(
                     hiddenCount = overridesState.hiddenIds.size,
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenAlbum = onOpenAlbum,
-                            onDownloadPlaylist = { playlist ->
-                        actionNotice = "Preparing \"${playlist.title}\" for download…"
+                    onDownloadPlaylist = { playlist ->
+                        actionNotice = strings.preparingPlaylistDownloadNotice(playlist.title)
                         scope.launch {
                             runCatching { repo.loadPlaylist(playlist.id, library = true, force = false) }
                                 .onSuccess { detail ->
                                     val queued = downloads.enqueueAll(detail.tracks)
                                     actionNotice = when {
-                                        detail.tracks.isEmpty() -> "No tracks in \"${playlist.title}\""
-                                        queued > 0 -> "Queued $queued song${if (queued == 1) "" else "s"} from \"${playlist.title}\""
-                                        else -> "All songs in \"${playlist.title}\" are already downloaded"
+                                        detail.tracks.isEmpty() -> strings.noTracksInPlaylistNotice(playlist.title)
+                                        queued > 0 -> strings.queuedPlaylistSongsNotice(queued, playlist.title)
+                                        else -> strings.allPlaylistSongsAlreadyDownloadedNotice(playlist.title)
                                     }
                                 }
                                 .onFailure { err ->
-                                    actionNotice = err.message ?: "Could not load playlist tracks for download."
+                                    actionNotice = err.message ?: strings.somethingWentWrong
                                 }
                         }
                     },
@@ -608,13 +619,13 @@ fun LibraryScreen(
                                 .onSuccess { detail ->
                                     val removed = downloads.removeAll(detail.tracks)
                                     actionNotice = if (removed > 0) {
-                                        "Removed $removed download${if (removed == 1) "" else "s"} from \"${playlist.title}\""
+                                        strings.removedDownloadsNotice(removed, playlist.title)
                                     } else {
-                                        "No downloaded songs in \"${playlist.title}\""
+                                        strings.noDownloadedSongsInPlaylistNotice(playlist.title)
                                     }
                                 }
                                 .onFailure { err ->
-                                    actionNotice = err.message ?: "Could not check playlist downloads."
+                                    actionNotice = err.message ?: strings.somethingWentWrong
                                 }
                         }
                     },
@@ -625,7 +636,7 @@ fun LibraryScreen(
                     onArtworkLookup = { artworkLookupTrack = it },
                     onRemoveSongDownload = { track ->
                         downloads.remove(track.stableKey)
-                        actionNotice = "Removed download for \"${track.title}\""
+                        actionNotice = strings.removedSongDownloadNotice(track.title)
                     },
                     onRestoreHidden = {
                         repo.restoreHiddenPlaylists()
@@ -678,6 +689,7 @@ private fun keyedLibraryContent(
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val strings = LocalStrings.current
     val context = LocalContext.current
+    val recentGridRows = remember(recentItems) { recentItems.chunked(2) }
     PullToRefreshBox(
         isRefreshing = syncing,
         onRefresh = { if (!syncing) onSync() },
@@ -757,8 +769,8 @@ private fun keyedLibraryContent(
                     }
                 } else if (recentlyAddedGrid) {
                     itemsIndexed(
-                        items = recentItems.chunked(2),
-                        key = { _, row -> "recent-grid:${row.firstOrNull()?.key}" },
+                        items = recentGridRows,
+                        key = { index, row -> "recent-grid:$index:${row.firstOrNull()?.key}" },
                     ) { _, row ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -780,7 +792,7 @@ private fun keyedLibraryContent(
                         }
                     }
                 } else {
-                    itemsIndexed(recentItems, key = { _, item -> "recent:${item.key}" }) { _, item ->
+                    itemsIndexed(recentItems, key = { index, item -> "recent:$index:${item.key}" }) { _, item ->
                         when (item) {
                             is RecentLibraryItem.PlaylistItem -> LibraryPlaylistRow(
                                 playlist = item.playlist,
@@ -846,7 +858,7 @@ private fun keyedLibraryContent(
                             downloadProgress = computeDownloadProgress(track, active),
                             downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                             onDownload = {
-                                handleTrackDownload(track, downloads, offline, active) {
+                                handleTrackDownload(track, downloads, offline, active, strings) {
                                     Toast.makeText(context, it, Toast.LENGTH_LONG).show()
                                 }
                             },
@@ -977,7 +989,7 @@ private fun LibraryPlaylistRow(
     var menuOpen by remember { mutableStateOf(false) }
     val subtitle = listOf(
         playlist.curator.takeIf { it.isNotBlank() },
-        strings.trackCountText(playlist.trackCount),
+        playlist.trackCount.takeIf { it >= 0 }?.let { strings.trackCountText(it) },
     ).filterNotNull().joinToString(" · ")
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
@@ -988,6 +1000,7 @@ private fun LibraryPlaylistRow(
             url = playlist.artworkUrl,
             contentDescription = playlist.title,
             modifier = Modifier.size(60.dp),
+            sizePx = 200,
             shape = RoundedCornerShape(14.dp),
             icon = Icons.Rounded.Album,
             iconSize = 24.dp,
@@ -1020,52 +1033,54 @@ private fun LibraryPlaylistRow(
             IconButton(onClick = { menuOpen = true }) {
                 Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text(strings.pinToTopLabel(isPinned)) },
-                    leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
-                    onClick = {
-                        menuOpen = false
-                        onTogglePin()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(strings.downloadPlaylist) },
-                    leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                    onClick = {
-                        menuOpen = false
-                        onDownload()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(strings.editPlaylist) },
-                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                    onClick = {
-                        menuOpen = false
-                        onEdit()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(strings.deletePlaylist) },
-                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                    onClick = {
-                        menuOpen = false
-                        onDelete()
-                    },
-                )
-                RemoveDownloadMenuItem(
-                    text = strings.removeAllDownloads,
-                    onClick = {
-                        menuOpen = false
-                        onRemoveDownloads()
-                    },
-                )
+            if (menuOpen) {
+                DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(strings.pinToTopLabel(isPinned)) },
+                        leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onTogglePin()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(strings.downloadPlaylist) },
+                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onDownload()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(strings.editPlaylist) },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onEdit()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(strings.deletePlaylist) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        },
+                    )
+                    RemoveDownloadMenuItem(
+                        text = strings.removeAllDownloads,
+                        onClick = {
+                            menuOpen = false
+                            onRemoveDownloads()
+                        },
+                    )
+                }
             }
         }
     }
 }
 
-private fun sortPlaylistsWithPinned(
+internal fun sortPlaylistsWithPinned(
     playlists: List<Playlist>,
     pinnedIds: List<String>,
     option: PlaylistSortOption,
@@ -1097,7 +1112,9 @@ private fun RecentLibraryGridCard(
         }
         is RecentLibraryItem.PlaylistItem -> {
             title = item.playlist.title
-            subtitle = strings.trackCountText(item.playlist.trackCount)
+            subtitle = item.playlist.trackCount.takeIf { it >= 0 }
+                ?.let { strings.trackCountText(it) }
+                ?: item.playlist.curator
             artworkUrl = item.playlist.artworkUrl
         }
     }
@@ -1130,7 +1147,7 @@ private fun RecentLibraryGridCard(
     }
 }
 
-private sealed interface RecentLibraryItem {
+internal sealed interface RecentLibraryItem {
     val key: String
     val dateAdded: String
     val addedOrder: Int
@@ -1149,7 +1166,7 @@ private sealed interface RecentLibraryItem {
     }
 }
 
-private fun buildRecentLibraryItems(
+internal fun buildRecentLibraryItems(
     playlists: List<Playlist>,
     albums: List<Album>,
 ): List<RecentLibraryItem> {
@@ -1157,12 +1174,14 @@ private fun buildRecentLibraryItems(
         albums.forEachIndexed { index, album -> add(RecentLibraryItem.AlbumItem(album, index)) }
         playlists.forEachIndexed { index, playlist -> add(RecentLibraryItem.PlaylistItem(playlist, index)) }
     }
-    return entries.sortedWith(
-        compareByDescending<RecentLibraryItem> { it.dateAdded.isNotBlank() }
-            .thenByDescending { it.dateAdded }
-            .thenBy { if (it.addedOrder >= 0) it.addedOrder else Int.MAX_VALUE }
-            .thenByDescending { it.originalIndex },
-    )
+    return entries
+        .distinctBy { it.key }
+        .sortedWith(
+            compareByDescending<RecentLibraryItem> { it.dateAdded.isNotBlank() }
+                .thenByDescending { it.dateAdded }
+                .thenBy { if (it.addedOrder >= 0) it.addedOrder else Int.MAX_VALUE }
+                .thenByDescending { it.originalIndex },
+        )
 }
 
 @Composable
@@ -1181,6 +1200,7 @@ private fun SimpleLibraryRow(
             url = artworkUrl,
             contentDescription = title,
             modifier = Modifier.size(60.dp),
+            sizePx = 200,
             shape = RoundedCornerShape(14.dp),
             icon = Icons.Rounded.Album,
             iconSize = 24.dp,

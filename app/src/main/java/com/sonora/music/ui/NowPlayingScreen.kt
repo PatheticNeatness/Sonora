@@ -264,11 +264,12 @@ fun NowPlayingScreen(
     }
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val displayTrack = remember(now?.track, offline) {
-        now?.track?.let { offlineDisplayTrack(it, offline) }
+    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
+    val displayTrack = remember(now?.track, offlineByKey) {
+        now?.track?.let { offlineDisplayTrack(it, offlineByKey) }
     }
     val useArtworkBg = artworkBackground && displayTrack != null
-    val palette = if (useArtworkBg) rememberArtworkPalette(displayTrack?.artworkUrl) else ArtworkColorPalette.Default
+    val palette = if (useArtworkBg) rememberArtworkPalette(displayTrack.artworkUrl) else ArtworkColorPalette.Default
 
     // Auto-clear transient action feedback banner.
     LaunchedEffect(actionFeedback) {
@@ -934,7 +935,7 @@ fun NowPlayingScreen(
                                         shape = RoundedCornerShape(16.dp),
                                     ) {
                                         TrackRow(
-                                            track = offlineDisplayTrack(track, offline),
+                                            track = offlineDisplayTrack(track, offlineByKey),
                                             showArtwork = true,
                                             onClick = { playback.playFromQueue(upcomingStart + index) },
                                             downloadState = TrackDownloadState.NONE,

@@ -92,6 +92,13 @@ data class PlaylistDeleteResult(
     val message: String,
 )
 
+@Serializable
+private data class PlaylistTrackCountMemoEntry(
+    val count: Int,
+    val lastModifiedDate: String = "",
+    val fetchedAt: Long = 0L,
+)
+
 class MusicRepository(
     private val api: AppleMusicApi,
     private val sessionStore: SessionStore,
@@ -106,6 +113,7 @@ class MusicRepository(
     private val releaseCache = mutableMapOf<String, CacheEntry<ReleaseDetail>>()
     private val creditsCache = mutableMapOf<String, SongCredits>()
     private val playlistArtworkMemo = mutableMapOf<String, String>()
+    private val playlistTrackCountMemo = mutableMapOf<String, PlaylistTrackCountMemoEntry>()
     private val cacheLock = Any()
     private val creditsJson = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
     private val creditsDiskCache = diskCache?.subCache("credits", maxFiles = 200)
@@ -114,6 +122,9 @@ class MusicRepository(
         diskCache?.read(ARTWORK_MEMO_KEY, MapSerializer(String.serializer(), String.serializer()))
             ?.value
             ?.let { saved -> synchronized(cacheLock) { playlistArtworkMemo.putAll(saved) } }
+        diskCache?.read(TRACK_COUNT_MEMO_KEY, MapSerializer(String.serializer(), PlaylistTrackCountMemoEntry.serializer()))
+            ?.value
+            ?.let { saved -> synchronized(cacheLock) { playlistTrackCountMemo.putAll(saved) } }
     }
 
     suspend fun accountSubscription(): AppleSubscription = api.accountSubscription()
@@ -323,6 +334,7 @@ class MusicRepository(
             libraryCache.clear()
             releaseCache.clear()
             playlistArtworkMemo.clear()
+            playlistTrackCountMemo.clear()
         }
     }
 
@@ -442,7 +454,13 @@ class MusicRepository(
         )
     }
 
-    suspend fun loadLibrary(force: Boolean = false): LibraryData {
+    suspend fun loadLibrary(force: Boolean = false): LibraryData =
+        loadLibraryInternal(force = force, forceRefreshUnstampedCounts = force)
+
+    private suspend fun loadLibraryInternal(
+        force: Boolean,
+        forceRefreshUnstampedCounts: Boolean,
+    ): LibraryData {
         val storefront = activeStorefront()
         val key = libraryKey()
         if (!force) {
@@ -456,7 +474,12 @@ class MusicRepository(
                 val playlists = page.items.mapIndexedNotNull { idx, res ->
                     res.toPlaylist(storefront, addedOrder = if (page.sortedByDateAddedDesc) idx else -1)
                 }
-                attachMissingPlaylistArtwork(attachPlaylistTrackCounts(playlists))
+                attachMissingPlaylistArtwork(
+                    attachPlaylistTrackCounts(
+                        playlists = playlists,
+                        forceRefreshUnstamped = forceRefreshUnstampedCounts,
+                    ),
+                )
             }
             val songsDeferred = async { api.librarySongs(100) }
             val albumsDeferred = async { api.libraryAlbums(100) }
@@ -523,22 +546,61 @@ class MusicRepository(
 
     /**
      * Apple's library playlist list omits trackCount, so backfill each playlist's real song
-     * total from its tracks relationship metadata. Bounded concurrency keeps sync responsive.
+     * total from its tracks relationship metadata. Memoized per (playlist, lastModifiedDate)
+     * so background cache verification every 45s does not fire an N+1 HTTP storm.
      */
-    private suspend fun attachPlaylistTrackCounts(playlists: List<Playlist>): List<Playlist> {
+    private suspend fun attachPlaylistTrackCounts(
+        playlists: List<Playlist>,
+        forceRefreshUnstamped: Boolean = false,
+    ): List<Playlist> {
         if (playlists.isEmpty()) return playlists
+        val now = System.currentTimeMillis()
+        val libKey = libraryKey()
         val gate = Semaphore(4)
-        return coroutineScope {
+        var memoChanged = false
+        val enriched = coroutineScope {
             playlists.map { playlist ->
                 async {
                     if (playlist.id.isBlank()) return@async playlist
-                    val count = gate.withPermit {
+                    val memoKey = "$libKey:${playlist.id}"
+                    val memo = synchronized(cacheLock) { playlistTrackCountMemo[memoKey] }
+                    val canReuseMemo = memo != null && when {
+                        playlist.lastModifiedDate.isNotBlank() && memo.lastModifiedDate == playlist.lastModifiedDate -> true
+                        !forceRefreshUnstamped && (now - memo.fetchedAt) < TRACK_COUNT_MEMO_TTL -> true
+                        else -> false
+                    }
+                    if (canReuseMemo) {
+                        return@async playlist.copy(trackCount = memo.count)
+                    }
+                    val fetched = gate.withPermit {
                         runCatching { api.libraryPlaylistTrackCount(playlist.id) }.getOrNull()
                     }
-                    if (count != null) playlist.copy(trackCount = count) else playlist
+                    if (fetched != null) {
+                        val entry = PlaylistTrackCountMemoEntry(
+                            count = fetched,
+                            lastModifiedDate = playlist.lastModifiedDate,
+                            fetchedAt = now,
+                        )
+                        synchronized(cacheLock) { playlistTrackCountMemo[memoKey] = entry }
+                        memoChanged = true
+                        playlist.copy(trackCount = fetched)
+                    } else if (memo != null) {
+                        playlist.copy(trackCount = memo.count)
+                    } else {
+                        playlist
+                    }
                 }
             }.awaitAll()
         }
+        if (memoChanged) {
+            val snapshot = synchronized(cacheLock) { playlistTrackCountMemo.toMap() }
+            diskCache?.write(
+                TRACK_COUNT_MEMO_KEY,
+                snapshot,
+                MapSerializer(String.serializer(), PlaylistTrackCountMemoEntry.serializer()),
+            )
+        }
+        return enriched
     }
 
     suspend fun loadPlaylist(id: String, library: Boolean = false, force: Boolean = false): ReleaseDetail {
@@ -552,19 +614,39 @@ class MusicRepository(
         val (resource, tracks) = if (library) api.libraryPlaylist(id) else api.catalogPlaylist(storefront, id)
         val playlist = applyPlaylistOverride(resource.toPlaylist(storefront, library))
         val mappedTracks = tracks.mapNotNull { it.toTrack(storefront) }
+        val resolvedCount = maxOf(playlist.trackCount.coerceAtLeast(0), mappedTracks.size)
         val detail = ReleaseDetail(
             id = id,
             title = playlist.title,
             artist = playlist.curator,
             artworkUrl = playlist.artworkUrl ?: mappedTracks.firstNotNullOfOrNull { it.artworkUrl },
-            trackCount = maxOf(playlist.trackCount, mappedTracks.size),
+            trackCount = resolvedCount,
             description = playlist.description,
             tracks = mappedTracks,
             isLibrary = library,
         )
         val now = System.currentTimeMillis()
-        synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
+        synchronized(cacheLock) {
+            releaseCache[key] = CacheEntry(detail, now)
+            if (library) {
+                val memoKey = "${libraryKey()}:$id"
+                val prev = playlistTrackCountMemo[memoKey]
+                playlistTrackCountMemo[memoKey] = PlaylistTrackCountMemoEntry(
+                    count = resolvedCount,
+                    lastModifiedDate = playlist.lastModifiedDate.ifBlank { prev?.lastModifiedDate.orEmpty() },
+                    fetchedAt = now,
+                )
+            }
+        }
         diskCache?.write("release_$key", detail, ReleaseDetail.serializer(), now)
+        if (library) {
+            val snapshot = synchronized(cacheLock) { playlistTrackCountMemo.toMap() }
+            diskCache?.write(
+                TRACK_COUNT_MEMO_KEY,
+                snapshot,
+                MapSerializer(String.serializer(), PlaylistTrackCountMemoEntry.serializer()),
+            )
+        }
         return detail
     }
 
@@ -669,6 +751,7 @@ class MusicRepository(
                 "Hidden in Sonora (Apple's web API blocks deleting playlists from iCloud; delete permanently in the Apple Music app).",
             )
         }
+        prefs.unpinPlaylist(playlistId)
         invalidatePlaylistCaches(playlistId)
         return result
     }
@@ -709,10 +792,20 @@ class MusicRepository(
     }
 
     private fun invalidatePlaylistCaches(playlistId: String) {
-        synchronized(cacheLock) {
+        val countSnapshot = synchronized(cacheLock) {
             libraryCache.clear()
             homeCache.clear()
             releaseCache.keys.filter { it.contains(":$playlistId:") }.toList().forEach { releaseCache.remove(it) }
+            val removed = playlistTrackCountMemo.keys.filter { it.endsWith(":$playlistId") }.toList()
+            removed.forEach { playlistTrackCountMemo.remove(it) }
+            if (removed.isNotEmpty()) playlistTrackCountMemo.toMap() else null
+        }
+        if (countSnapshot != null) {
+            diskCache?.write(
+                TRACK_COUNT_MEMO_KEY,
+                countSnapshot,
+                MapSerializer(String.serializer(), PlaylistTrackCountMemoEntry.serializer()),
+            )
         }
         diskCache?.deleteByPrefix("library_")
         diskCache?.deleteByPrefix("home_")
@@ -814,7 +907,9 @@ class MusicRepository(
         val key = libraryKey()
         val existing = getOrLoadLibraryEntry(key)
         if (existing != null && fresh(existing, maxAgeMs)) return null
-        val freshData = runCatching { loadLibrary(force = true) }.getOrNull() ?: return null
+        val freshData = runCatching {
+            loadLibraryInternal(force = true, forceRefreshUnstampedCounts = false)
+        }.getOrNull() ?: return null
         val reconciled = reconcileLibrary(existing?.value, freshData)
         if (reconciled != freshData) storeReconciledLibrary(key, reconciled)
         return if (existing == null || !sameLibraryForUi(existing.value, reconciled)) reconciled else null
@@ -850,12 +945,14 @@ class MusicRepository(
 
     companion object {
         private const val ARTWORK_MEMO_KEY = "playlist_artwork_memo"
+        private const val TRACK_COUNT_MEMO_KEY = "playlist_track_count_memo"
         const val CREDITS_FILE_NAME = "credits.json"
         const val HOME_SCHEMA_VERSION = 1
         const val HOME_TTL = 15 * 60 * 1000L
         const val CHARTS_TTL = 30 * 60 * 1000L
         const val LIBRARY_TTL = 30 * 60 * 1000L
         const val RELEASE_TTL = 30 * 60 * 1000L
+        const val TRACK_COUNT_MEMO_TTL = 15 * 60 * 1000L
         /** How often visible screens silently verify & merge cached playlists/songs with Apple Music. */
         const val VERIFY_INTERVAL_MS = 45 * 1000L
         /** Legacy fallback interval for chart screens. */
@@ -986,12 +1083,17 @@ fun AppleResource.toAlbum(storefront: String, forceLibrary: Boolean = false, add
 fun AppleResource.toPlaylist(storefront: String, forceLibrary: Boolean = false, addedOrder: Int = -1): Playlist {
     val attr = attributes
     val isLibrary = forceLibrary || type.startsWith("library-")
+    val resolvedTrackCount = when {
+        attr.trackCount > 0 -> attr.trackCount
+        isLibrary -> -1
+        else -> 0
+    }
     return Playlist(
         id = id,
         title = attr.name.trim().ifBlank { "Untitled Playlist" },
         curator = attr.curatorName.trim().ifBlank { if (isLibrary) "Your Library" else "Apple Music" },
         artworkUrl = attr.artwork.url.takeIf { it.isNotBlank() },
-        trackCount = attr.trackCount,
+        trackCount = resolvedTrackCount,
         description = attr.description.standard.ifBlank { attr.description.short }.trim(),
         storefront = storefront,
         isLibrary = isLibrary,

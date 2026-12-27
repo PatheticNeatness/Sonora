@@ -85,6 +85,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -98,6 +99,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Playlist
@@ -281,16 +284,32 @@ fun Artwork(
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
             modifier = Modifier.size(iconSize),
         )
+        val context = LocalContext.current
         val resolved = artworkAt(url, sizePx)
         val identity = remember(url) { artworkIdentity(url) }
         var useFallback by remember(resolved) { mutableStateOf(false) }
         // Key retainedPainter by stable artwork identity so recycled LazyColumn rows or track
         // skips never show a previous song's cover while the new cover is loading.
         var retainedPainter by remember(identity) { mutableStateOf<Painter?>(null) }
+        val isLocalUri = resolved != null &&
+            (resolved.startsWith("file:", ignoreCase = true) || resolved.startsWith("content:", ignoreCase = true))
+        val isHiRes = sizePx >= 1000
         if (!resolved.isNullOrBlank()) {
-            val model = if (useFallback) artworkFallbackUrl(resolved) else resolved
+            val modelUrl = if (useFallback) artworkFallbackUrl(resolved) else resolved
+            val request = remember(context, modelUrl, sizePx, isHiRes) {
+                if (isHiRes) {
+                    // Always decode full target resolution for fullscreen artwork regardless of
+                    // transient layout size during transitions.
+                    ImageRequest.Builder(context)
+                        .data(modelUrl)
+                        .size(sizePx, sizePx)
+                        .build()
+                } else {
+                    modelUrl
+                }
+            }
             val painter = rememberAsyncImagePainter(
-                model = model,
+                model = request,
                 contentScale = ContentScale.Crop,
                 onError = {
                     if (!useFallback) {
@@ -305,16 +324,37 @@ fun Artwork(
                 val success = imageState as? AsyncImagePainter.State.Success
                 if (success != null) retainedPainter = success.painter
             }
-            // Only paint the retained cover while the refreshed/fallback URL is still resolving,
-            // avoiding double overdraw once the current painter has loaded.
+            // While a high-res fullscreen cover is downloading, show any already-cached thumbnail
+            // instantly (cache-only, zero extra network requests) so there is never a blank flash
+            // before the crisp 1200x1200 image swaps in.
             if (!isLoaded) {
-                retainedPainter?.let { retained ->
+                if (retainedPainter != null) {
                     Image(
-                        painter = retained,
+                        painter = retainedPainter!!,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.matchParentSize(),
                     )
+                } else if (isHiRes && !isLocalUri) {
+                    val thumbUrl = remember(url) { artworkAt(url, 200) }
+                    if (!thumbUrl.isNullOrBlank() && thumbUrl != modelUrl) {
+                        val cachedThumbRequest = remember(context, thumbUrl) {
+                            ImageRequest.Builder(context)
+                                .data(thumbUrl)
+                                .networkCachePolicy(CachePolicy.DISABLED)
+                                .build()
+                        }
+                        val thumbPainter = rememberAsyncImagePainter(
+                            model = cachedThumbRequest,
+                            contentScale = ContentScale.Crop,
+                        )
+                        Image(
+                            painter = thumbPainter,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                    }
                 }
             }
             Image(

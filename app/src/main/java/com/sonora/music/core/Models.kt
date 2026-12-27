@@ -492,18 +492,35 @@ data class SongCredits(
     val fetchedAt: Long = System.currentTimeMillis(),
 )
 
+private val APPLE_ARTWORK_DIM_REGEX = Regex("""(/\d+x\d+)([^/?#]*)$""")
+
 fun artworkAt(url: String?, size: Int): String? {
     if (url.isNullOrBlank()) return null
     var resolved = url.trim()
+    if (resolved.startsWith("file:", ignoreCase = true) || resolved.startsWith("content:", ignoreCase = true)) {
+        return resolved
+    }
     if (resolved.startsWith("//")) resolved = "https:$resolved"
     if (resolved.startsWith("http://", ignoreCase = true)) {
         resolved = "https://" + resolved.substring(7)
     }
-    return resolved
+    resolved = resolved
         .replace("{w}", size.toString())
         .replace("{h}", size.toString())
         .replace("{c}", "bb")
         .replace("{f}", "jpg")
+    // Some Apple/iTunes endpoints return concrete-size CDN URLs (e.g. .../100x100bb.jpg or
+    // .../600x600bb.jpg) instead of {w}x{h} templates. Rewrite them to the requested size so
+    // thumbnails stay lightweight while the fullscreen player always loads crisp high-res art.
+    val thumbIdx = resolved.indexOf("/image/thumb/", ignoreCase = true)
+    if (thumbIdx >= 0) {
+        val queryIdx = resolved.indexOfAny(charArrayOf('?', '#'))
+        val pathPart = if (queryIdx >= 0) resolved.substring(0, queryIdx) else resolved
+        val suffixPart = if (queryIdx >= 0) resolved.substring(queryIdx) else ""
+        val resizedPath = APPLE_ARTWORK_DIM_REGEX.replace(pathPart, "/${size}x${size}$2")
+        resolved = resizedPath + suffixPart
+    }
+    return resolved
 }
 
 fun formatDuration(ms: Long): String {
