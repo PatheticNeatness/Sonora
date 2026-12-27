@@ -471,11 +471,31 @@ class PlaybackLogicTest {
         assertEquals(listOf("b", "a"), playlists.sortedByOption(PlaylistSortOption.TRACK_COUNT_DESC).map { it.id })
 
         val albums = listOf(
-            Album(id = "x", title = "Old", artist = "B", releaseDate = "2018-05-01"),
-            Album(id = "y", title = "New", artist = "A", releaseDate = "2025-11-12"),
+            Album(id = "x", title = "Old", artist = "B", releaseDate = "2018-05-01", dateAdded = "2024-01-10T10:00:00Z"),
+            Album(id = "y", title = "New", artist = "A", releaseDate = "2025-11-12", dateAdded = "2025-08-22T15:30:00Z"),
         )
         assertEquals(listOf("y", "x"), albums.sortedByOption(AlbumSortOption.RELEASE_DATE_DESC).map { it.id })
         assertEquals(listOf("y", "x"), albums.sortedByOption(AlbumSortOption.ARTIST_ASC).map { it.id })
+        assertEquals(listOf("y", "x"), albums.sortedByOption(AlbumSortOption.DATE_ADDED_DESC).map { it.id })
+        assertEquals(listOf("x", "y"), albums.sortedByOption(AlbumSortOption.DATE_ADDED_ASC).map { it.id })
+
+        val datedTracks = listOf(
+            Track(id = "t1", title = "Oldest", artist = "A", dateAdded = "2023-02-01T00:00:00Z"),
+            Track(id = "t2", title = "Newest", artist = "B", dateAdded = "2026-03-14T12:00:00Z"),
+            Track(id = "t3", title = "Middle", artist = "C", dateAdded = "2024-09-05T08:00:00Z"),
+        )
+        assertEquals(listOf("t2", "t3", "t1"), datedTracks.sortedByOption(SongSortOption.DATE_ADDED_DESC).map { it.id })
+        assertEquals(listOf("t1", "t3", "t2"), datedTracks.sortedByOption(SongSortOption.DATE_ADDED_ASC).map { it.id })
+        // Fallback when dateAdded metadata is absent uses list order / reversed order.
+        assertEquals(listOf("3", "2", "1"), tracks.sortedByOption(SongSortOption.DATE_ADDED_DESC).map { it.id })
+        assertEquals(listOf("1", "2", "3"), tracks.sortedByOption(SongSortOption.DATE_ADDED_ASC).map { it.id })
+
+        val datedPlaylists = listOf(
+            Playlist(id = "p1", title = "First", dateAdded = "2024-01-01T00:00:00Z"),
+            Playlist(id = "p2", title = "Latest", dateAdded = "2025-12-01T00:00:00Z"),
+        )
+        assertEquals(listOf("p2", "p1"), datedPlaylists.sortedByOption(PlaylistSortOption.DATE_ADDED_DESC).map { it.id })
+        assertEquals(listOf("p1", "p2"), datedPlaylists.sortedByOption(PlaylistSortOption.DATE_ADDED_ASC).map { it.id })
     }
 
     private fun hex(value: String): ByteArray =

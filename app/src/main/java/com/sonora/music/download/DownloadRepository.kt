@@ -119,6 +119,7 @@ class DownloadRepository(
         if (existing != null && existing.status != DownloadStatus.FAILED) return
         _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
         queue.trySend(track)
+        DownloadForegroundService.ensureRunning(appContext)
     }
 
     /** Enqueues all tracks in [tracks] that are not already downloaded or in progress. Returns newly queued count. */
@@ -135,6 +136,7 @@ class DownloadRepository(
             queue.trySend(track)
             added++
         }
+        if (added > 0) DownloadForegroundService.ensureRunning(appContext)
         return added
     }
 

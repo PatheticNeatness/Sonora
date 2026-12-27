@@ -306,7 +306,7 @@ fun LibraryScreen(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    if (option == SongSortOption.DEFAULT) "Recently Added" else option.label,
+                                                    option.label,
                                                     fontWeight = if (activeSort) FontWeight.SemiBold else FontWeight.Normal,
                                                 )
                                             },
@@ -564,6 +564,7 @@ private fun keyedLibraryContent(
                         isPlaying = isCurrent && playbackState.isPlaying,
                         onClick = { playback.playQueue(data.songs, index, origin = PlaybackOrigin.LibrarySongsOrigin) },
                         downloadState = computeDownloadState(track, offline, active),
+                        downloadProgress = computeDownloadProgress(track, active),
                         onDownload = { handleTrackDownload(track, downloads, offline, active) },
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )

@@ -204,6 +204,7 @@ fun HomeScreen(
                             HeroSongCard(
                                 track = topSongs.first(),
                                 downloadState = computeDownloadState(topSongs.first(), offline, active),
+                                downloadProgress = computeDownloadProgress(topSongs.first(), active),
                                 onPlay = { playback.playQueue(topSongs, 0) },
                                 onDownload = { handleTrackDownload(topSongs.first(), downloads, offline, active) },
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -221,6 +222,7 @@ fun HomeScreen(
                                 isPlaying = isCurrent && playbackState.isPlaying,
                                 onClick = { playback.playQueue(topSongs, index + 1) },
                                 downloadState = computeDownloadState(track, offline, active),
+                                downloadProgress = computeDownloadProgress(track, active),
                                 onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
@@ -262,6 +264,7 @@ fun HomeScreen(
                                 isPlaying = isCurrent && playbackState.isPlaying,
                                 onClick = { playback.playTrack(track, home.recentlyPlayed) },
                                 downloadState = computeDownloadState(track, offline, active),
+                                downloadProgress = computeDownloadProgress(track, active),
                                 onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
@@ -303,6 +306,7 @@ fun HeroSongCard(
     onPlay: () -> Unit,
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
+    downloadProgress: Float? = null,
 ) {
     Card(
         modifier = modifier.fillMaxWidth().clickable(onClick = onPlay),
@@ -349,7 +353,7 @@ fun HeroSongCard(
                     Spacer(Modifier.width(6.dp))
                     Text("Play full chart")
                 }
-                TrackDownloadButton(state = downloadState, onClick = onDownload)
+                TrackDownloadButton(state = downloadState, onClick = onDownload, progress = downloadProgress)
             }
         }
     }

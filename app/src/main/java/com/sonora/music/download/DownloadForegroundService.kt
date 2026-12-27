@@ -1,0 +1,191 @@
+package com.sonora.music.download
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.sonora.music.MainActivity
+import com.sonora.music.SonoraApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * Keeps playlist and song downloads alive when Sonora is minimized, unwindowed, or the screen
+ * turns off, showing a quiet ongoing progress notification until the download queue empties.
+ */
+class DownloadForegroundService : Service() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var collectorJob: Job? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var lastNotifyAt = 0L
+    private var lastTrackKey: String? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val downloads = (application as SonoraApp).container.downloads
+        val snapshot = downloads.active.value
+        val initialNotif = buildNotification(snapshot)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, initialNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIF_ID, initialNotif)
+        }
+
+        acquireWakeLock()
+
+        if (collectorJob == null) {
+            collectorJob = serviceScope.launch {
+                downloads.active.collect { map ->
+                    val pending = map.values.filter {
+                        it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED
+                    }
+                    if (pending.isEmpty()) {
+                        stopForegroundAndSelf()
+                        return@collect
+                    }
+                    val running = pending.firstOrNull { it.status == DownloadStatus.RUNNING } ?: pending.first()
+                    val now = System.currentTimeMillis()
+                    if (running.trackKey != lastTrackKey || now - lastNotifyAt >= 450L) {
+                        lastTrackKey = running.trackKey
+                        lastNotifyAt = now
+                        val mgr = getSystemService(NotificationManager::class.java)
+                        mgr?.notify(NOTIF_ID, buildNotification(map))
+                    }
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopForegroundAndSelf()
+    }
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun stopForegroundAndSelf() {
+        releaseWakeLock()
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+        stopSelf()
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        try {
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sonora:downloads").apply {
+                setReferenceCounted(false)
+                acquire(30L * 60L * 1000L)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {
+        }
+        wakeLock = null
+    }
+
+    private fun buildNotification(active: Map<String, DownloadProgress>): Notification {
+        val pending = active.values.filter {
+            it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED
+        }
+        val running = pending.firstOrNull { it.status == DownloadStatus.RUNNING } ?: pending.firstOrNull()
+        val remaining = pending.size
+        val percent = ((running?.progress ?: 0f) * 100).toInt().coerceIn(0, 100)
+
+        val title = when {
+            running != null -> "Downloading: ${running.track.title}"
+            else -> "Preparing downloads…"
+        }
+        val text = buildString {
+            if (running != null && running.status == DownloadStatus.RUNNING) {
+                append("$percent%")
+                if (remaining > 1) append(" · ${remaining - 1} more in queue")
+            } else if (remaining > 0) {
+                append("$remaining song${if (remaining == 1) "" else "s"} queued")
+            } else {
+                append("Finishing up…")
+            }
+        }
+
+        val openApp = PendingIntent.getActivity(
+            this,
+            101,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setContentIntent(openApp)
+            .setProgress(100, percent, running == null || running.status == DownloadStatus.QUEUED)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    private fun ensureChannel() {
+        val mgr = getSystemService(NotificationManager::class.java) ?: return
+        if (mgr.getNotificationChannel(CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Downloads",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Shows progress while songs and playlists are downloading in the background."
+            setShowBadge(false)
+        }
+        mgr.createNotificationChannel(channel)
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "sonora_downloads"
+        private const val NOTIF_ID = 2042
+
+        fun ensureRunning(context: Context) {
+            try {
+                ContextCompat.startForegroundService(
+                    context.applicationContext,
+                    Intent(context.applicationContext, DownloadForegroundService::class.java),
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+}

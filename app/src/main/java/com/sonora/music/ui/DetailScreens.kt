@@ -591,6 +591,7 @@ private fun ReleaseScreen(
                                     isPlaying = isCurrent && playbackState.isPlaying,
                                     onClick = { playback.playQueue(displayedTracks, index, origin = origin) },
                                     downloadState = computeDownloadState(track, offline, active),
+                                    downloadProgress = computeDownloadProgress(track, active),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                     modifier = Modifier.weight(1f).padding(start = 4.dp),
                                 )
@@ -940,6 +941,7 @@ fun ChartsScreen(
                                     isPlaying = isCurrent && playbackState.isPlaying,
                                     onClick = { playback.playQueue(charts.songs, index, origin = PlaybackOrigin.ChartsOrigin(type)) },
                                     downloadState = computeDownloadState(track, offline, active),
+                                    downloadProgress = computeDownloadProgress(track, active),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
@@ -1142,6 +1144,7 @@ fun ArtistScreen(
                                     isPlaying = isCurrent && playbackState.isPlaying,
                                     onClick = { playback.playQueue(info.topSongs, index) },
                                     downloadState = computeDownloadState(track, offline, active),
+                                    downloadProgress = computeDownloadProgress(track, active),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )

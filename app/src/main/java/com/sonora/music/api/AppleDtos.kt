@@ -72,6 +72,8 @@ data class AppleAttributes(
     val description: AppleText = AppleText(),
     val editorialNotes: AppleText = AppleText(),
     val releaseDate: String = "",
+    val dateAdded: String = "",
+    val lastModifiedDate: String = "",
     val genreNames: List<String> = emptyList(),
     val contentRating: String? = null,
     val trackNumber: Int? = null,

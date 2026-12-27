@@ -662,6 +662,7 @@ fun AppleResource.toTrack(storefront: String): Track? {
         isLibrary = isLibrary,
         libraryId = id.takeIf { isLibrary },
         catalogId = catalogId,
+        dateAdded = attr.dateAdded.ifBlank { attr.lastModifiedDate },
     )
 }
 
@@ -679,6 +680,7 @@ fun AppleResource.toAlbum(storefront: String, forceLibrary: Boolean = false): Al
         storefront = storefront,
         isLibrary = forceLibrary || type.startsWith("library-"),
         isSingle = attr.isSingle == true,
+        dateAdded = attr.dateAdded.ifBlank { attr.lastModifiedDate },
     )
 }
 
@@ -694,6 +696,7 @@ fun AppleResource.toPlaylist(storefront: String, forceLibrary: Boolean = false):
         description = attr.description.standard.ifBlank { attr.description.short }.trim(),
         storefront = storefront,
         isLibrary = isLibrary,
+        dateAdded = attr.dateAdded.ifBlank { attr.lastModifiedDate },
     )
 }
 

@@ -1,5 +1,6 @@
 package com.sonora.music.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ArrowCircleDown
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Error
@@ -100,6 +103,13 @@ fun computeDownloadState(
         null -> TrackDownloadState.NONE
     }
 }
+
+fun computeDownloadProgress(
+    track: Track,
+    active: Map<String, DownloadProgress>,
+): Float? = active[track.stableKey]
+    ?.takeIf { it.status == DownloadStatus.RUNNING }
+    ?.progress
 
 @Composable
 fun Artwork(
@@ -292,34 +302,76 @@ fun TrackDownloadButton(
     state: TrackDownloadState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    progress: Float? = null,
+    showDownloadedIcon: Boolean = true,
 ) {
     when (state) {
-        TrackDownloadState.OFFLINE_FULL -> Icon(
-            imageVector = Icons.Rounded.DownloadDone,
-            contentDescription = "Saved offline",
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = modifier.padding(10.dp).size(22.dp),
-        )
-        TrackDownloadState.OFFLINE_PREVIEW -> Icon(
-            imageVector = Icons.Rounded.DownloadDone,
-            contentDescription = "Saved as preview clip",
-            tint = MaterialTheme.colorScheme.tertiary,
-            modifier = modifier.padding(10.dp).size(22.dp),
-        )
-        TrackDownloadState.DOWNLOADING -> Box(
-            modifier = modifier.size(48.dp),
+        TrackDownloadState.OFFLINE_FULL -> if (showDownloadedIcon) {
+            Icon(
+                imageVector = Icons.Rounded.ArrowCircleDown,
+                contentDescription = "Saved offline",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                modifier = modifier.padding(8.dp).size(18.dp),
+            )
+        }
+        TrackDownloadState.OFFLINE_PREVIEW -> if (showDownloadedIcon) {
+            Icon(
+                imageVector = Icons.Rounded.ArrowCircleDown,
+                contentDescription = "Saved as preview clip",
+                tint = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f),
+                modifier = modifier.padding(8.dp).size(18.dp),
+            )
+        }
+        TrackDownloadState.DOWNLOADING -> {
+            val clamped = progress?.coerceIn(0f, 1f)
+            Box(
+                modifier = modifier.size(36.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (clamped != null && clamped > 0.01f) {
+                    val animated by animateFloatAsState(targetValue = clamped, label = "btnDownloadProgress")
+                    CircularProgressIndicator(
+                        progress = { animated },
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+            }
+        }
+        TrackDownloadState.QUEUED -> Box(
+            modifier = modifier.size(36.dp),
             contentAlignment = Alignment.Center,
         ) {
-            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            Icon(
+                Icons.Rounded.Download,
+                contentDescription = "Queued for download",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.size(18.dp),
+            )
         }
-        TrackDownloadState.QUEUED -> IconButton(onClick = {}, enabled = false, modifier = modifier) {
-            Icon(Icons.Rounded.Download, contentDescription = "Queued for download")
+        TrackDownloadState.FAILED -> IconButton(
+            onClick = onClick,
+            modifier = modifier.size(36.dp),
+        ) {
+            Icon(
+                Icons.Rounded.Error,
+                contentDescription = "Download failed — tap to retry",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp),
+            )
         }
-        TrackDownloadState.FAILED -> IconButton(onClick = onClick, modifier = modifier) {
-            Icon(Icons.Rounded.Error, contentDescription = "Download failed — tap to retry", tint = MaterialTheme.colorScheme.error)
-        }
-        TrackDownloadState.NONE -> IconButton(onClick = onClick, modifier = modifier) {
-            Icon(Icons.Rounded.Download, contentDescription = "Download track")
+        TrackDownloadState.NONE -> IconButton(
+            onClick = onClick,
+            modifier = modifier.size(36.dp),
+        ) {
+            Icon(
+                Icons.Rounded.Download,
+                contentDescription = "Download track",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -331,6 +383,7 @@ fun TrackRow(
     downloadState: TrackDownloadState,
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
+    downloadProgress: Float? = null,
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
     showArtwork: Boolean = true,
@@ -339,75 +392,192 @@ fun TrackRow(
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
-    Row(
+    val isDownloading = downloadState == TrackDownloadState.DOWNLOADING
+    val isQueued = downloadState == TrackDownloadState.QUEUED
+    val isOffline = downloadState == TrackDownloadState.OFFLINE_FULL || downloadState == TrackDownloadState.OFFLINE_PREVIEW
+    val rawProgress = downloadProgress?.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = rawProgress ?: 0f,
+        label = "trackRowDownloadProgress",
+    )
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
     ) {
-        if (trailingNumber != null) {
-            Text(
-                text = trailingNumber.toString(),
-                style = MaterialTheme.typography.labelLarge,
-                color = subtitleColor,
-                modifier = Modifier.width(24.dp),
-            )
-        }
-        if (showArtwork) {
-            Artwork(
-                url = track.artworkUrl,
-                contentDescription = null,
-                modifier = Modifier.size(52.dp),
-                shape = RoundedCornerShape(12.dp),
-                iconSize = 22.dp,
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isCurrent) MaterialTheme.colorScheme.primary else titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+        if (isDownloading && animatedProgress > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(animatedProgress)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
                 )
-                if (track.isExplicit) {
-                    Icon(
-                        imageVector = Icons.Rounded.Explicit,
-                        contentDescription = "Explicit",
-                        tint = subtitleColor,
-                        modifier = Modifier.size(15.dp),
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (trailingNumber != null) {
+                Text(
+                    text = trailingNumber.toString(),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = subtitleColor,
+                    modifier = Modifier.width(24.dp),
+                )
+            }
+            if (showArtwork) {
+                Box(modifier = Modifier.size(52.dp)) {
+                    Artwork(
+                        url = track.artworkUrl,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        shape = RoundedCornerShape(12.dp),
+                        iconSize = 22.dp,
+                    )
+                    if (isDownloading || isQueued) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black.copy(alpha = if (isDownloading) 0.48f else 0.30f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isDownloading) {
+                                if (rawProgress != null && rawProgress > 0.01f) {
+                                    CircularProgressIndicator(
+                                        progress = { animatedProgress },
+                                        modifier = Modifier.size(28.dp),
+                                        strokeWidth = 2.5.dp,
+                                        color = Color.White,
+                                        trackColor = Color.White.copy(alpha = 0.25f),
+                                    )
+                                } else {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(26.dp),
+                                        strokeWidth = 2.5.dp,
+                                        color = Color.White,
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Queued for download",
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isCurrent) MaterialTheme.colorScheme.primary else titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (track.isExplicit) {
+                        Icon(
+                            imageVector = Icons.Rounded.Explicit,
+                            contentDescription = "Explicit",
+                            tint = subtitleColor,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (showDownload && isOffline) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowCircleDown,
+                            contentDescription = if (downloadState == TrackDownloadState.OFFLINE_FULL) {
+                                "Saved offline"
+                            } else {
+                                "Saved preview"
+                            },
+                            tint = if (downloadState == TrackDownloadState.OFFLINE_FULL) {
+                                subtitleColor.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.80f)
+                            },
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                    Text(
+                        text = listOf(track.artist, track.album).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            Text(
-                text = listOf(track.artist, track.album).filter { it.isNotBlank() }.distinct().joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = subtitleColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (isDownloading && rawProgress != null && rawProgress > 0.01f) {
+                Text(
+                    text = "${(rawProgress * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else if (isCurrent) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = if (isPlaying) "Now playing" else "Paused",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else if (track.durationMs > 0) {
+                Text(
+                    text = formatDuration(track.durationMs),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = subtitleColor,
+                )
+            }
+            if (showDownload && !isOffline && !(isDownloading && showArtwork)) {
+                TrackDownloadButton(
+                    state = downloadState,
+                    onClick = onDownload,
+                    progress = downloadProgress,
+                    showDownloadedIcon = false,
+                )
+            }
         }
-        if (isCurrent) {
-            Icon(
-                imageVector = Icons.Rounded.GraphicEq,
-                contentDescription = if (isPlaying) "Now playing" else "Paused",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-        } else if (track.durationMs > 0) {
-            Text(
-                text = formatDuration(track.durationMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = subtitleColor,
-            )
-        }
-        if (showDownload) {
-            TrackDownloadButton(state = downloadState, onClick = onDownload)
+        if (isDownloading) {
+            if (rawProgress != null && rawProgress > 0.01f) {
+                LinearProgressIndicator(
+                    progress = { animatedProgress },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    trackColor = Color.Transparent,
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    trackColor = Color.Transparent,
+                )
+            }
         }
     }
 }

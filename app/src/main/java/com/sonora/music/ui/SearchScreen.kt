@@ -242,6 +242,7 @@ private fun SearchResults(
                     isPlaying = isCurrent && playbackState.isPlaying,
                     onClick = { playback.playQueue(data.songs, index) },
                     downloadState = computeDownloadState(track, offline, active),
+                    downloadProgress = computeDownloadProgress(track, active),
                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
