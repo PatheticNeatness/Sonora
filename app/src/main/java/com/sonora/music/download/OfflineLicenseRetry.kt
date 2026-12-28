@@ -1,9 +1,102 @@
 package com.sonora.music.download
 
 import com.sonora.music.core.OfflineTrack
+import com.sonora.music.core.Track
+import com.sonora.music.core.downloadFor
+import com.sonora.music.core.downloadIndex
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
+
+internal class OfflineLicenseFailure(cause: Throwable? = null) :
+    IOException("Could not obtain the required offline license.", cause)
+
+internal fun OfflineTrack.needsLicenseFor(account: Int) =
+    requiresOnlineLicense && (track.libraryScope == null || track.libraryScope == account)
+
+internal fun List<OfflineTrack>.pendingLicenses(tracks: List<Track>?, account: Int): List<OfflineTrack> {
+    val candidates = if (tracks == null) this else {
+        val index = downloadIndex()
+        tracks.mapNotNull { index.downloadFor(it) }
+    }
+    return candidates.filter { it.needsLicenseFor(account) }.distinctBy { it.dirName }
+}
+
+internal data class LicenseReport(val requested: Int, val failed: Int)
+
+/**
+ * Register an entire pass before waiting for the device. Overlapping passes share each
+ * directory's result, even a refusal. Cancellation leaves unfinished work for the other
+ * caller. No result survives the last interested caller, so a later retry is always fresh.
+ */
+internal class LicenseChecks {
+    private class Attempt(var users: Int = 0, var result: Result<Unit>? = null)
+    private val attempts = mutableMapOf<Pair<Int, String>, Attempt>()
+    private val device = Mutex()
+
+    suspend fun <T> exclusive(block: suspend () -> T): T = device.withLock { block() }
+
+    suspend fun run(
+        entries: List<OfflineTrack>,
+        account: Int,
+        check: suspend (OfflineTrack) -> Unit,
+        onResult: (OfflineTrack, Result<Unit>) -> Unit = { _, _ -> },
+    ): LicenseReport {
+        val work = entries.distinctBy { it.dirName }.map { entry ->
+            val key = account to entry.dirName
+            val attempt = synchronized(attempts) { attempts.getOrPut(key) { Attempt() }.also { it.users++ } }
+            Triple(entry, key, attempt)
+        }
+        var failed = 0
+        try {
+            for ((entry, _, attempt) in work) {
+                currentCoroutineContext().ensureActive()
+                val result = exclusive {
+                    attempt.result ?: try {
+                        Result.success(check(entry))
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (error: Exception) {
+                        Result.failure<Unit>(error)
+                    }.also { attempt.result = it }
+                }
+                if (result.isFailure) failed++
+                onResult(entry, result)
+            }
+            return LicenseReport(work.size, failed)
+        } finally {
+            synchronized(attempts) {
+                for ((_, key, attempt) in work) {
+                    if (--attempt.users == 0) attempts.remove(key)
+                }
+            }
+        }
+    }
+}
+
+/** A new protected download cannot be committed with an absent main or intro license. */
+internal suspend fun requireOfflineLicenses(
+    main: String,
+    intro: String?,
+    acquire: suspend (String) -> String,
+): Pair<String, String?> {
+    suspend fun required(pssh: String): String {
+        currentCoroutineContext().ensureActive()
+        if (pssh.isBlank()) throw OfflineLicenseFailure()
+        val id = try {
+            acquire(pssh)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            throw OfflineLicenseFailure(error)
+        }
+        return id.takeIf { it.isNotBlank() } ?: throw OfflineLicenseFailure()
+    }
+    return required(main) to intro?.let { required(it) }
+}
 
 /** Save each issued license immediately so an intro failure doesn't lose the main license. */
 internal suspend fun OfflineTrack.requestMissingLicenses(

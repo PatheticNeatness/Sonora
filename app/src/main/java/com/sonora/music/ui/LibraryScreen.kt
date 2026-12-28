@@ -106,6 +106,7 @@ fun LibraryScreen(
     onOpenAlbum: (Album) -> Unit,
 ) {
     val token = session?.mediaUserToken
+    val checkLicenses = rememberPlaylistLicenseCheck(downloads, session != null, onSignIn)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -594,6 +595,9 @@ fun LibraryScreen(
                                 }
                         }
                     },
+                    onCheckPlaylistLicenses = { playlist ->
+                        checkLicenses { repo.loadPlaylist(playlist.id, library = true, force = false).tracks }
+                    },
                     onRemovePlaylistDownloads = { playlist ->
                         scope.launch {
                             runUiCatching { repo.loadPlaylist(playlist.id, library = true, force = false) }
@@ -656,6 +660,7 @@ private fun KeyedLibraryContent(
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
     onDownloadPlaylist: (Playlist) -> Unit,
+    onCheckPlaylistLicenses: (Playlist) -> Unit,
     onRemovePlaylistDownloads: (Playlist) -> Unit,
     onEditPlaylist: (Playlist) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
@@ -705,6 +710,7 @@ private fun KeyedLibraryContent(
                         onTogglePin = { onTogglePinPlaylist(playlist) },
                         onClick = { onOpenPlaylist(playlist) },
                         onDownload = { onDownloadPlaylist(playlist) },
+                        onCheckLicenses = { onCheckPlaylistLicenses(playlist) },
                         onRemoveDownloads = { onRemovePlaylistDownloads(playlist) },
                         onEdit = { onEditPlaylist(playlist) },
                         onDelete = { onDeletePlaylist(playlist) },
@@ -783,6 +789,7 @@ private fun KeyedLibraryContent(
                                 onTogglePin = { onTogglePinPlaylist(item.playlist) },
                                 onClick = { onOpenPlaylist(item.playlist) },
                                 onDownload = { onDownloadPlaylist(item.playlist) },
+                                onCheckLicenses = { onCheckPlaylistLicenses(item.playlist) },
                                 onRemoveDownloads = { onRemovePlaylistDownloads(item.playlist) },
                                 onEdit = { onEditPlaylist(item.playlist) },
                                 onDelete = { onDeletePlaylist(item.playlist) },
@@ -964,6 +971,7 @@ private fun LibraryPlaylistRow(
     onTogglePin: () -> Unit,
     onClick: () -> Unit,
     onDownload: () -> Unit,
+    onCheckLicenses: () -> Unit,
     onRemoveDownloads: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -1032,6 +1040,14 @@ private fun LibraryPlaylistRow(
                         onClick = {
                             menuOpen = false
                             onDownload()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(strings.checkOfflineLicenses) },
+                        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onCheckLicenses()
                         },
                     )
                     DropdownMenuItem(

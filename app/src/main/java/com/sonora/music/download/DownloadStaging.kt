@@ -45,6 +45,7 @@ internal suspend fun stageDownload(
         if (!marker.createNewFile()) throw IOException("Could not mark the pending download.")
         val entry = download(dir)
         currentCoroutineContext().ensureActive()
+        if (entry.requiresOnlineLicense) throw OfflineLicenseFailure()
         val main = entry.mainFile?.let { File(dir, it) }
         if (entry.dirName != dir.name || main == null || !main.isFile || main.length() == 0L) {
             throw IOException("The downloaded audio is missing or empty.")

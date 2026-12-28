@@ -206,7 +206,7 @@ internal fun collectionDownloads(
     for (track in tracks) {
         val entry = offline.downloadFor(track)
         if (entry != null) saved++
-        if (entry?.kind == OfflineKind.FULL) {
+        if (entry?.kind == OfflineKind.FULL && !entry.requiresOnlineLicense) {
             full++
             continue
         }

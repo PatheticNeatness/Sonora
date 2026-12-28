@@ -56,6 +56,7 @@ import com.sonora.music.core.AppleSession
 import com.sonora.music.core.NetworkState
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
+import com.sonora.music.core.Track
 import com.sonora.music.core.formatBytes
 import com.sonora.music.download.DownloadProgress
 import com.sonora.music.download.DownloadRepository
@@ -63,6 +64,40 @@ import com.sonora.music.download.DownloadStatus
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
 import kotlinx.coroutines.launch
+
+/** Both playlist menus use the complete playlist, independent of the visible search results. */
+@Composable
+internal fun rememberPlaylistLicenseCheck(
+    downloads: DownloadRepository,
+    signedIn: Boolean,
+    onSignIn: () -> Unit,
+): (suspend () -> List<Track>) -> Unit {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val strings = LocalStrings.current
+    var checking by remember { mutableStateOf(false) }
+    fun notify(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    return { loadTracks ->
+        when {
+            !signedIn -> onSignIn()
+            checking -> notify(strings.checkingOfflineLicenses)
+            !NetworkState.isOnline(context) -> notify(strings.noInternet)
+            else -> {
+                checking = true
+                notify(strings.checkingOfflineLicenses)
+                scope.launch {
+                    try {
+                        runUiCatching { downloads.checkPlaylistLicenses(loadTracks()) }
+                            .onSuccess { notify(strings.licenseCheckResult(it.requested, it.failed)) }
+                            .onFailure { notify(friendlyLoadMessage(it, strings.somethingWentWrong, strings)) }
+                    } finally {
+                        checking = false
+                    }
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -391,7 +426,7 @@ private fun DownloadActiveCard(
                 }
                 DownloadStatus.FAILED -> {
                     Text(
-                        item.message ?: strings.downloadFailed,
+                        if (item.licenseFailed) strings.offlineLicenseDownloadFailed else item.message ?: strings.downloadFailed,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )

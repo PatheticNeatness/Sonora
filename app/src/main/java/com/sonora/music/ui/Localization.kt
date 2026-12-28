@@ -290,6 +290,44 @@ class SonoraStrings(
     val qualityHiResLabel: String,
     val qualityHiResDetail: String,
 ) {
+    val checkOfflineLicenses: String
+        get() = when (languageCode) {
+            "ru" -> "Проверить офлайн-лицензии"
+            "fr" -> "Vérifier les licences hors ligne"
+            "ko" -> "오프라인 라이선스 확인"
+            else -> "Check offline licenses"
+        }
+
+    val checkingOfflineLicenses: String
+        get() = when (languageCode) {
+            "ru" -> "Проверяем офлайн-лицензии…"
+            "fr" -> "Vérification des licences hors ligne…"
+            "ko" -> "오프라인 라이선스 확인 중…"
+            else -> "Checking offline licenses…"
+        }
+
+    fun licenseCheckResult(requested: Int, failed: Int): String {
+        val ready = requested - failed
+        return when (languageCode) {
+            "ru" -> if (requested == 0) "Среди загрузок нет треков без офлайн-лицензии."
+                else "Доступно офлайн — $ready. Нужен интернет — $failed."
+            "fr" -> if (requested == 0) "Aucune licence à récupérer pour les titres téléchargés."
+                else "$ready hors ligne · $failed avec connexion requise"
+            "ko" -> if (requested == 0) "다운로드한 곡에 누락된 라이선스가 없습니다."
+                else "오프라인 재생 가능 ${ready}곡 · 인터넷 연결 필요 ${failed}곡"
+            else -> if (requested == 0) "No missing licenses found among downloaded tracks."
+                else "$ready now offline · $failed still need internet"
+        }
+    }
+
+    val offlineLicenseDownloadFailed: String
+        get() = when (languageCode) {
+            "ru" -> "Загрузка не удалась. Не удалось получить офлайн-лицензию."
+            "fr" -> "Échec du téléchargement. Licence hors ligne indisponible."
+            "ko" -> "오프라인 라이선스를 받지 못해 다운로드에 실패했습니다."
+            else -> "Download failed. Couldn’t get an offline license."
+        }
+
     val retryOfflineLicense: String
         get() = when (languageCode) {
             "ru" -> "Повторить запрос офлайн-лицензии"

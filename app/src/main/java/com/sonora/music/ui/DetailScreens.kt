@@ -234,6 +234,7 @@ private fun ReleaseScreen(
     val strings = LocalStrings.current
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val isAlbum = origin is PlaybackOrigin.AlbumOrigin
+    val checkLicenses = rememberPlaylistLicenseCheck(downloads, signedIn, onRequireSignIn)
     val kindLabel = if (isAlbum) "album" else "playlist"
     var detail by remember(loadKey) { mutableStateOf<ReleaseDetail?>(null) }
     var loading by remember(loadKey) { mutableStateOf(true) }
@@ -660,6 +661,17 @@ private fun ReleaseScreen(
                                 Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                if (!isAlbum) {
+                                    DropdownMenuItem(
+                                        text = { Text(strings.checkOfflineLicenses) },
+                                        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                        enabled = sortedTracks.isNotEmpty(),
+                                        onClick = {
+                                            showMenu = false
+                                            checkLicenses { sortedTracks }
+                                        },
+                                    )
+                                }
                                 if (!allDownloaded) {
                                     DropdownMenuItem(
                                         text = { Text(if (isAlbum) strings.downloadAlbum else strings.downloadPlaylist) },
@@ -1243,7 +1255,9 @@ fun handleTrackDownload(
     when (state) {
         TrackDownloadState.NONE -> downloads.enqueue(track)
         TrackDownloadState.FAILED -> {
-            val reason = active.progressFor(track)?.message?.trim().orEmpty()
+            val failure = active.progressFor(track)
+            val reason = if (failure?.licenseFailed == true) strings.offlineLicenseDownloadFailed
+                else failure?.message?.trim().orEmpty()
             downloads.retry(track)
             onFeedback?.invoke(strings.retryingDownloadToast(reason))
         }
