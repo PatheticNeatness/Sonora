@@ -348,6 +348,22 @@ class SonoraStrings(
             else -> "Could not remove the song from the playlist."
         }
 
+    val removeFromLibrary: String
+        get() = when (languageCode) {
+            "ru" -> "Удалить из медиатеки"
+            "fr" -> "Retirer de la bibliothèque"
+            "ko" -> "보관함에서 제거"
+            else -> "Remove from library"
+        }
+
+    val removeFromLibraryFailed: String
+        get() = when (languageCode) {
+            "ru" -> "Не удалось удалить трек из медиатеки."
+            "fr" -> "Impossible de retirer le titre de la bibliothèque."
+            "ko" -> "보관함에서 곡을 제거하지 못했습니다."
+            else -> "Could not remove the song from the library."
+        }
+
     val licenseCheckAlreadyRunning: String
         get() = when (languageCode) {
             "ru" -> "Проверка лицензий уже выполняется. Дождитесь окончания."

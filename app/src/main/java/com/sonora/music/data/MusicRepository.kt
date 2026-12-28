@@ -711,6 +711,12 @@ class MusicRepository(
         diskCache?.deleteByPrefix("library_")
     }
 
+    suspend fun removeSongFromLibrary(track: Track) = withContext(Dispatchers.IO) {
+        api.removeSongFromLibrary(track)
+        synchronized(cacheLock) { libraryCache.clear() }
+        diskCache?.deleteByPrefix("library_")
+    }
+
     suspend fun createLibraryPlaylist(
         name: String,
         description: String = "",

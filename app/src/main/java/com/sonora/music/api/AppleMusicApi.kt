@@ -661,6 +661,22 @@ class AppleMusicApi(
         )
     }
 
+    suspend fun removeSongFromLibrary(track: Track) {
+        val libraryId = track.libraryId?.takeIf { it.isNotBlank() }
+            ?: track.id.takeIf { track.isLibrary && it.startsWith("i.") }
+            ?: throw AppleApiException(400, "This song is not in your library.")
+        val collection = track.libraryEntityType
+            ?.takeIf { it.startsWith("library-") }
+            ?.removePrefix("library-")
+            ?.takeIf { it.isNotBlank() }
+            ?: "songs"
+        request(
+            method = "DELETE",
+            path = "/v1/me/library/$collection/$libraryId",
+            requiresSession = true,
+        )
+    }
+
     suspend fun createLibraryPlaylist(
         name: String,
         description: String = "",

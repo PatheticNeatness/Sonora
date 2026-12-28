@@ -119,6 +119,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private fun Track.isSameLibraryEntry(removed: Track): Boolean {
+    val removedLibraryId = removed.libraryId?.takeIf { it.isNotBlank() }
+    if (removedLibraryId != null) return libraryId == removedLibraryId
+    val removedCatalogId = removed.playableCatalogId?.takeIf { it.isNotBlank() }
+    if (removedCatalogId != null) return playableCatalogId == removedCatalogId
+    return id == removed.id
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
@@ -163,6 +171,7 @@ fun LibraryScreen(
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     var actionNotice by remember { mutableStateOf<String?>(null) }
     var pendingFocusTrackKey by remember { mutableStateOf<String?>(null) }
+    var pendingSongRemovalKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     val listState = remember(currentTab) { LazyListState() }
     var songsSearchQuery by remember(cacheKey, currentTab) { mutableStateOf("") }
     var songsSearchRevealed by remember(cacheKey, currentTab) { mutableStateOf(false) }
@@ -207,7 +216,7 @@ fun LibraryScreen(
         if (currentTab != 1) return@LaunchedEffect
         val idx = songs.indexOfFirst { it.stableKey == key }
         if (idx >= 0) {
-            val headers = 1 + if (syncError != null) 1 else 0
+            val headers = if (syncError != null) 1 else 0
             listState.animateScrollToItem(idx + headers)
             pendingFocusTrackKey = null
         }
@@ -616,6 +625,46 @@ fun LibraryScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            AnimatedVisibility(
+                visible = currentTab == 1 && (songsSearchRevealed || songsSearchQuery.isNotBlank()),
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+            ) {
+                val style = MaterialTheme.typography.bodyMedium
+                BasicTextField(
+                    value = songsSearchQuery,
+                    onValueChange = { songsSearchQuery = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+                    textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                    decorationBox = { input ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.Search, null, modifier = Modifier.size(20.dp))
+                            Box(Modifier.weight(1f).padding(end = 8.dp)) {
+                                if (songsSearchQuery.isEmpty()) {
+                                    Text(strings.librarySongsSearchPlaceholder, style = style,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                input()
+                            }
+                            if (songsSearchQuery.isNotEmpty()) {
+                                IconButton(onClick = { songsSearchQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = strings.clearSearch)
+                                }
+                            }
+                        }
+                    },
+                )
+            }
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
@@ -697,8 +746,6 @@ fun LibraryScreen(
                     tab = currentTab,
                     data = sortedLibrary,
                     songsSearchQuery = songsSearchQuery,
-                    onSongsSearchQueryChange = { songsSearchQuery = it },
-                    songsSearchRevealed = songsSearchRevealed,
                     songsScrollConnection = songsSearchConnection,
                     recentItems = recentLibraryItems,
                     pinnedPlaylistIds = pinnedPlaylistIdSet,
@@ -753,6 +800,30 @@ fun LibraryScreen(
                         downloads.remove(track)
                         actionNotice = strings.removedSongDownloadNotice(track.title)
                     },
+                    onRemoveSongFromLibrary = { track ->
+                        val key = track.libraryId ?: track.stableKey
+                        if (key !in pendingSongRemovalKeys) {
+                            pendingSongRemovalKeys = pendingSongRemovalKeys + key
+                            scope.launch {
+                                runUiCatching { repo.removeSongFromLibrary(track) }
+                                    .onSuccess {
+                                        pendingSongRemovalKeys = pendingSongRemovalKeys - key
+                                        data = data?.let { library ->
+                                            library.copy(songs = library.songs.filterNot { it.isSameLibraryEntry(track) })
+                                        }
+                                        val notice = "${strings.removeFromLibrary}: \"${track.title}\""
+                                        actionNotice = notice
+                                        Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
+                                    }
+                                    .onFailure { err ->
+                                        pendingSongRemovalKeys = pendingSongRemovalKeys - key
+                                        val message = friendlyLoadMessage(err, strings.removeFromLibraryFailed, strings)
+                                        actionNotice = message
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                    }
+                            }
+                        }
+                    },
                     onRestoreHidden = {
                         scope.launch {
                             repo.restoreHiddenPlaylists()
@@ -775,8 +846,6 @@ private fun KeyedLibraryContent(
     tab: Int,
     data: LibraryData,
     songsSearchQuery: String,
-    onSongsSearchQueryChange: (String) -> Unit,
-    songsSearchRevealed: Boolean,
     songsScrollConnection: NestedScrollConnection,
     recentItems: List<RecentLibraryItem>,
     pinnedPlaylistIds: Set<String>,
@@ -804,6 +873,7 @@ private fun KeyedLibraryContent(
     onArtworkLookup: (Track) -> Unit,
     onFixSongLicense: (Track) -> Unit,
     onRemoveSongDownload: (Track) -> Unit,
+    onRemoveSongFromLibrary: (Track) -> Unit,
     onRestoreHidden: () -> Unit,
     listState: LazyListState,
     syncing: Boolean,
@@ -971,48 +1041,6 @@ private fun KeyedLibraryContent(
                         TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
                     }
                 }
-                item(key = "library-songs-search") {
-                    AnimatedVisibility(
-                        visible = songsSearchRevealed || songsSearchQuery.isNotBlank(),
-                        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
-                    ) {
-                        val style = MaterialTheme.typography.bodyMedium
-                        BasicTextField(
-                            value = songsSearchQuery,
-                            onValueChange = onSongsSearchQueryChange,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
-                            textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                            decorationBox = { input ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Search, null, modifier = Modifier.size(20.dp))
-                                    Box(Modifier.weight(1f).padding(end = 8.dp)) {
-                                        if (songsSearchQuery.isEmpty()) {
-                                            Text(strings.librarySongsSearchPlaceholder, style = style,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        input()
-                                    }
-                                    if (songsSearchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { onSongsSearchQueryChange("") }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = strings.clearSearch)
-                                        }
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
                 if (data.songs.isEmpty()) {
                     item {
                         EmptyState(
@@ -1139,6 +1167,14 @@ private fun KeyedLibraryContent(
                                             },
                                         )
                                     }
+                                    RemoveDownloadMenuItem(
+                                        text = strings.removeFromLibrary,
+                                        showDividerAbove = !isOffline,
+                                        onClick = {
+                                            trackMenuOpen = false
+                                            onRemoveSongFromLibrary(track)
+                                        },
+                                    )
                                 }
                             }
                         }
