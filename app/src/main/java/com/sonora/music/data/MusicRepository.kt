@@ -134,6 +134,9 @@ class MusicRepository(
     private fun sessionHash(): Int = sessionStore.current?.mediaUserToken?.hashCode() ?: 0
     private fun homeKey(): String = "${activeStorefront()}:${sessionHash()}"
     private fun libraryKey(): String = "${activeStorefront()}:${sessionHash()}"
+    internal fun playlistPositionKey(playlist: Playlist): String =
+        releaseKey("playlist", playlist.id, playlist.isLibrary)
+
     private fun releaseKey(kind: String, id: String, library: Boolean): String =
         "${activeStorefront()}:$kind:$library:$id:${if (library) sessionHash() else 0}"
 

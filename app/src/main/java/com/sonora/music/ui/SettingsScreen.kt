@@ -1,5 +1,10 @@
 package com.sonora.music.ui
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.semantics.Role
+import com.sonora.music.core.PlaylistStart
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -164,6 +169,7 @@ fun SettingsScreen(
     var confirmNativeSignOut by remember { mutableStateOf(false) }
     var showStorefrontPicker by remember { mutableStateOf(false) }
     var showLanguagePicker by remember { mutableStateOf(false) }
+    var showPlaylistStartPicker by remember { mutableStateOf(false) }
     var iconChangedNote by remember { mutableStateOf<String?>(null) }
     var showNativeLogin by remember { mutableStateOf(false) }
     var nativeBusy by remember { mutableStateOf(false) }
@@ -221,6 +227,36 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmSignOut = false }) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    if (showPlaylistStartPicker) {
+        AlertDialog(
+            onDismissRequest = { showPlaylistStartPicker = false },
+            title = { Text(strings.playlistStartTitle) },
+            text = {
+                Column(Modifier.selectableGroup()) {
+                    PlaylistStart.entries.forEach { mode ->
+                        val selected = settings.playlistStart == mode
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .selectable(selected, role = Role.RadioButton) {
+                                    prefs.setPlaylistStart(mode)
+                                    showPlaylistStartPicker = false
+                                }
+                                .padding(vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Text(strings.playlistStartLabel(mode), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPlaylistStartPicker = false }) { Text(strings.close) }
             },
         )
     }
@@ -720,6 +756,22 @@ fun SettingsScreen(
                         onSelect = { prefs.setDownloadQuality(it) },
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .clickable { showPlaylistStartPicker = true }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f)) {
+                            Text(strings.playlistStartTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(strings.playlistStartLabel(settings.playlistStart), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
                     SettingsSwitchRow(
                         title = strings.showDownloadQualityBadgeTitle,
                         subtitle = strings.showDownloadQualityBadgeSubtitle,

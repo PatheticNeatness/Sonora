@@ -1,5 +1,6 @@
 package com.sonora.music.ui
 
+import com.sonora.music.core.PlaylistStart
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.sonora.music.core.AlbumSortOption
@@ -289,6 +290,43 @@ class SonoraStrings(
     val qualityHiResLabel: String,
     val qualityHiResDetail: String,
 ) {
+    val playlistStartTitle: String
+        get() = when (languageCode) {
+            "ru" -> "При открытии плейлиста"
+            "fr" -> "À l’ouverture d’une playlist"
+            "ko" -> "플레이리스트를 열 때"
+            else -> "When opening a playlist"
+        }
+
+    fun playlistStartLabel(mode: PlaylistStart): String = when (mode) {
+        PlaylistStart.PLAYING -> when (languageCode) {
+            "ru" -> "К текущему треку"
+            "fr" -> "Titre en cours"
+            "ko" -> "현재 재생 중인 곡"
+            else -> "Now playing"
+        }
+        PlaylistStart.LAST_POSITION -> when (languageCode) {
+            "ru" -> "К последней позиции"
+            "fr" -> "Dernière position"
+            "ko" -> "마지막 위치"
+            else -> "Last position"
+        }
+        PlaylistStart.BEGINNING -> when (languageCode) {
+            "ru" -> "В начало плейлиста"
+            "fr" -> "Début de la playlist"
+            "ko" -> "플레이리스트 처음"
+            else -> "Beginning of playlist"
+        }
+    }
+
+    val jumpToPlaying: String
+        get() = when (languageCode) {
+            "ru" -> "Перейти к текущему треку"
+            "fr" -> "Aller au titre en cours"
+            "ko" -> "현재 재생 중인 곡으로 이동"
+            else -> "Jump to the playing song"
+        }
+
     fun themeLabel(mode: ThemeMode): String = when (mode) {
         ThemeMode.SYSTEM -> themeSystem
         ThemeMode.LIGHT -> themeLight

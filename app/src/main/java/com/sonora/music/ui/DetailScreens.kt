@@ -36,6 +36,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material.icons.rounded.GraphicEq
+import com.sonora.music.core.PlaylistPosition
+import com.sonora.music.core.PlaylistStart
+import com.sonora.music.core.playlistStartPosition
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -149,7 +154,7 @@ fun PlaylistDetailScreen(
 ) {
     ReleaseScreen(
         title = playlist.title,
-        loadKey = "playlist:${playlist.isLibrary}:${playlist.id}",
+        loadKey = repo.playlistPositionKey(playlist),
         cached = { repo.peekPlaylist(playlist.id, playlist.isLibrary) },
         load = { force -> repo.loadPlaylist(playlist.id, playlist.isLibrary, force) },
         verifySilent = { repo.verifyPlaylistIfStale(playlist.id, playlist.isLibrary) },
@@ -246,12 +251,12 @@ private fun ReleaseScreen(
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     var actionNotice by remember { mutableStateOf<String?>(null) }
     var highlightedTrackKey by remember(loadKey, focusTrackKey) { mutableStateOf(focusTrackKey) }
-    var didAutoScrollToCurrent by remember(loadKey) { mutableStateOf(false) }
-
-    val listState = rememberLazyListState()
+    var positioned by remember(loadKey) { mutableStateOf(false) }
+    var jumpRequest by remember(loadKey) { mutableStateOf<String?>(null) }
+    val listState = remember(loadKey) { LazyListState() }
     val focusManager = LocalFocusManager.current
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
-    val activeTrackKey = activeTrackState.first
+    val playing by playback.currentSong.collectAsStateWithLifecycle()
     val isTrackPlaying = activeTrackState.second
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
@@ -319,27 +324,58 @@ private fun ReleaseScreen(
         (if (!actionNotice.isNullOrBlank()) 1 else 0) +
         (if (syncError != null) 1 else 0)
 
-    LaunchedEffect(focusTrackKey, displayedTracks.size) {
-        val key = focusTrackKey ?: return@LaunchedEffect
-        val idx = displayedTracks.indexOfFirst { it.stableKey == key }
-        if (idx >= 0) {
-            listState.animateScrollToItem((idx + headerItemsCount).coerceAtLeast(0))
-            highlightedTrackKey = key
+    val playingTrack = playing?.track
+    val playingIndex = remember(sortedTracks, playingTrack) {
+        if (playingTrack == null) -1 else sortedTracks.indexOfFirst { it.matches(playingTrack) }
+    }
+
+    // Only position on entry or an explicit navigation request, never on a song change.
+    LaunchedEffect(loadKey, focusTrackKey, sortedTracks.isNotEmpty()) {
+        if (sortedTracks.isEmpty()) return@LaunchedEffect
+        if (focusTrackKey != null) {
+            val index = sortedTracks.indexOfFirst { it.stableKey == focusTrackKey }
+            if (index >= 0) listState.scrollToItem(index + headerItemsCount)
+        } else if (!positioned) {
+            val mode = if (isAlbum) PlaylistStart.PLAYING else settings.playlistStart
+            val saved = if (mode == PlaylistStart.LAST_POSITION) prefs.playlistPosition(loadKey) else null
+            val (index, offset) = playlistStartPosition(mode, sortedTracks, headerItemsCount, playingTrack, saved)
+            listState.scrollToItem(index, offset)
+        }
+        positioned = true
+    }
+
+    LaunchedEffect(highlightedTrackKey) {
+        if (highlightedTrackKey != null) {
             delay(2600)
-            if (highlightedTrackKey == key) highlightedTrackKey = null
+            highlightedTrackKey = null
         }
     }
 
-    // When entering a playlist/album again, jump directly to the currently playing track if it belongs here.
-    LaunchedEffect(loadKey, focusTrackKey, displayedTracks.size) {
-        if (focusTrackKey != null || didAutoScrollToCurrent || displayedTracks.isEmpty()) return@LaunchedEffect
-        val currentKey = activeTrackKey
-        didAutoScrollToCurrent = true
-        if (currentKey != null) {
-            val idx = displayedTracks.indexOfFirst { it.stableKey == currentKey }
-            if (idx > 0) {
-                // Keep 1 item of context above the playing track so it is cleanly visible right away.
-                listState.scrollToItem((idx + headerItemsCount - 1).coerceAtLeast(0))
+    LaunchedEffect(jumpRequest) {
+        val key = jumpRequest ?: return@LaunchedEffect
+        try {
+            val index = displayedTracks.indexOfFirst { it.stableKey == key }
+            if (index >= 0) {
+                listState.animateScrollToItem(index + headerItemsCount)
+                highlightedTrackKey = key
+            }
+        } finally {
+            jumpRequest = null
+        }
+    }
+
+    // Persist settled positions only. Search results have different row numbers.
+    if (!isAlbum && positioned && playlistSearchQuery.isBlank() && sortedTracks.isNotEmpty()) {
+        LaunchedEffect(listState, sortedTracks, headerItemsCount) {
+            snapshotFlow {
+                if (listState.isScrollInProgress || listState.layoutInfo.totalItemsCount != sortedTracks.size + headerItemsCount) {
+                    null
+                } else {
+                    val row = listState.firstVisibleItemIndex - headerItemsCount
+                    PlaylistPosition(row, listState.firstVisibleItemScrollOffset, sortedTracks.getOrNull(row)?.stableKey)
+                }
+            }.collect { position ->
+                if (position != null) prefs.savePlaylistPosition(loadKey, position)
             }
         }
     }
@@ -821,7 +857,7 @@ private fun ReleaseScreen(
                             key = { index, track -> "${track.stableKey}-$index" },
                             contentType = { _, _ -> "track" },
                         ) { index, track ->
-                            val isCurrent = activeTrackKey == track.stableKey
+                            val isCurrent = playingTrack?.matches(track) == true
                             val isHighlighted = highlightedTrackKey == track.stableKey
                             val dlState = computeDownloadState(track, offlineByKey, active)
                             val isOffline = dlState.isSaved
@@ -973,6 +1009,16 @@ private fun ReleaseScreen(
                     canScroll = canScroll,
                     topBarVisible = topBarVisible,
                     onJumpTop = { scope.launch { listState.animateScrollToItem(0) } },
+                    canJumpToPlaying = playingIndex >= 0,
+                    onJumpPlaying = {
+                        val target = sortedTracks.getOrNull(playingIndex) ?: return@PlaylistJumpOverlay
+                        focusManager.clearFocus()
+                        if (displayedTracks.none { it.stableKey == target.stableKey }) {
+                            playlistSearchQuery = ""
+                            playlistSearchRevealed = false
+                        }
+                        jumpRequest = target.stableKey
+                    },
                     onJumpBottom = {
                         scope.launch {
                             val last = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
@@ -994,6 +1040,8 @@ private fun PlaylistJumpOverlay(
     canScroll: State<Boolean>,
     topBarVisible: State<Boolean>,
     onJumpTop: () -> Unit,
+    canJumpToPlaying: Boolean,
+    onJumpPlaying: () -> Unit,
     onJumpBottom: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1015,6 +1063,12 @@ private fun PlaylistJumpOverlay(
                 onClick = onJumpTop,
             )
             PlaylistJumpButton(
+                icon = Icons.Rounded.GraphicEq,
+                contentDescription = LocalStrings.current.jumpToPlaying,
+                enabled = canJumpToPlaying,
+                onClick = onJumpPlaying,
+            )
+            PlaylistJumpButton(
                 icon = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = "Jump to bottom of playlist",
                 onClick = onJumpBottom,
@@ -1028,13 +1082,15 @@ private fun PlaylistJumpButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.size(44.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
         tonalElevation = 3.dp,
         shadowElevation = 6.dp,
     ) {

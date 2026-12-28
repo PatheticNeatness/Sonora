@@ -41,6 +41,7 @@ data class AppSettings(
     val checkUpdatesOnStartup: Boolean = true,
     val librarySongSort: SongSortOption = SongSortOption.DEFAULT,
     val playlistTrackSort: SongSortOption = SongSortOption.DEFAULT,
+    val playlistStart: PlaylistStart = PlaylistStart.PLAYING,
     val libraryPlaylistSort: PlaylistSortOption = PlaylistSortOption.RECENTLY_ADDED,
     val libraryAlbumSort: AlbumSortOption = AlbumSortOption.RECENTLY_ADDED,
     val pinnedPlaylistIds: List<String> = emptyList(),
@@ -83,6 +84,7 @@ class AppPrefs(context: Context) {
             checkUpdatesOnStartup = prefs.getBoolean(KEY_CHECK_UPDATES_STARTUP, true),
             librarySongSort = readEnum(KEY_LIBRARY_SONG_SORT, SongSortOption.DEFAULT),
             playlistTrackSort = readEnum(KEY_PLAYLIST_TRACK_SORT, SongSortOption.DEFAULT),
+            playlistStart = readEnum(KEY_PLAYLIST_START, PlaylistStart.PLAYING),
             libraryPlaylistSort = readEnum(KEY_LIBRARY_PLAYLIST_SORT, PlaylistSortOption.RECENTLY_ADDED),
             libraryAlbumSort = readEnum(KEY_LIBRARY_ALBUM_SORT, AlbumSortOption.RECENTLY_ADDED),
             pinnedPlaylistIds = readPinnedPlaylistIds(),
@@ -180,6 +182,23 @@ class AppPrefs(context: Context) {
         _settings.value = _settings.value.copy(librarySongSort = option)
     }
 
+    fun setPlaylistStart(mode: PlaylistStart) {
+        prefs.edit().putString(KEY_PLAYLIST_START, mode.name).apply()
+        _settings.value = _settings.value.copy(playlistStart = mode)
+    }
+
+    internal fun playlistPosition(key: String): PlaylistPosition? {
+        val fields = prefs.getString("position_$key", null)?.split(':', limit = 3) ?: return null
+        val row = fields.firstOrNull()?.toIntOrNull() ?: return null
+        val offset = fields.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(0) ?: return null
+        return PlaylistPosition(row, offset, fields.getOrNull(2)?.takeIf { it.isNotEmpty() })
+    }
+
+    internal fun savePlaylistPosition(key: String, position: PlaylistPosition) {
+        val value = "${position.row}:${position.offset}:${position.trackKey.orEmpty()}"
+        prefs.edit().putString("position_$key", value).apply()
+    }
+
     fun setPlaylistTrackSort(option: SongSortOption) {
         prefs.edit().putString(KEY_PLAYLIST_TRACK_SORT, option.name).apply()
         _settings.value = _settings.value.copy(playlistTrackSort = option)
@@ -265,6 +284,7 @@ class AppPrefs(context: Context) {
         const val KEY_CHECK_UPDATES_STARTUP = "check_updates_on_startup"
         const val KEY_LIBRARY_SONG_SORT = "library_song_sort"
         const val KEY_PLAYLIST_TRACK_SORT = "playlist_track_sort"
+        const val KEY_PLAYLIST_START = "playlist_start"
         const val KEY_LIBRARY_PLAYLIST_SORT = "library_playlist_sort"
         const val KEY_LIBRARY_ALBUM_SORT = "library_album_sort"
         const val KEY_PINNED_PLAYLISTS = "pinned_playlists"
