@@ -285,7 +285,7 @@ fun NowPlayingScreen(
         if (lyricsSearched && lyricsData?.trackKey == now.track.stableKey) return@LaunchedEffect
         lyricsLoading = true
         val offlineDir = downloads.offlineDirFor(now.track.stableKey)
-        lyricsData = runCatching { lyricsRepo.loadLyrics(now.track, offlineDir) }.getOrNull()
+        lyricsData = runUiCatching { lyricsRepo.loadLyrics(now.track, offlineDir) }.getOrNull()
         lyricsSearched = true
         lyricsLoading = false
     }
@@ -535,7 +535,7 @@ fun NowPlayingScreen(
                                                 } else {
                                                     findingInPlaylist = true
                                                     scope.launch {
-                                                        val match = runCatching { repo.findTrackInLibraryPlaylists(now.track) }.getOrNull()
+                                                        val match = runUiCatching { repo.findTrackInLibraryPlaylists(now.track) }.getOrNull()
                                                         findingInPlaylist = false
                                                         if (match != null) {
                                                             onLocateInPlaylist(match, now.track)
@@ -556,7 +556,7 @@ fun NowPlayingScreen(
                                                     return@DropdownMenuItem
                                                 }
                                                 scope.launch {
-                                                    runCatching { repo.addSongToLibrary(now.track) }
+                                                    runUiCatching { repo.addSongToLibrary(now.track) }
                                                         .onSuccess { actionFeedback = "${strings.addToLibrary}: \"${now.track.title}\"" }
                                                         .onFailure { actionFeedback = it.message ?: strings.somethingWentWrong }
                                                 }
@@ -575,8 +575,8 @@ fun NowPlayingScreen(
                                             },
                                         )
                                         val dlState = computeDownloadState(now.track, offline, activeDownloads)
-                                        val isOffline = dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW
-                                        if (dlState != TrackDownloadState.OFFLINE_FULL) {
+                                        val isOffline = dlState.isSaved
+                                        if (!dlState.hasFullDownload) {
                                             val dlLabel = when (dlState) {
                                                 TrackDownloadState.DOWNLOADING, TrackDownloadState.QUEUED -> strings.downloading
                                                 TrackDownloadState.FAILED -> strings.retryDownload
@@ -808,7 +808,8 @@ fun NowPlayingScreen(
                                     }
                                 }
                             }
-                            if (!state.error.isNullOrBlank()) {
+                            val playbackError = if (state.licenseConnectionError) strings.licenseConnectionError else state.error
+                            if (!playbackError.isNullOrBlank()) {
                                 item {
                                     Surface(
                                         color = MaterialTheme.colorScheme.errorContainer,
@@ -827,7 +828,7 @@ fun NowPlayingScreen(
                                                 modifier = Modifier.size(20.dp),
                                             )
                                             Text(
-                                                state.error.orEmpty(),
+                                                playbackError,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                                 modifier = Modifier.weight(1f),

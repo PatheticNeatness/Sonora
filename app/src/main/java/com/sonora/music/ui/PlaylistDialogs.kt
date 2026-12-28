@@ -70,7 +70,7 @@ fun AddToPlaylistDialog(
 
     LaunchedEffect(Unit) {
         if (playlists.isEmpty()) loading = true
-        runCatching { repo.loadLibrary(force = false) }
+        runUiCatching { repo.loadLibrary(force = false) }
             .onSuccess { playlists = it.playlists }
             .onFailure { if (playlists.isEmpty()) error = friendlyLoadMessage(it, "Could not load your playlists.", strings) }
         loading = false
@@ -88,7 +88,7 @@ fun AddToPlaylistDialog(
             onSubmit = { name, desc, pickedCover, _ ->
                 busy = true
                 scope.launch {
-                    runCatching {
+                    runUiCatching {
                         repo.createLibraryPlaylist(
                             name = name,
                             description = desc,
@@ -160,7 +160,7 @@ fun AddToPlaylistDialog(
                                         busy = true
                                         error = null
                                         scope.launch {
-                                            runCatching { repo.addTrackToLibraryPlaylist(playlist.id, track) }
+                                            runUiCatching { repo.addTrackToLibraryPlaylist(playlist.id, track) }
                                                 .onSuccess {
                                                     busy = false
                                                     onDismiss()

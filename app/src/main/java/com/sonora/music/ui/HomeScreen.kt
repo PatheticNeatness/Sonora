@@ -115,7 +115,7 @@ fun HomeScreen(
         if (data == null) loading = true
         if (force) syncing = true
         error = null
-        runCatching { repo.loadHome(force = force) }
+        runUiCatching { repo.loadHome(force = force) }
             .onSuccess { data = it; error = null }
             .onFailure { failure ->
                 if (!isSilentNetworkFailure(context, failure)) {

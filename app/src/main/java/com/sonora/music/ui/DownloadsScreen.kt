@@ -246,8 +246,7 @@ fun DownloadsScreen(
                             )
                             val qualityTag = entry.quality?.shortTag()?.takeIf { it.isNotBlank() }
                             val lyricsTag = if (entry.hasLyrics) strings.lyricsLabel else null
-                            val isLocalOffline = entry.mainKeySetId != null || entry.mainPssh.isNullOrBlank()
-                            val fullLabel = if (isLocalOffline) strings.offlineAudio else strings.downloadedAudio
+                            val fullLabel = if (entry.requiresOnlineLicense) strings.needsOnlineLicense else strings.offlineAudio
                             Text(
                                 text = if (entry.kind == OfflineKind.FULL) {
                                     listOfNotNull(fullLabel, qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")

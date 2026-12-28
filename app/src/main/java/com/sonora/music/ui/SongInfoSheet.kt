@@ -224,8 +224,8 @@ fun AboutSongSheet(
                     val statusLabel = when {
                         offlineEntry.kind == OfflineKind.PREVIEW -> "Preview clip (offline)"
                         isLocalTranscoded -> "Full track (offline, transcoded)"
-                        offlineEntry.mainKeySetId != null -> "Full track (offline)"
-                        else -> "Full track (downloaded locally)"
+                        offlineEntry.requiresOnlineLicense -> strings.downloadedAudio
+                        else -> strings.offlineAudio
                     }
                     AboutInfoRow(strings.statusLabel, statusLabel)
 
@@ -251,8 +251,9 @@ fun AboutSongSheet(
                             val ext = offlineEntry.mainFile?.substringAfterLast('.', "")?.uppercase().orEmpty()
                             if (ext.isNotBlank()) "Unencrypted local $ext (100% offline)" else "Unencrypted local audio (100% offline)"
                         }
-                        offlineEntry.mainKeySetId != null -> "Widevine offline license saved"
-                        else -> "Widevine local HLS (license check on play)"
+                        offlineEntry.mainPssh.isNullOrBlank() -> strings.offlineAudio
+                        offlineEntry.requiresOnlineLicense -> strings.needsOnlineLicense
+                        else -> "Widevine offline license saved"
                     }
                     AboutInfoRow(strings.protectionLabel, licenseText)
 

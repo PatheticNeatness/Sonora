@@ -127,7 +127,7 @@ fun LoginScreen(
             val mediaUserToken = AppleAuthManager.mediaUserTokenFromCookie(cookieJar) ?: continue
             verifying = true
             status = "Session found — verifying with Apple Music…"
-            val result = runCatching { container.authManager.buildSession(cookieJar) }
+            val result = runUiCatching { container.authManager.buildSession(cookieJar) }
             result.onSuccess { session ->
                 container.sessionStore.save(session)
                 verifying = false

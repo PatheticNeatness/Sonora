@@ -150,7 +150,7 @@ fun LibraryScreen(
     val downloadedLibrarySongsCount = remember(uniqueLibrarySongs, offlineByKey, active) {
         uniqueLibrarySongs.count { t ->
             val st = computeDownloadState(t, offlineByKey, active)
-            st == TrackDownloadState.OFFLINE_FULL || st == TrackDownloadState.OFFLINE_PREVIEW
+            st.isSaved
         }
     }
     val allLibrarySongsDownloaded = uniqueLibrarySongs.isNotEmpty() && downloadedLibrarySongsCount >= uniqueLibrarySongs.size
@@ -196,7 +196,7 @@ fun LibraryScreen(
             syncError = null
         }
         error = null
-        runCatching { repo.loadLibrary(force = force) }
+        runUiCatching { repo.loadLibrary(force = force) }
             .onSuccess { data = it; syncError = null; error = null }
             .onFailure { failure ->
                 if (!isSilentNetworkFailure(context, failure)) {
@@ -264,7 +264,7 @@ fun LibraryScreen(
             onSubmit = { name, desc, pickedCover, _ ->
                 showCreatePlaylist = false
                 scope.launch {
-                    runCatching {
+                    runUiCatching {
                         repo.createLibraryPlaylist(name = name, description = desc, coverUri = pickedCover)
                     }.onSuccess { created ->
                         actionNotice = strings.createdPlaylistNotice(created.title)
@@ -290,7 +290,7 @@ fun LibraryScreen(
             onSubmit = { name, desc, pickedCover, clearCover ->
                 editingPlaylist = null
                 scope.launch {
-                    runCatching {
+                    runUiCatching {
                         repo.editLibraryPlaylist(
                             playlistId = target.id,
                             name = name,
@@ -340,7 +340,7 @@ fun LibraryScreen(
                 Button(onClick = {
                     deletingPlaylist = null
                     scope.launch {
-                        runCatching { repo.deleteLibraryPlaylist(target.id) }
+                        runUiCatching { repo.deleteLibraryPlaylist(target.id) }
                             .onSuccess { res ->
                                 actionNotice = res.message
                                 refreshTick++
@@ -599,7 +599,7 @@ fun LibraryScreen(
                     onDownloadPlaylist = { playlist ->
                         actionNotice = strings.preparingPlaylistDownloadNotice(playlist.title)
                         scope.launch {
-                            runCatching { repo.loadPlaylist(playlist.id, library = true, force = false) }
+                            runUiCatching { repo.loadPlaylist(playlist.id, library = true, force = false) }
                                 .onSuccess { detail ->
                                     val queued = downloads.enqueueAll(detail.tracks)
                                     actionNotice = when {
@@ -615,7 +615,7 @@ fun LibraryScreen(
                     },
                     onRemovePlaylistDownloads = { playlist ->
                         scope.launch {
-                            runCatching { repo.loadPlaylist(playlist.id, library = true, force = false) }
+                            runUiCatching { repo.loadPlaylist(playlist.id, library = true, force = false) }
                                 .onSuccess { detail ->
                                     val removed = downloads.removeAll(detail.tracks)
                                     actionNotice = if (removed > 0) {
@@ -843,7 +843,7 @@ private fun keyedLibraryContent(
                 ) { index, track ->
                     val isCurrent = activeTrackKey == track.stableKey
                     val dlState = computeDownloadState(track, offlineByKey, active)
-                    val isOffline = dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW
+                    val isOffline = dlState.isSaved
                     var trackMenuOpen by remember { mutableStateOf(false) }
                     Row(
                         modifier = Modifier.fillMaxWidth(),

@@ -2,8 +2,6 @@ package com.sonora.music.playback
 
 import android.content.ComponentName
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -29,6 +27,8 @@ import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.transcode.TranscodeCapabilities
 import com.sonora.music.core.OfflineKind
+import com.sonora.music.core.OfflineTrack
+import com.sonora.music.core.NetworkState
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
@@ -80,6 +80,7 @@ data class PlaybackUiState(
     val shuffle: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val error: String? = null,
+    val licenseConnectionError: Boolean = false,
     val notice: String? = null,
 ) {
     val hasNext: Boolean
@@ -88,6 +89,19 @@ data class PlaybackUiState(
     val hasPrevious: Boolean
         get() = queue.isNotEmpty() && (index > 0 || repeatMode == Player.REPEAT_MODE_ALL)
 }
+
+/** Only an online license request may need to look up a library track in the catalog. */
+internal suspend fun OfflineTrack.playbackLicenseId(
+    requested: Track,
+    lookup: suspend (Track, String, Boolean) -> String,
+): String? {
+    val id = licenseAdamId?.takeIf { it.isNotBlank() } ?: requested.streamableId ?: track.streamableId
+        ?: return null
+    return if (requiresOnlineLicense) lookup(requested, id, licenseIsLibrary ?: requested.isLibrary) else id
+}
+
+internal fun stopForLicenseConnectionError(drmFailure: Boolean, error: Throwable, online: Boolean): Boolean =
+    drmFailure && (!online || NetworkState.isNetworkFailure(error))
 
 /**
  * UI-facing playback controller. Owns the logical queue, resolves each track's Apple Music stream
@@ -169,8 +183,13 @@ class PlaybackCoordinator(
                 return
             }
             if (now != null && loadedOfflineKey == now.track.stableKey && now.isOffline && !now.isPreview) {
-                loadedOfflineKey = null
                 val track = now.track
+                // Switching to a network preview cannot repair a failed online license check.
+                if (stopForLicenseConnectionError(error.errorCodeNameStartsWithDrm(), error, isNetworkAvailable())) {
+                    showLicenseConnectionError(track)
+                    return
+                }
+                loadedOfflineKey = null
                 launchTrackedLoad { fallbackAfterOfflineError(track, friendlyError(error)) }
                 return
             }
@@ -309,6 +328,12 @@ class PlaybackCoordinator(
             }
             return
         }
+        if (current.nowPlaying.isOffline && !current.nowPlaying.isPreview &&
+            (c.currentMediaItem == null || c.playerError != null || current.licenseConnectionError)
+        ) {
+            loadIndex(current.index)
+            return
+        }
         if (c.isPlaying) {
             c.pause()
         } else {
@@ -399,7 +424,18 @@ class PlaybackCoordinator(
     }
 
     fun clearError() {
-        _state.update { it.copy(error = null) }
+        _state.update { it.copy(error = null, licenseConnectionError = false) }
+    }
+
+    private fun showLicenseConnectionError(track: Track) {
+        _state.update {
+            it.copy(
+                isLoading = false, isBuffering = false, isPlaying = false, loadingProgress = null,
+                nowPlaying = it.nowPlaying?.takeIf { now -> now.isOffline }
+                    ?: NowPlaying(offlineAwareTrack(track), "Downloaded", isOffline = true),
+                error = null, notice = null, licenseConnectionError = true,
+            )
+        }
     }
 
     private suspend fun awaitController(): MediaController = connected.await()
@@ -430,6 +466,7 @@ class PlaybackCoordinator(
                 isPlaying = false,
                 loadingProgress = null,
                 error = null,
+                licenseConnectionError = false,
                 notice = null,
                 positionMs = 0L,
                 durationMs = track.durationMs,
@@ -455,6 +492,10 @@ class PlaybackCoordinator(
         val snapshot = _state.value
         if (index !in snapshot.queue.indices) return
         val track = snapshot.queue[index]
+        if (downloads.readyFor(track.stableKey)?.requiresOnlineLicense == true && !isNetworkAvailable()) {
+            showLicenseConnectionError(track)
+            return
+        }
         val resolved = try {
             resolve(track)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -747,12 +788,6 @@ class PlaybackCoordinator(
                     savedPreviewFile = file
                 } else {
                 val mainPssh = offline.mainPssh
-                val mainKeySet = offline.mainKeySetId?.let { decodeBase64(it) }
-                val storedAdamId = offline.licenseAdamId?.takeIf { it.isNotBlank() } ?: track.streamableId
-                val licenseIsLibrary = offline.licenseIsLibrary ?: track.isLibrary
-                val adamId = storedAdamId?.let {
-                    hls.resolveLicenseAdamId(track, it, licenseIsLibrary)
-                }
                 if (mainPssh.isNullOrBlank()) {
                     // Plain local download (on-device FLAC/WAV transcode or uploaded progressive file).
                     return Resolved(
@@ -762,7 +797,10 @@ class PlaybackCoordinator(
                         quality = offline.quality,
                     )
                 }
-                if (mainPssh != null && adamId != null) {
+                val mainKeySet = offline.mainKeySetId?.takeIf { it.isNotBlank() }?.let { decodeBase64(it) }
+                val licenseIsLibrary = offline.licenseIsLibrary ?: track.isLibrary
+                val adamId = offline.playbackLicenseId(track, hls::resolveLicenseAdamId)
+                if (adamId != null) {
                     val drmBuilder = MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
                         .setLicenseUri(AppleWidevineDrmCallback.licenseUri(adamId, mainPssh, licenseIsLibrary))
                     if (mainKeySet != null) {
@@ -781,7 +819,7 @@ class PlaybackCoordinator(
                     }
                     return Resolved(
                         item = buildMediaItem(track, Uri.fromFile(file), drm, extras),
-                        sourceLabel = if (mainKeySet != null) "Offline" else "Downloaded",
+                        sourceLabel = if (offline.requiresOnlineLicense) "Downloaded" else "Offline",
                         isOffline = true,
                         quality = offline.quality,
                     )
@@ -1045,13 +1083,7 @@ class PlaybackCoordinator(
         )
     }
 
-    private fun isNetworkAvailable(): Boolean {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return true
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+    private fun isNetworkAvailable(): Boolean = NetworkState.isOnline(appContext)
 
     private fun offlineAwareTrack(track: Track): Track {
         val artwork = downloads.readyFor(track.stableKey)?.displayArtworkUrl

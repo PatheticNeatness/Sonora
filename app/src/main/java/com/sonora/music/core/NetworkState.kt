@@ -34,7 +34,8 @@ object NetworkState {
                 return true
             }
             val message = current.message.orEmpty().lowercase()
-            if ("unable to resolve host" in message ||
+            if ("android_getaddrinfo failed" in message ||
+                "unable to resolve host" in message ||
                 "failed to connect" in message ||
                 "network is unreachable" in message ||
                 "no address associated with hostname" in message ||

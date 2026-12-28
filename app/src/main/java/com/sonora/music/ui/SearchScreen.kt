@@ -108,7 +108,7 @@ fun SearchScreen(
         if (searchTick == 0 || pendingTerm.isBlank()) return@LaunchedEffect
         loading = true
         error = null
-        runCatching { repo.search(pendingTerm) }
+        runUiCatching { repo.search(pendingTerm) }
             .onSuccess { results = it; error = null }
             .onFailure { failure ->
                 error = if (isSilentNetworkFailure(context, failure)) null else friendlyLoadMessage(failure, "Search failed.", strings)

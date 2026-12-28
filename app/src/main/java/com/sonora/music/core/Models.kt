@@ -429,6 +429,12 @@ data class OfflineTrack(
     /** Target pixel size used when the cached cover was fetched; null for older 600px covers. */
     val artworkQuality: Int? = null,
 ) {
+    /** A complete audio file can still require an online license at playback time. */
+    val requiresOnlineLicense: Boolean
+        get() = kind == OfflineKind.FULL && !mainPssh.isNullOrBlank() &&
+            (mainKeySetId.isNullOrBlank() ||
+                (!introFile.isNullOrBlank() && !introPssh.isNullOrBlank() && introKeySetId.isNullOrBlank()))
+
     /** Artwork shown for this offline entry: local cached/custom cover when present, else remote. */
     val displayArtworkUrl: String?
         get() = artworkUri?.takeIf { it.isNotBlank() } ?: track.artworkUrl

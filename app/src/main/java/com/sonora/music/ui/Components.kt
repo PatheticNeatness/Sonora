@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowCircleDown
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -145,7 +146,19 @@ fun Modifier.dismissKeyboardOnTapOutside(): Modifier {
     }
 }
 
-enum class TrackDownloadState { NONE, QUEUED, DOWNLOADING, FAILED, OFFLINE_FULL, OFFLINE_PREVIEW }
+enum class TrackDownloadState {
+    NONE, QUEUED, DOWNLOADING, FAILED, OFFLINE_FULL, OFFLINE_PREVIEW, NEEDS_CONNECTION;
+
+    val hasFullDownload: Boolean get() = this == OFFLINE_FULL || this == NEEDS_CONNECTION
+    val isSaved: Boolean get() = hasFullDownload || this == OFFLINE_PREVIEW
+}
+
+private val OfflineTrack.downloadState: TrackDownloadState
+    get() = when {
+        kind == OfflineKind.PREVIEW -> TrackDownloadState.OFFLINE_PREVIEW
+        requiresOnlineLicense -> TrackDownloadState.NEEDS_CONNECTION
+        else -> TrackDownloadState.OFFLINE_FULL
+    }
 
 fun computeDownloadState(
     track: Track,
@@ -154,7 +167,7 @@ fun computeDownloadState(
 ): TrackDownloadState {
     val key = track.stableKey
     offline.firstOrNull { it.track.stableKey == key }?.let {
-        return if (it.kind == OfflineKind.FULL) TrackDownloadState.OFFLINE_FULL else TrackDownloadState.OFFLINE_PREVIEW
+        return it.downloadState
     }
     return when (active[key]?.status) {
         DownloadStatus.QUEUED -> TrackDownloadState.QUEUED
@@ -171,7 +184,7 @@ fun computeDownloadState(
 ): TrackDownloadState {
     val key = track.stableKey
     offlineByKey[key]?.let {
-        return if (it.kind == OfflineKind.FULL) TrackDownloadState.OFFLINE_FULL else TrackDownloadState.OFFLINE_PREVIEW
+        return it.downloadState
     }
     return when (active[key]?.status) {
         DownloadStatus.QUEUED -> TrackDownloadState.QUEUED
@@ -515,6 +528,22 @@ fun SignInPromptCard(
 }
 
 @Composable
+private fun SavedTrackIcon(state: TrackDownloadState, tint: Color, modifier: Modifier) {
+    val strings = LocalStrings.current
+    Icon(
+        imageVector = if (state == TrackDownloadState.NEEDS_CONNECTION) Icons.Rounded.CloudDone else Icons.Rounded.ArrowCircleDown,
+        contentDescription = when (state) {
+            TrackDownloadState.NEEDS_CONNECTION -> strings.needsOnlineLicense
+            TrackDownloadState.OFFLINE_PREVIEW -> strings.previewClip
+            else -> strings.offlineAudio
+        },
+        tint = if (state == TrackDownloadState.OFFLINE_FULL) tint.copy(alpha = 0.72f)
+            else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f),
+        modifier = modifier,
+    )
+}
+
+@Composable
 fun TrackDownloadButton(
     state: TrackDownloadState,
     onClick: () -> Unit,
@@ -523,21 +552,9 @@ fun TrackDownloadButton(
     showDownloadedIcon: Boolean = true,
 ) {
     when (state) {
-        TrackDownloadState.OFFLINE_FULL -> if (showDownloadedIcon) {
-            Icon(
-                imageVector = Icons.Rounded.ArrowCircleDown,
-                contentDescription = "Saved offline",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                modifier = modifier.padding(8.dp).size(18.dp),
-            )
-        }
-        TrackDownloadState.OFFLINE_PREVIEW -> if (showDownloadedIcon) {
-            Icon(
-                imageVector = Icons.Rounded.ArrowCircleDown,
-                contentDescription = "Saved as preview clip",
-                tint = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f),
-                modifier = modifier.padding(8.dp).size(18.dp),
-            )
+        TrackDownloadState.OFFLINE_FULL, TrackDownloadState.OFFLINE_PREVIEW,
+        TrackDownloadState.NEEDS_CONNECTION -> if (showDownloadedIcon) {
+            SavedTrackIcon(state, MaterialTheme.colorScheme.onSurfaceVariant, modifier.padding(8.dp).size(18.dp))
         }
         TrackDownloadState.DOWNLOADING -> {
             val clamped = progress?.coerceIn(0f, 1f)
@@ -665,7 +682,7 @@ fun TrackRow(
     val focusManager = LocalFocusManager.current
     val isDownloading = downloadState == TrackDownloadState.DOWNLOADING
     val isQueued = downloadState == TrackDownloadState.QUEUED
-    val isOffline = downloadState == TrackDownloadState.OFFLINE_FULL || downloadState == TrackDownloadState.OFFLINE_PREVIEW
+    val isOffline = downloadState.isSaved
     val rawProgress = downloadProgress?.coerceIn(0f, 1f)
     val subtitleText = remember(track.artist, track.album) {
         when {
@@ -769,20 +786,7 @@ fun TrackRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (showDownload && isOffline && !showQualityRow) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowCircleDown,
-                            contentDescription = if (downloadState == TrackDownloadState.OFFLINE_FULL) {
-                                "Saved offline"
-                            } else {
-                                "Saved preview"
-                            },
-                            tint = if (downloadState == TrackDownloadState.OFFLINE_FULL) {
-                                subtitleColor.copy(alpha = 0.72f)
-                            } else {
-                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.80f)
-                            },
-                            modifier = Modifier.size(13.dp),
-                        )
+                        SavedTrackIcon(downloadState, subtitleColor, Modifier.size(13.dp))
                     }
                     Text(
                         text = subtitleText,
@@ -798,20 +802,7 @@ fun TrackRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowCircleDown,
-                            contentDescription = if (downloadState == TrackDownloadState.OFFLINE_FULL) {
-                                "Saved offline"
-                            } else {
-                                "Saved preview"
-                            },
-                            tint = if (downloadState == TrackDownloadState.OFFLINE_FULL) {
-                                subtitleColor.copy(alpha = 0.72f)
-                            } else {
-                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.80f)
-                            },
-                            modifier = Modifier.size(12.dp),
-                        )
+                        SavedTrackIcon(downloadState, subtitleColor, Modifier.size(12.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),

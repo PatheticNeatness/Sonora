@@ -3,6 +3,23 @@ package com.sonora.music.ui
 import android.content.Context
 import android.widget.Toast
 import com.sonora.music.core.NetworkState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+/** A disposed or superseded screen must not publish a result or show a failure toast. */
+internal suspend inline fun <T> runUiCatching(block: () -> T): Result<T> {
+    val result = try {
+        Result.success(block())
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+    // Some clients finish with an IOException (or a cached value) after cancellation.
+    currentCoroutineContext().ensureActive()
+    return result
+}
 
 fun friendlyLoadMessage(error: Throwable, fallback: String, strings: SonoraStrings): String =
     if (NetworkState.isNetworkFailure(error)) {

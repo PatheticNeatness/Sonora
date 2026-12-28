@@ -298,7 +298,8 @@ private fun ReleaseScreen(
         var prog = 0
         for (t in uniqueTracks) {
             when (computeDownloadState(t, offlineByKey, active)) {
-                TrackDownloadState.OFFLINE_FULL, TrackDownloadState.OFFLINE_PREVIEW -> dl++
+                TrackDownloadState.OFFLINE_FULL, TrackDownloadState.OFFLINE_PREVIEW,
+                TrackDownloadState.NEEDS_CONNECTION -> dl++
                 TrackDownloadState.QUEUED, TrackDownloadState.DOWNLOADING -> prog++
                 else -> Unit
             }
@@ -367,7 +368,7 @@ private fun ReleaseScreen(
             syncError = null
         }
         error = null
-        runCatching { load(force) }
+        runUiCatching { load(force) }
             .onSuccess { detail = it; syncError = null; error = null }
             .onFailure { failure ->
                 if (!isSilentNetworkFailure(context, failure)) {
@@ -439,7 +440,7 @@ private fun ReleaseScreen(
             onSubmit = { name, desc, pickedCover, clearCover ->
                 showEditDialog = false
                 scope.launch {
-                    runCatching {
+                    runUiCatching {
                         repo.editLibraryPlaylist(
                             playlistId = editablePlaylist.id,
                             name = name,
@@ -470,7 +471,7 @@ private fun ReleaseScreen(
                 Button(onClick = {
                     showDeleteConfirm = false
                     scope.launch {
-                        runCatching { repo.deleteLibraryPlaylist(editablePlaylist.id) }
+                        runUiCatching { repo.deleteLibraryPlaylist(editablePlaylist.id) }
                             .onSuccess {
                                 onPlaylistMutated()
                                 onBack()
@@ -843,7 +844,7 @@ private fun ReleaseScreen(
                             val isCurrent = activeTrackKey == track.stableKey
                             val isHighlighted = highlightedTrackKey == track.stableKey
                             val dlState = computeDownloadState(track, offlineByKey, active)
-                            val isOffline = dlState == TrackDownloadState.OFFLINE_FULL || dlState == TrackDownloadState.OFFLINE_PREVIEW
+                            val isOffline = dlState.isSaved
                             var trackMenuOpen by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
@@ -937,7 +938,7 @@ private fun ReleaseScreen(
                                                         return@DropdownMenuItem
                                                     }
                                                     scope.launch {
-                                                        runCatching { repo.addSongToLibrary(track) }
+                                                        runUiCatching { repo.addSongToLibrary(track) }
                                                             .onSuccess { actionNotice = "${strings.addToLibrary}: \"${track.title}\"" }
                                                             .onFailure { actionNotice = it.message ?: strings.somethingWentWrong }
                                                     }
@@ -950,7 +951,7 @@ private fun ReleaseScreen(
                                                     onClick = {
                                                         trackMenuOpen = false
                                                         scope.launch {
-                                                            runCatching { repo.removeTrackFromLibraryPlaylist(editablePlaylist.id, track) }
+                                                            runUiCatching { repo.removeTrackFromLibraryPlaylist(editablePlaylist.id, track) }
                                                                 .onSuccess {
                                                                     actionNotice = "${strings.removeFromPlaylist}: \"${track.title}\""
                                                                     onPlaylistMutated()
@@ -1275,7 +1276,7 @@ fun ChartsScreen(
             syncError = null
         }
         error = null
-        runCatching { repo.loadCharts(type, force = force) }
+        runUiCatching { repo.loadCharts(type, force = force) }
             .onSuccess { data = it; syncError = null; error = null }
             .onFailure { failure ->
                 if (!isSilentNetworkFailure(context, failure)) {
@@ -1487,7 +1488,7 @@ fun ArtistScreen(
         if (detail == null) loading = true
         if (force) syncing = true
         error = null
-        runCatching { repo.loadArtist(artistId) }
+        runUiCatching { repo.loadArtist(artistId) }
             .onSuccess { detail = it; error = null }
             .onFailure { failure ->
                 if (!isSilentNetworkFailure(context, failure)) {
