@@ -97,6 +97,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -554,7 +555,11 @@ fun SonoraRoot() {
                 val detailCovered = showSettings || nowPlayingOpen || showLogin
                 AnimatedContent(
                     targetState = route as? Route.PlaylistRoute,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // AnimatedContent draws the incoming screen above the outgoing one. Keep the
+                        // exiting playlist below the returning tabs so closing matches a tab switch.
+                        .zIndex(if (route is Route.PlaylistRoute) 0f else -1f),
                     transitionSpec = {
                         val enterFromRight = slideInHorizontally(tween(190)) { it / 18 } + fadeIn(tween(170))
                         val exitToRight = slideOutHorizontally(tween(160)) { it / 20 } + fadeOut(tween(130))

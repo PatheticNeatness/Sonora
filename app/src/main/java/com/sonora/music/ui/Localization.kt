@@ -791,6 +791,14 @@ class SonoraStrings(
             else -> "Search playlist"
         }
 
+    val librarySongsSearchPlaceholder: String
+        get() = when (languageCode) {
+            "ru" -> "Поиск в песнях"
+            "fr" -> "Rechercher dans les titres"
+            "ko" -> "노래 검색"
+            else -> "Search songs"
+        }
+
     val noMatchingSongsTitle: String
         get() = when (languageCode) {
             "ru" -> "Ничего не найдено"
@@ -804,6 +812,13 @@ class SonoraStrings(
         "fr" -> "Aucun titre ne correspond à « $query » dans cette playlist."
         "ko" -> "이 플레이리스트에서 \"$query\"와 일치하는 노래가 없습니다."
         else -> "No songs match \"$query\" in this playlist."
+    }
+
+    fun noMatchingLibrarySongsMessage(query: String): String = when (languageCode) {
+        "ru" -> "В вашей медиатеке нет треков по запросу «$query»."
+        "fr" -> "Aucun titre ne correspond à « $query » dans votre bibliothèque."
+        "ko" -> "보관함에서 \"$query\"와 일치하는 노래가 없습니다."
+        else -> "No songs match \"$query\" in your library."
     }
 
     val noPlayableTracksTitle: String

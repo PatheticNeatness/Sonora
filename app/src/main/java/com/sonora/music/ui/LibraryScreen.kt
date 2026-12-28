@@ -2,6 +2,12 @@ package com.sonora.music.ui
 
 import com.sonora.music.core.downloadIndex
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +28,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
@@ -31,6 +41,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
@@ -40,6 +51,7 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,11 +79,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.Album
@@ -93,6 +115,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -116,6 +139,7 @@ fun LibraryScreen(
     val checkLicenses = rememberLicenseCheck(downloads, session != null, onSignIn)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val strings = LocalStrings.current
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val cacheKey = "${token.orEmpty()}:$storefront"
@@ -140,6 +164,9 @@ fun LibraryScreen(
     var actionNotice by remember { mutableStateOf<String?>(null) }
     var pendingFocusTrackKey by remember { mutableStateOf<String?>(null) }
     val listState = remember(currentTab) { LazyListState() }
+    var songsSearchQuery by remember(cacheKey, currentTab) { mutableStateOf("") }
+    var songsSearchRevealed by remember(cacheKey, currentTab) { mutableStateOf(false) }
+    val songsSearchRevealThresholdPx = with(LocalDensity.current) { 44.dp.toPx() }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     var pendingLicenseCounts by remember(cacheKey) { mutableStateOf<Map<String, Int>>(emptyMap()) }
@@ -164,20 +191,73 @@ fun LibraryScreen(
 
     LaunchedEffect(focusRequest) {
         if (focusRequest != null) {
+            if (focusRequest.first == 1) {
+                songsSearchQuery = ""
+                songsSearchRevealed = false
+            }
             selectedTab = focusRequest.first
             pendingFocusTrackKey = focusRequest.second
             onFocusHandled()
         }
     }
 
-    LaunchedEffect(pendingFocusTrackKey, currentTab, data?.songs?.size, settings.librarySongSort) {
+    LaunchedEffect(pendingFocusTrackKey, currentTab, data?.songs?.size, settings.librarySongSort, syncError) {
         val key = pendingFocusTrackKey ?: return@LaunchedEffect
         val songs = data?.songs?.sortedByOption(settings.librarySongSort) ?: return@LaunchedEffect
         if (currentTab != 1) return@LaunchedEffect
         val idx = songs.indexOfFirst { it.stableKey == key }
         if (idx >= 0) {
-            listState.animateScrollToItem(idx)
+            val headers = 1 + if (syncError != null) 1 else 0
+            listState.animateScrollToItem(idx + headers)
             pendingFocusTrackKey = null
+        }
+    }
+
+    LaunchedEffect(currentTab, listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling && currentTab == 1) focusManager.clearFocus()
+            }
+    }
+    val songsSearchConnection = remember(cacheKey, currentTab, listState, songsSearchRevealThresholdPx) {
+        object : NestedScrollConnection {
+            private var pullDistance = 0f
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (currentTab != 1) return Offset.Zero
+                // Intercept the initial downward overscroll at the top of Songs to reveal search
+                // without also triggering PullToRefreshBox.
+                if (source == NestedScrollSource.UserInput &&
+                    !songsSearchRevealed &&
+                    !listState.canScrollBackward &&
+                    available.y > 0f
+                ) {
+                    pullDistance += available.y
+                    if (pullDistance >= songsSearchRevealThresholdPx) {
+                        songsSearchRevealed = true
+                        pullDistance = 0f
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (currentTab != 1) return Offset.Zero
+                if (songsSearchRevealed && songsSearchQuery.isBlank() &&
+                    source == NestedScrollSource.UserInput && consumed.y < -8f
+                ) {
+                    songsSearchRevealed = false
+                    pullDistance = 0f
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                pullDistance = 0f
+                return Velocity.Zero
+            }
         }
     }
 
@@ -379,6 +459,7 @@ fun LibraryScreen(
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize().dismissKeyboardOnTapOutside(),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
@@ -615,6 +696,10 @@ fun LibraryScreen(
                 else -> KeyedLibraryContent(
                     tab = currentTab,
                     data = sortedLibrary,
+                    songsSearchQuery = songsSearchQuery,
+                    onSongsSearchQueryChange = { songsSearchQuery = it },
+                    songsSearchRevealed = songsSearchRevealed,
+                    songsScrollConnection = songsSearchConnection,
                     recentItems = recentLibraryItems,
                     pinnedPlaylistIds = pinnedPlaylistIdSet,
                     recentlyAddedGrid = settings.recentlyAddedGrid,
@@ -689,6 +774,10 @@ fun LibraryScreen(
 private fun KeyedLibraryContent(
     tab: Int,
     data: LibraryData,
+    songsSearchQuery: String,
+    onSongsSearchQueryChange: (String) -> Unit,
+    songsSearchRevealed: Boolean,
+    songsScrollConnection: NestedScrollConnection,
     recentItems: List<RecentLibraryItem>,
     pinnedPlaylistIds: Set<String>,
     recentlyAddedGrid: Boolean,
@@ -724,7 +813,23 @@ private fun KeyedLibraryContent(
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val strings = LocalStrings.current
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val recentGridRows = remember(recentItems) { recentItems.chunked(2) }
+    val displayedSongs = remember(data.songs, songsSearchQuery) {
+        if (songsSearchQuery.isBlank()) {
+            data.songs
+        } else {
+            val terms = songsSearchQuery.trim().lowercase()
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+            data.songs.filter { track ->
+                val haystack = listOf(track.title, track.album, track.artist)
+                    .joinToString(" ")
+                    .lowercase()
+                terms.all { haystack.contains(it) }
+            }
+        }
+    }
     PullToRefreshBox(
         isRefreshing = syncing,
         onRefresh = { if (!syncing) onSync() },
@@ -858,12 +963,54 @@ private fun KeyedLibraryContent(
             }
             1 -> LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().nestedScroll(songsScrollConnection),
                 contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
             ) {
                 if (syncError != null) {
                     item(key = "library-songs-error") {
                         TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
+                    }
+                }
+                item(key = "library-songs-search") {
+                    AnimatedVisibility(
+                        visible = songsSearchRevealed || songsSearchQuery.isNotBlank(),
+                        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                    ) {
+                        val style = MaterialTheme.typography.bodyMedium
+                        BasicTextField(
+                            value = songsSearchQuery,
+                            onValueChange = onSongsSearchQueryChange,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+                            textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                            decorationBox = { input ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Search, null, modifier = Modifier.size(20.dp))
+                                    Box(Modifier.weight(1f).padding(end = 8.dp)) {
+                                        if (songsSearchQuery.isEmpty()) {
+                                            Text(strings.librarySongsSearchPlaceholder, style = style,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        input()
+                                    }
+                                    if (songsSearchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { onSongsSearchQueryChange("") }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = strings.clearSearch)
+                                        }
+                                    }
+                                }
+                            },
+                        )
                     }
                 }
                 if (data.songs.isEmpty()) {
@@ -874,9 +1021,17 @@ private fun KeyedLibraryContent(
                             message = strings.noLibrarySongsMessage,
                         )
                     }
+                } else if (songsSearchQuery.isNotBlank() && displayedSongs.isEmpty()) {
+                    item {
+                        EmptyState(
+                            icon = Icons.Rounded.Search,
+                            title = strings.noMatchingSongsTitle,
+                            message = strings.noMatchingLibrarySongsMessage(songsSearchQuery.trim()),
+                        )
+                    }
                 }
                 itemsIndexed(
-                    items = data.songs,
+                    items = displayedSongs,
                     key = { index, t -> "${t.stableKey}-$index" },
                     contentType = { _, _ -> "track" },
                 ) { index, track ->
@@ -892,7 +1047,10 @@ private fun KeyedLibraryContent(
                             track = offlineDisplayTrack(track, offlineByKey),
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && isTrackPlaying,
-                            onClick = { playback.playQueue(data.songs, index, origin = PlaybackOrigin.LibrarySongsOrigin) },
+                            onClick = {
+                                focusManager.clearFocus()
+                                playback.playQueue(displayedSongs, index, origin = PlaybackOrigin.LibrarySongsOrigin)
+                            },
                             downloadState = dlState,
                             downloadProgress = computeDownloadProgress(track, active),
                             downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
