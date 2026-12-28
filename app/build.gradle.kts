@@ -16,8 +16,8 @@ android {
         applicationId = "com.sonora.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 53
-        versionName = "1.9.2"
+        versionCode = 54
+        versionName = "1.9.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val githubRepo = (findProperty("sonora.githubRepo") as String?) ?: "PatheticNeatness/Sonora"
         buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")

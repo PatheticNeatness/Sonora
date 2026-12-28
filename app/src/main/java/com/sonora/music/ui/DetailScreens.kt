@@ -1058,15 +1058,15 @@ private fun PlaylistJumpOverlay(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlaylistJumpButton(
-                icon = Icons.Rounded.KeyboardArrowUp,
-                contentDescription = "Jump to top of playlist",
-                onClick = onJumpTop,
-            )
-            PlaylistJumpButton(
                 icon = Icons.Rounded.GraphicEq,
                 contentDescription = LocalStrings.current.jumpToPlaying,
                 enabled = canJumpToPlaying,
                 onClick = onJumpPlaying,
+            )
+            PlaylistJumpButton(
+                icon = Icons.Rounded.KeyboardArrowUp,
+                contentDescription = "Jump to top of playlist",
+                onClick = onJumpTop,
             )
             PlaylistJumpButton(
                 icon = Icons.Rounded.KeyboardArrowDown,
