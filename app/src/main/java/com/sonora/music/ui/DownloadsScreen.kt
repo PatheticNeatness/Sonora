@@ -92,15 +92,16 @@ internal fun rememberLicenseCheck(
     return { loadTracks ->
         when {
             !signedIn -> onSignIn()
-            checking -> notify(strings.checkingOfflineLicenses)
+            checking || downloads.licenseProgress.value != null -> notify(strings.licenseCheckAlreadyRunning)
             else -> {
                 checking = true
                 scope.launch {
                     try {
                         runUiCatching { downloads.enqueueLicenseCheck(loadTracks()) }
-                            .onSuccess { count ->
+                            .onSuccess { result ->
                                 notify(when {
-                                    count == 0 -> strings.licenseCheckResult(0, 0)
+                                    result.alreadyRunning -> strings.licenseCheckAlreadyRunning
+                                    result.queued == 0 -> strings.licenseCheckResult(0, 0)
                                     !NetworkState.isOnline(context) -> strings.waitingForInternet
                                     else -> strings.checkingOfflineLicenses
                                 })

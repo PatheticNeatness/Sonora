@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,8 +88,13 @@ import com.sonora.music.data.MusicRepository
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,6 +133,7 @@ fun LibraryScreen(
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var editingPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var deletingPlaylist by remember { mutableStateOf<Playlist?>(null) }
+    var removeDownloadsPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var aboutSongTrack by remember { mutableStateOf<Track?>(null) }
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
@@ -134,6 +142,7 @@ fun LibraryScreen(
     val listState = remember(currentTab) { LazyListState() }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
+    var pendingLicenseCounts by remember(cacheKey) { mutableStateOf<Map<String, Int>>(emptyMap()) }
     val active by downloads.active.collectAsStateWithLifecycle()
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
@@ -337,6 +346,36 @@ fun LibraryScreen(
                     .onFailure { err -> actionNotice = err.message ?: strings.somethingWentWrong }
             }
         }
+    }
+
+    removeDownloadsPlaylist?.let { target ->
+        AlertDialog(
+            onDismissRequest = { removeDownloadsPlaylist = null },
+            title = { Text(strings.removeAllDownloadsTitle) },
+            text = { Text(strings.removePlaylistDownloadsConfirmText(target.title)) },
+            confirmButton = {
+                Button(onClick = {
+                    removeDownloadsPlaylist = null
+                    scope.launch {
+                        runUiCatching { repo.loadPlaylist(target.id, library = true, force = false) }
+                            .onSuccess { detail ->
+                                val removed = downloads.removeAll(detail.tracks)
+                                actionNotice = if (removed > 0) {
+                                    strings.removedDownloadsNotice(removed, target.title)
+                                } else {
+                                    strings.noDownloadedSongsInPlaylistNotice(target.title)
+                                }
+                            }
+                            .onFailure { err ->
+                                actionNotice = err.message ?: strings.somethingWentWrong
+                            }
+                    }
+                }) { Text(strings.removeAll) }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeDownloadsPlaylist = null }) { Text(strings.cancel) }
+            },
+        )
     }
 
     Scaffold(
@@ -546,6 +585,25 @@ fun LibraryScreen(
             val recentLibraryItems = remember(library?.playlists, library?.albums) {
                 buildRecentLibraryItems(library?.playlists.orEmpty(), library?.albums.orEmpty())
             }
+            LaunchedEffect(sortedLibrary?.playlists, offline, token) {
+                val playlists = sortedLibrary?.playlists.orEmpty()
+                if (token == null || playlists.isEmpty() || offline.none { it.requiresOnlineLicense }) {
+                    if (pendingLicenseCounts.isNotEmpty()) pendingLicenseCounts = emptyMap()
+                    return@LaunchedEffect
+                }
+                pendingLicenseCounts = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        playlists.map { playlist ->
+                            async {
+                                val tracks = repo.peekPlaylist(playlist.id, library = true)?.tracks
+                                    ?: return@async null
+                                val count = downloads.pendingLicenseCount(tracks)
+                                if (count > 0) playlist.id to count else null
+                            }
+                        }.awaitAll().filterNotNull().toMap()
+                    }
+                }
+            }
             when {
                 loading && sortedLibrary == null -> Box(Modifier.fillMaxSize()) {
                     AppLoading(label = strings.loadingLibrary, modifier = Modifier.align(Alignment.Center))
@@ -595,25 +653,11 @@ fun LibraryScreen(
                                 }
                         }
                     },
+                    pendingLicenseCounts = pendingLicenseCounts,
                     onCheckPlaylistLicenses = { playlist ->
                         checkLicenses { repo.loadPlaylist(playlist.id, library = true, force = false).tracks }
                     },
-                    onRemovePlaylistDownloads = { playlist ->
-                        scope.launch {
-                            runUiCatching { repo.loadPlaylist(playlist.id, library = true, force = false) }
-                                .onSuccess { detail ->
-                                    val removed = downloads.removeAll(detail.tracks)
-                                    actionNotice = if (removed > 0) {
-                                        strings.removedDownloadsNotice(removed, playlist.title)
-                                    } else {
-                                        strings.noDownloadedSongsInPlaylistNotice(playlist.title)
-                                    }
-                                }
-                                .onFailure { err ->
-                                    actionNotice = err.message ?: strings.somethingWentWrong
-                                }
-                        }
-                    },
+                    onRemovePlaylistDownloads = { playlist -> removeDownloadsPlaylist = playlist },
                     onEditPlaylist = { editingPlaylist = it },
                     onDeletePlaylist = { deletingPlaylist = it },
                     onAddSongToPlaylist = { addToPlaylistTrack = it },
@@ -657,6 +701,7 @@ private fun KeyedLibraryContent(
     offline: List<com.sonora.music.core.OfflineTrack>,
     offlineByKey: Map<String, com.sonora.music.core.OfflineTrack>,
     active: Map<String, com.sonora.music.download.DownloadProgress>,
+    pendingLicenseCounts: Map<String, Int>,
     hiddenCount: Int,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
@@ -712,6 +757,7 @@ private fun KeyedLibraryContent(
                         onTogglePin = { onTogglePinPlaylist(playlist) },
                         onClick = { onOpenPlaylist(playlist) },
                         onDownload = { onDownloadPlaylist(playlist) },
+                        pendingLicenseFixCount = pendingLicenseCounts[playlist.id] ?: 0,
                         onCheckLicenses = { onCheckPlaylistLicenses(playlist) },
                         onRemoveDownloads = { onRemovePlaylistDownloads(playlist) },
                         onEdit = { onEditPlaylist(playlist) },
@@ -791,6 +837,7 @@ private fun KeyedLibraryContent(
                                 onTogglePin = { onTogglePinPlaylist(item.playlist) },
                                 onClick = { onOpenPlaylist(item.playlist) },
                                 onDownload = { onDownloadPlaylist(item.playlist) },
+                                pendingLicenseFixCount = pendingLicenseCounts[item.playlist.id] ?: 0,
                                 onCheckLicenses = { onCheckPlaylistLicenses(item.playlist) },
                                 onRemoveDownloads = { onRemovePlaylistDownloads(item.playlist) },
                                 onEdit = { onEditPlaylist(item.playlist) },
@@ -981,12 +1028,14 @@ private fun LibraryPlaylistRow(
     onTogglePin: () -> Unit,
     onClick: () -> Unit,
     onDownload: () -> Unit,
+    pendingLicenseFixCount: Int = 0,
     onCheckLicenses: () -> Unit,
     onRemoveDownloads: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val strings = LocalStrings.current
+    val licenseFixRunning = LocalLicenseProgress.current != null
     var menuOpen by remember { mutableStateOf(false) }
     val subtitle = listOf(
         playlist.curator.takeIf { it.isNotBlank() },
@@ -1029,6 +1078,45 @@ private fun LibraryPlaylistRow(
             if (subtitle.isNotBlank()) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            if (pendingLicenseFixCount > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = strings.licenseFixNeededLabel(pendingLicenseFixCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Surface(
+                        onClick = onCheckLicenses,
+                        enabled = !licenseFixRunning,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(24.dp),
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            if (licenseFixRunning) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = strings.checkOfflineLicensesWithCount(pendingLicenseFixCount),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
         Box {
             IconButton(onClick = { menuOpen = true }) {
@@ -1052,14 +1140,17 @@ private fun LibraryPlaylistRow(
                             onDownload()
                         },
                     )
-                    DropdownMenuItem(
-                        text = { Text(strings.checkOfflineLicenses) },
-                        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                        onClick = {
-                            menuOpen = false
-                            onCheckLicenses()
-                        },
-                    )
+                    if (pendingLicenseFixCount > 0) {
+                        DropdownMenuItem(
+                            text = { Text(strings.checkOfflineLicensesWithCount(pendingLicenseFixCount)) },
+                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                            enabled = !licenseFixRunning,
+                            onClick = {
+                                menuOpen = false
+                                onCheckLicenses()
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(strings.editPlaylist) },
                         leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },

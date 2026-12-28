@@ -42,7 +42,8 @@ data class AppSettings(
     val librarySongSort: SongSortOption = SongSortOption.DEFAULT,
     val playlistTrackSort: SongSortOption = SongSortOption.DEFAULT,
     val playlistStart: PlaylistStart = PlaylistStart.PLAYING,
-    val showPlaylistNumbers: Boolean = true,
+    val showPlaylistNumbers: Boolean = false,
+    val soundEnhancement: SoundEnhancementSettings = SoundEnhancementSettings(),
     val libraryPlaylistSort: PlaylistSortOption = PlaylistSortOption.RECENTLY_ADDED,
     val libraryAlbumSort: AlbumSortOption = AlbumSortOption.RECENTLY_ADDED,
     val pinnedPlaylistIds: List<String> = emptyList(),
@@ -86,7 +87,13 @@ class AppPrefs(context: Context) {
             librarySongSort = readEnum(KEY_LIBRARY_SONG_SORT, SongSortOption.DEFAULT),
             playlistTrackSort = readEnum(KEY_PLAYLIST_TRACK_SORT, SongSortOption.DEFAULT),
             playlistStart = readEnum(KEY_PLAYLIST_START, PlaylistStart.PLAYING),
-            showPlaylistNumbers = prefs.getBoolean(KEY_PLAYLIST_NUMBERS, true),
+            showPlaylistNumbers = prefs.getBoolean(KEY_PLAYLIST_NUMBERS, false),
+            soundEnhancement = SoundEnhancementSettings(
+                enabled = prefs.getBoolean(KEY_SOUND_ENHANCED, false),
+                preset = readEnum(KEY_SOUND_PRESET, SoundEnhancementPreset.CLARITY),
+                bassBoostPercent = prefs.getInt(KEY_SOUND_BASS, 0).coerceIn(0, 100),
+                clarityPercent = prefs.getInt(KEY_SOUND_CLARITY, 0).coerceIn(0, 100),
+            ),
             libraryPlaylistSort = readEnum(KEY_LIBRARY_PLAYLIST_SORT, PlaylistSortOption.RECENTLY_ADDED),
             libraryAlbumSort = readEnum(KEY_LIBRARY_ALBUM_SORT, AlbumSortOption.RECENTLY_ADDED),
             pinnedPlaylistIds = readPinnedPlaylistIds(),
@@ -187,6 +194,36 @@ class AppPrefs(context: Context) {
     fun setShowPlaylistNumbers(show: Boolean) {
         prefs.edit().putBoolean(KEY_PLAYLIST_NUMBERS, show).apply()
         _settings.value = _settings.value.copy(showPlaylistNumbers = show)
+    }
+
+    fun setSoundEnhancementEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SOUND_ENHANCED, enabled).apply()
+        _settings.value = _settings.value.copy(
+            soundEnhancement = _settings.value.soundEnhancement.copy(enabled = enabled),
+        )
+    }
+
+    fun setSoundEnhancementPreset(preset: SoundEnhancementPreset) {
+        prefs.edit().putString(KEY_SOUND_PRESET, preset.name).apply()
+        _settings.value = _settings.value.copy(
+            soundEnhancement = _settings.value.soundEnhancement.copy(preset = preset),
+        )
+    }
+
+    fun setSoundBassBoost(percent: Int) {
+        val value = percent.coerceIn(0, 100)
+        prefs.edit().putInt(KEY_SOUND_BASS, value).apply()
+        _settings.value = _settings.value.copy(
+            soundEnhancement = _settings.value.soundEnhancement.copy(bassBoostPercent = value),
+        )
+    }
+
+    fun setSoundClarityBoost(percent: Int) {
+        val value = percent.coerceIn(0, 100)
+        prefs.edit().putInt(KEY_SOUND_CLARITY, value).apply()
+        _settings.value = _settings.value.copy(
+            soundEnhancement = _settings.value.soundEnhancement.copy(clarityPercent = value),
+        )
     }
 
     fun setPlaylistStart(mode: PlaylistStart) {
@@ -319,6 +356,10 @@ class AppPrefs(context: Context) {
         const val KEY_PLAYLIST_TRACK_SORT = "playlist_track_sort"
         const val KEY_PLAYLIST_START = "playlist_start"
         const val KEY_PLAYLIST_NUMBERS = "show_playlist_numbers"
+        const val KEY_SOUND_ENHANCED = "sound_enhanced"
+        const val KEY_SOUND_PRESET = "sound_preset"
+        const val KEY_SOUND_BASS = "sound_bass_boost"
+        const val KEY_SOUND_CLARITY = "sound_clarity_boost"
         const val KEY_LIBRARY_PLAYLIST_SORT = "library_playlist_sort"
         const val KEY_LIBRARY_ALBUM_SORT = "library_album_sort"
         const val KEY_PINNED_PLAYLISTS = "pinned_playlists"

@@ -402,9 +402,15 @@ class DownloadRepository(
     }
 
     /** A null filter selects all downloads. An empty playlist must select none. */
-    internal suspend fun enqueueLicenseCheck(tracks: List<Track>?) = withContext(Dispatchers.IO) {
+    internal suspend fun enqueueLicenseCheck(tracks: List<Track>?): LicenseEnqueueResult = withContext(Dispatchers.IO) {
         indexReady.first { it }
         manualChecks.enqueue(tracks)
+    }
+
+    /** Number of saved tracks in [tracks] whose offline license still needs an online repair. */
+    fun pendingLicenseCount(tracks: List<Track>): Int {
+        val account = currentAccount() ?: return 0
+        return _downloads.value.pendingLicenses(tracks, account).size
     }
 
     internal suspend fun runManualChecks(): Boolean = withContext(Dispatchers.IO) {

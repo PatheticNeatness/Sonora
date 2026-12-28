@@ -1,6 +1,7 @@
 package com.sonora.music.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
@@ -15,7 +16,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.DrmSessionManager
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
@@ -50,6 +54,13 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val container = (application as SonoraApp).container
+        val enhancementProcessor = SoundEnhancementProcessor(container.prefs.settings.value.soundEnhancement)
+        serviceScope.launch {
+            container.prefs.settings
+                .map { it.soundEnhancement }
+                .distinctUntilChanged()
+                .collect(enhancementProcessor::updateSettings)
+        }
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(AppleAuthManager.DESKTOP_UA)
             .setAllowCrossProtocolRedirects(true)
@@ -106,8 +117,22 @@ class PlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParameters: Boolean,
+            ): AudioSink? {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
+                    .setAudioProcessors(arrayOf(enhancementProcessor))
+                    .build()
+            }
+        }
         val exoPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(sourceFactory)
+            .setRenderersFactory(renderersFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)

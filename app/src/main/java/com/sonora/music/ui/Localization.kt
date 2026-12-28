@@ -9,6 +9,7 @@ import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.PlayerProgressBarStyle
 import com.sonora.music.core.PlaylistSortOption
 import com.sonora.music.core.SongSortOption
+import com.sonora.music.core.SoundEnhancementPreset
 import com.sonora.music.core.ThemeMode
 import java.util.Locale
 
@@ -336,6 +337,124 @@ class SonoraStrings(
             "fr" -> "Nouveau téléchargement…"
             "ko" -> "다시 다운로드 중…"
             else -> "Downloading again…"
+        }
+
+    fun checkOfflineLicensesWithCount(count: Int): String = "$checkOfflineLicenses ($count)"
+
+    val licenseCheckAlreadyRunning: String
+        get() = when (languageCode) {
+            "ru" -> "Проверка лицензий уже выполняется. Дождитесь окончания."
+            "fr" -> "Une vérification des licences est déjà en cours."
+            "ko" -> "라이선스 확인이 이미 진행 중입니다."
+            else -> "A license check is already running."
+        }
+
+    fun licenseFixNeededLabel(count: Int): String = when (languageCode) {
+        "ru" -> "Не хватает лицензий: $count"
+        "fr" -> "Licences à réparer : $count"
+        "ko" -> "라이선스 복구 필요: ${count}곡"
+        else -> if (count == 1) "1 track needs a license fix" else "$count tracks need a license fix"
+    }
+
+    val soundEnhancementTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Улучшение звука"
+            "fr" -> "Amélioration du son"
+            "ko" -> "사운드 향상"
+            else -> "Sound enhancement"
+        }
+
+    val soundEnhancementSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Чёткость и чистка тембра, обработка на устройстве"
+            "fr" -> "Clarté et nettoyage du timbre, traités sur l’appareil"
+            "ko" -> "기기에서 처리하는 선명도 및 음색 정리"
+            else -> "Clarity and tone cleanup, processed on this device"
+        }
+
+    fun soundPresetLabel(preset: SoundEnhancementPreset): String = when (preset) {
+        SoundEnhancementPreset.CLARITY -> when (languageCode) {
+            "ru" -> "Чёткость"
+            "fr" -> "Clarté"
+            "ko" -> "선명도"
+            else -> "Clarity"
+        }
+        SoundEnhancementPreset.VOCALS -> when (languageCode) {
+            "ru" -> "Вокал"
+            "fr" -> "Voix"
+            "ko" -> "보컬"
+            else -> "Vocals"
+        }
+        SoundEnhancementPreset.BASS_BOOST -> when (languageCode) {
+            "ru" -> "Усиление баса"
+            "fr" -> "Renfort des basses"
+            "ko" -> "저음 강화"
+            else -> "Bass boost"
+        }
+        SoundEnhancementPreset.OLD_RECORDINGS -> when (languageCode) {
+            "ru" -> "Старые записи"
+            "fr" -> "Vieux enregistrements"
+            "ko" -> "오래된 녹음"
+            else -> "Old recordings"
+        }
+    }
+
+    fun soundPresetDescription(preset: SoundEnhancementPreset): String = when (preset) {
+        SoundEnhancementPreset.CLARITY -> when (languageCode) {
+            "ru" -> "Мягко подчёркивает присутствие и высокие частоты — звук чище и детальнее."
+            "fr" -> "Souligne légèrement la présence et les aigus pour un son plus clair et détaillé."
+            "ko" -> "존재감과 고음을 부드럽게 살려 더 깨끗하고 선명한 소리를 만듭니다."
+            else -> "Soft presence and air lift for cleaner, more detailed sound."
+        }
+        SoundEnhancementPreset.VOCALS -> when (languageCode) {
+            "ru" -> "Выводит вокал и речевые детали вперёд."
+            "fr" -> "Met en avant les voix et les détails parlés."
+            "ko" -> "보컬과 말소리 디테일을 앞으로 끌어올립니다."
+            else -> "Brings vocals and spoken detail forward."
+        }
+        SoundEnhancementPreset.BASS_BOOST -> when (languageCode) {
+            "ru" -> "Добавляет плотности и удара низким частотам."
+            "fr" -> "Donne du poids et de la frappe aux basses."
+            "ko" -> "저음에 무게감과 타격감을 더합니다."
+            else -> "Adds weight and punch to low frequencies."
+        }
+        SoundEnhancementPreset.OLD_RECORDINGS -> when (languageCode) {
+            "ru" -> "Убирает гул и «коробочность», возвращает присутствие и воздух — помогает старым и глухим записям."
+            "fr" -> "Coupe le grondement et la résonance, puis ravive présence et aération — utile pour les vieux enregistrements."
+            "ko" -> "웅웅거림과 갇힌 소리를 줄이고 존재감과 공간감을 되살립니다 — 오래되거나 먹먹한 녹음에 유용합니다."
+            else -> "Cuts rumble and boxiness, then restores presence and air — useful for older or dull recordings."
+        }
+    }
+
+    val soundBassBoostLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Дополнительный бас"
+            "fr" -> "Basses supplémentaires"
+            "ko" -> "추가 저음"
+            else -> "Extra bass"
+        }
+
+    val soundClarityBoostLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Дополнительная чёткость"
+            "fr" -> "Clarté supplémentaire"
+            "ko" -> "추가 선명도"
+            else -> "Extra clarity"
+        }
+
+    fun soundEnhancementExtraHint(preset: SoundEnhancementPreset): String = when (languageCode) {
+        "ru" -> "Тонкая настройка поверх режима «${soundPresetLabel(preset)}»"
+        "fr" -> "Ajustement fin en plus de « ${soundPresetLabel(preset)} »"
+        "ko" -> "‘${soundPresetLabel(preset)}’ 위에 세부 조정"
+        else -> "Fine-tune on top of “${soundPresetLabel(preset)}”"
+    }
+
+    val soundEnhancementNote: String
+        get() = when (languageCode) {
+            "ru" -> "Применяется в реальном времени ко всему воспроизведению, включая загрузки. Может немного увеличить расход батареи."
+            "fr" -> "Appliqué en temps réel à toute la lecture, y compris les téléchargements. Peut augmenter légèrement la consommation de batterie."
+            "ko" -> "다운로드한 곡을 포함한 모든 재생에 실시간 적용됩니다. 배터리 사용량이 조금 늘 수 있습니다."
+            else -> "Applied in real time to all playback, including downloads. May slightly increase battery use."
         }
 
     fun licenseCheckResult(requested: Int, failed: Int): String {
@@ -786,6 +905,13 @@ class SonoraStrings(
             "ko" -> "Apple Music 보관함에서 삭제할까요, 아니면 Sonora에서만 숨길까요?"
             else -> "Delete this playlist from Apple Music or just hide it in Sonora?"
         }
+
+    fun removePlaylistDownloadsConfirmText(title: String): String = when (languageCode) {
+        "ru" -> "Удалить все скачанные треки плейлиста «$title» с устройства?"
+        "fr" -> "Supprimer de cet appareil tous les titres téléchargés de « $title » ?"
+        "ko" -> "이 기기에서 \"$title\" 플레이리스트의 다운로드한 곡을 모두 삭제할까요?"
+        else -> "Remove all downloaded songs from \"$title\" from this device?"
+    }
 
     val hideLocally: String
         get() = when (languageCode) {

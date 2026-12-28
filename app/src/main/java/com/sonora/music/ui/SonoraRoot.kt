@@ -460,54 +460,71 @@ fun SonoraRoot() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background,
                     ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            when (safeTab) {
-                                0 -> HomeScreen(
-                                    repo = container.repo,
-                                    playback = container.playback,
-                                    downloads = container.downloads,
-                                    session = session,
-                                    storefront = activeStorefront,
-                                    onSignIn = { showLogin = true },
-                                    onOpenSettings = { showSettings = true },
-                                    onOpenPlaylist = { route = Route.PlaylistRoute(it) },
-                                    onOpenAlbum = { route = Route.AlbumRoute(it) },
-                                    onOpenArtist = { route = Route.ArtistRoute(it.id, it.name) },
-                                    onOpenCharts = { route = Route.ChartsRoute(it) },
-                                )
-                                1 -> SearchScreen(
-                                    repo = container.repo,
-                                    playback = container.playback,
-                                    downloads = container.downloads,
-                                    prefs = container.prefs,
-                                    signedIn = session != null,
-                                    onSignIn = { showLogin = true },
-                                    onOpenPlaylist = { route = Route.PlaylistRoute(it) },
-                                    onOpenAlbum = { route = Route.AlbumRoute(it) },
-                                    onOpenArtist = { route = Route.ArtistRoute(it.id, it.name) },
-                                )
-                                2 -> LibraryScreen(
-                                    repo = container.repo,
-                                    playback = container.playback,
-                                    downloads = container.downloads,
-                                    prefs = container.prefs,
-                                    session = session,
-                                    storefront = activeStorefront,
-                                    revision = libraryRevision,
-                                    focusRequest = libraryFocusRequest,
-                                    onFocusHandled = { libraryFocusRequest = null },
-                                    onSignIn = { showLogin = true },
-                                    onOpenPlaylist = { route = Route.PlaylistRoute(it) },
-                                    onOpenAlbum = { route = Route.AlbumRoute(it) },
-                                )
-                                else -> DownloadsScreen(
-                                    downloads = container.downloads,
-                                    playback = container.playback,
-                                    session = session,
-                                    focusTrackKey = downloadsFocusTrackKey,
-                                    onFocusHandled = { downloadsFocusTrackKey = null },
-                                    onSignIn = { showLogin = true },
-                                )
+                        AnimatedContent(
+                            targetState = safeTab,
+                            modifier = Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                if (targetState == initialState) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    val direction = if (targetState > initialState) 1 else -1
+                                    (slideInHorizontally(tween(190)) { direction * it / 18 } +
+                                        fadeIn(tween(170))) togetherWith
+                                        (slideOutHorizontally(tween(160)) { -direction * it / 20 } +
+                                            fadeOut(tween(130)))
+                                }
+                            },
+                            label = "Bottom tabs",
+                        ) { tabIndex ->
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                when (tabIndex) {
+                                    0 -> HomeScreen(
+                                        repo = container.repo,
+                                        playback = container.playback,
+                                        downloads = container.downloads,
+                                        session = session,
+                                        storefront = activeStorefront,
+                                        onSignIn = { showLogin = true },
+                                        onOpenSettings = { showSettings = true },
+                                        onOpenPlaylist = { route = Route.PlaylistRoute(it) },
+                                        onOpenAlbum = { route = Route.AlbumRoute(it) },
+                                        onOpenArtist = { route = Route.ArtistRoute(it.id, it.name) },
+                                        onOpenCharts = { route = Route.ChartsRoute(it) },
+                                    )
+                                    1 -> SearchScreen(
+                                        repo = container.repo,
+                                        playback = container.playback,
+                                        downloads = container.downloads,
+                                        prefs = container.prefs,
+                                        signedIn = session != null,
+                                        onSignIn = { showLogin = true },
+                                        onOpenPlaylist = { route = Route.PlaylistRoute(it) },
+                                        onOpenAlbum = { route = Route.AlbumRoute(it) },
+                                        onOpenArtist = { route = Route.ArtistRoute(it.id, it.name) },
+                                    )
+                                    2 -> LibraryScreen(
+                                        repo = container.repo,
+                                        playback = container.playback,
+                                        downloads = container.downloads,
+                                        prefs = container.prefs,
+                                        session = session,
+                                        storefront = activeStorefront,
+                                        revision = libraryRevision,
+                                        focusRequest = libraryFocusRequest,
+                                        onFocusHandled = { libraryFocusRequest = null },
+                                        onSignIn = { showLogin = true },
+                                        onOpenPlaylist = { route = Route.PlaylistRoute(it) },
+                                        onOpenAlbum = { route = Route.AlbumRoute(it) },
+                                    )
+                                    else -> DownloadsScreen(
+                                        downloads = container.downloads,
+                                        playback = container.playback,
+                                        session = session,
+                                        focusTrackKey = downloadsFocusTrackKey,
+                                        onFocusHandled = { downloadsFocusTrackKey = null },
+                                        onSignIn = { showLogin = true },
+                                    )
+                                }
                             }
                         }
                     }

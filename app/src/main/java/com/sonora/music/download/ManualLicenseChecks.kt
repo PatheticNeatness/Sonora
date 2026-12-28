@@ -25,6 +25,8 @@ import kotlinx.serialization.json.Json
 
 internal class DownloadRemovedException : java.io.IOException("Download removed")
 
+internal data class LicenseEnqueueResult(val queued: Int = 0, val alreadyRunning: Boolean = false)
+
 /** Only directory names and counters are persisted. Song metadata always comes from the live index. */
 @Serializable
 internal data class LicenseQueue(
@@ -103,16 +105,18 @@ internal class ManualLicenseChecks(
         if (queue != null && queue?.account != account()) clear()
     }
 
-    fun enqueue(tracks: List<Track>?): Int = synchronized(lock) {
-        val user = account() ?: return 0
-        val items = saved().pendingLicenses(tracks, user)
-        if (items.isEmpty()) return 0
-        val previous = queue?.takeIf { it.account == user } ?: LicenseQueue(user, emptyList())
-        val next = previous.append(items)
-        if (next != previous || _progress.value?.step != LicenseStep.CHECKING) {
-            publish(next, next.remaining(saved()))
+    fun enqueue(tracks: List<Track>?): LicenseEnqueueResult = synchronized(lock) {
+        val user = account() ?: return LicenseEnqueueResult()
+        val activeQueue = queue
+        if (activeQueue != null && activeQueue.account == user) {
+            return LicenseEnqueueResult(alreadyRunning = true)
         }
-        items.size
+        val items = saved().pendingLicenses(tracks, user)
+        if (items.isEmpty()) return LicenseEnqueueResult()
+        val previous = LicenseQueue(user, emptyList())
+        val next = previous.append(items)
+        publish(next, next.remaining(saved()))
+        LicenseEnqueueResult(queued = items.size)
     }
 
     private fun publish(batch: LicenseQueue, remaining: List<OfflineTrack>, restoring: Boolean = false) {

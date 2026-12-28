@@ -60,10 +60,11 @@ fun FixLicenseMenuItem(
     enabled: Boolean = true,
 ) {
     val strings = LocalStrings.current
+    val licenseRunning = LocalLicenseProgress.current != null
     DropdownMenuItem(
         text = { Text(strings.retryOfflineLicense) },
         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-        enabled = enabled,
+        enabled = enabled && !licenseRunning,
         onClick = onClick,
     )
 }

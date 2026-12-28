@@ -302,6 +302,10 @@ private fun ReleaseScreen(
     val downloadedCount = downloadCounts.saved
     val inProgressCount = downloadCounts.inProgress
     val allDownloaded = downloadCounts.allFull
+    val licenseFixRunning = LocalLicenseProgress.current != null
+    val pendingLicenseFixCount = remember(uniqueTracks, offline, signedIn, isAlbum) {
+        if (isAlbum || !signedIn) 0 else downloads.pendingLicenseCount(uniqueTracks)
+    }
 
     val quickCoverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val pl = editablePlaylist ?: return@rememberLauncherForActivityResult
@@ -670,11 +674,11 @@ private fun ReleaseScreen(
                                 Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                                if (!isAlbum) {
+                                if (!isAlbum && pendingLicenseFixCount > 0) {
                                     DropdownMenuItem(
-                                        text = { Text(strings.checkOfflineLicenses) },
+                                        text = { Text(strings.checkOfflineLicensesWithCount(pendingLicenseFixCount)) },
                                         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                                        enabled = sortedTracks.isNotEmpty(),
+                                        enabled = !licenseFixRunning && sortedTracks.isNotEmpty(),
                                         onClick = {
                                             showMenu = false
                                             checkLicenses { sortedTracks }
@@ -842,6 +846,9 @@ private fun ReleaseScreen(
                                 downloadedCount = downloadCounts.full,
                                 inProgressCount = inProgressCount,
                                 canEditCover = editablePlaylist != null,
+                                pendingLicenseFixCount = pendingLicenseFixCount,
+                                licenseFixRunning = licenseFixRunning,
+                                onFixLicenses = { checkLicenses { sortedTracks } },
                                 onEditCover = {
                                     quickCoverPicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -1155,6 +1162,9 @@ private fun ReleaseHeader(
     downloadedCount: Int = 0,
     inProgressCount: Int = 0,
     canEditCover: Boolean = false,
+    pendingLicenseFixCount: Int = 0,
+    licenseFixRunning: Boolean = false,
+    onFixLicenses: () -> Unit = {},
     onEditCover: () -> Unit = {},
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
@@ -1241,6 +1251,42 @@ private fun ReleaseHeader(
                 }.joinToString(" · ")
                 if (meta.isNotBlank()) {
                     Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (pendingLicenseFixCount > 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = strings.licenseFixNeededLabel(pendingLicenseFixCount),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Surface(
+                            onClick = onFixLicenses,
+                            enabled = !licenseFixRunning,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                if (licenseFixRunning) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = strings.checkOfflineLicensesWithCount(pendingLicenseFixCount),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

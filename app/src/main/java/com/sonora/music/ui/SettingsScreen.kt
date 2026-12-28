@@ -110,6 +110,8 @@ import com.sonora.music.core.AppLanguage
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.PlayerProgressBarStyle
+import com.sonora.music.core.SoundEnhancementPreset
+import com.sonora.music.core.SoundEnhancementSettings
 import com.sonora.music.core.ThemeMode
 import com.sonora.music.core.formatBytes
 import com.sonora.music.data.MusicRepository
@@ -123,6 +125,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -787,6 +790,14 @@ fun SettingsScreen(
                         checked = settings.showDownloadQualityBadge,
                         onCheckedChange = { prefs.setShowDownloadQualityBadge(it) },
                     )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SoundEnhancementBlock(
+                        settings = settings.soundEnhancement,
+                        onEnabledChange = prefs::setSoundEnhancementEnabled,
+                        onPresetChange = prefs::setSoundEnhancementPreset,
+                        onBassChange = prefs::setSoundBassBoost,
+                        onClarityChange = prefs::setSoundClarityBoost,
+                    )
                     if (!nativeFairPlaySignedIn || !losslessPlayable || transcodesLossless) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         Row(
@@ -1353,6 +1364,108 @@ private fun SettingsGroupCard(content: @Composable () -> Unit) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             content()
         }
+    }
+}
+
+@Composable
+private fun SoundEnhancementBlock(
+    settings: SoundEnhancementSettings,
+    onEnabledChange: (Boolean) -> Unit,
+    onPresetChange: (SoundEnhancementPreset) -> Unit,
+    onBassChange: (Int) -> Unit,
+    onClarityChange: (Int) -> Unit,
+) {
+    val strings = LocalStrings.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SettingsSwitchRow(
+            title = strings.soundEnhancementTitle,
+            subtitle = strings.soundEnhancementSubtitle,
+            checked = settings.enabled,
+            onCheckedChange = onEnabledChange,
+        )
+        if (settings.enabled) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                SoundEnhancementPreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = settings.preset == preset,
+                        onClick = { onPresetChange(preset) },
+                        label = { Text(strings.soundPresetLabel(preset)) },
+                        leadingIcon = if (settings.preset == preset) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+            Text(
+                text = strings.soundPresetDescription(settings.preset),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = strings.soundEnhancementExtraHint(settings.preset),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SoundBoostSlider(
+                label = strings.soundBassBoostLabel,
+                percent = settings.bassBoostPercent,
+                onPercentChange = onBassChange,
+            )
+            SoundBoostSlider(
+                label = strings.soundClarityBoostLabel,
+                percent = settings.clarityPercent,
+                onPercentChange = onClarityChange,
+            )
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp).padding(top = 2.dp),
+                )
+                Text(
+                    text = strings.soundEnhancementNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoundBoostSlider(
+    label: String,
+    percent: Int,
+    onPercentChange: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+            Text(
+                text = "$percent%",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Slider(
+            value = percent.toFloat(),
+            onValueChange = { onPercentChange(it.roundToInt()) },
+            valueRange = 0f..100f,
+            steps = 9,
+        )
     }
 }
 
