@@ -63,14 +63,15 @@ fun AddToPlaylistDialog(
 ) {
     val scope = rememberCoroutineScope()
     val strings = LocalStrings.current
-    var playlists by remember { mutableStateOf(repo.peekLibrary()?.playlists.orEmpty()) }
+    var playlists by remember { mutableStateOf(emptyList<Playlist>()) }
     var loading by remember { mutableStateOf(playlists.isEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showCreate by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        if (playlists.isEmpty()) loading = true
+        playlists = repo.peekLibrary()?.playlists.orEmpty()
+        loading = playlists.isEmpty()
         runUiCatching { repo.loadLibrary(force = false) }
             .onSuccess { playlists = it.playlists }
             .onFailure { if (playlists.isEmpty()) error = friendlyLoadMessage(it, "Could not load your playlists.", strings) }

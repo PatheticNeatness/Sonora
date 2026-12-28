@@ -102,8 +102,6 @@ import com.sonora.music.playback.PlaybackOrigin
 import com.sonora.music.update.UpdateState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private sealed interface Route {
@@ -232,25 +230,16 @@ fun SonoraRoot() {
     val container = remember { (context.applicationContext as SonoraApp).container }
     val settings by container.prefs.settings.collectAsStateWithLifecycle()
     val session by container.sessionStore.session.collectAsStateWithLifecycle()
-    val nowPlayingArtworkKey by remember(container.playback) {
-        container.playback.state
-            .map { it.nowPlaying?.track?.stableKey to it.nowPlaying?.track?.artworkUrl }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = container.playback.state.value.nowPlaying?.track?.stableKey to
-            container.playback.state.value.nowPlaying?.track?.artworkUrl,
-    )
-    val hasNowPlaying = nowPlayingArtworkKey.first != null
+    val currentSong by container.playback.currentSong.collectAsStateWithLifecycle()
+    val hasNowPlaying = currentSong != null
     val updateState by container.updater.state.collectAsStateWithLifecycle()
 
     // As soon as a song starts playing, prefetch its high-resolution 1200x1200 artwork into
     // Coil's persistent filesDir/image_cache so the fullscreen player displays crisp artwork
     // immediately and keeps it cached.
-    LaunchedEffect(nowPlayingArtworkKey) {
-        val (trackKey, remoteUrl) = nowPlayingArtworkKey
-        if (trackKey == null) return@LaunchedEffect
-        val offlineEntry = container.downloads.downloads.value.firstOrNull { it.track.stableKey == trackKey }
-        val preferredUrl = offlineEntry?.displayArtworkUrl ?: remoteUrl
+    LaunchedEffect(currentSong?.track) {
+        val track = currentSong?.track ?: return@LaunchedEffect
+        val preferredUrl = container.downloads.readyFor(track)?.displayArtworkUrl ?: track.artworkUrl
         val hiResUrl = artworkAt(preferredUrl, DownloadRepository.OFFLINE_ARTWORK_SIZE) ?: return@LaunchedEffect
         if (hiResUrl.startsWith("file:", ignoreCase = true) || hiResUrl.startsWith("content:", ignoreCase = true)) {
             return@LaunchedEffect
@@ -359,6 +348,11 @@ fun SonoraRoot() {
     val strings = remember(settings.language, activeLocale) { stringsFor(settings.language, activeLocale) }
 
     SonoraTheme(settings) {
+        val indexReady by container.downloads.indexReady.collectAsStateWithLifecycle()
+        if (!indexReady) {
+            AppLoading(modifier = Modifier.fillMaxSize())
+            return@SonoraTheme
+        }
         CompositionLocalProvider(LocalStrings provides strings) {
         val nowPlayingOpen = showNowPlaying && hasNowPlaying
         LaunchedEffect(nowPlayingOpen) {

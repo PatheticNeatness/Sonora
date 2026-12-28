@@ -12,6 +12,7 @@ import com.sonora.music.download.DownloadProgress
 import com.sonora.music.download.DownloadStatus
 import com.sonora.music.download.planDownloads
 import com.sonora.music.download.preserveExtras
+import com.sonora.music.download.recoverDownloads
 import com.sonora.music.download.stageDownload
 import com.sonora.music.playback.savedPreview
 import com.sonora.music.ui.TrackDownloadState
@@ -134,6 +135,50 @@ class DownloadReliabilityTest {
         assertNotEquals(old, dir)
         assertEquals("new", File(dir, "credits.json").readText())
         assertEquals("saved", File(dir, "lyrics.json").readText())
+    }
+
+    @Test fun startupCleansInterruptedTransfersAndPreservesCommittedAudio() {
+        val partial = folder.newFolder("audio_100")
+        val marker = folder.newFile(".pending_audio_100")
+        File(partial, "main").writeText("incomplete")
+        val committed = folder.newFolder("audio_101")
+        val staleMarker = folder.newFile(".pending_audio_101")
+        val audio = File(committed, "main").apply { writeText("saved") }
+        val legacy = folder.newFolder("audio_102")
+        File(legacy, "preview.m4a.part").writeText("partial")
+        val other = folder.newFolder("audio_103")
+        val unrelated = folder.newFolder("local")
+        File(unrelated, "test.part").writeText("private")
+        repeat(2) { recoverDownloads(folder.root, setOf(committed.name)) }
+        assertFalse(partial.exists())
+        assertFalse(marker.exists())
+        assertFalse(legacy.exists())
+        assertFalse(staleMarker.exists())
+        assertEquals("saved", audio.readText())
+        assertTrue(other.exists())
+        assertTrue(unrelated.exists())
+    }
+
+    @Test fun unknownIndexPreventsDestructiveRecovery() {
+        val dir = folder.newFolder("audio_200")
+        val marker = folder.newFile(".pending_audio_200")
+        val audio = File(dir, "main").apply { writeText("saved") }
+        recoverDownloads(folder.root, null)
+        assertTrue(marker.isFile)
+        assertEquals("saved", audio.readText())
+    }
+
+    @Test fun stagingMarkerSurvivesFormatRetryAndClearsAfterCommit() = runBlocking {
+        stageDownload(folder.root, { dir ->
+            assertTrue(File(folder.root, ".pending_" + dir.name).isFile)
+            assertTrue(dir.delete())
+            assertTrue(dir.mkdir())
+            File(dir, "main").writeText("complete")
+            OfflineTrack(matched, OfflineKind.FULL, dir.name, "main")
+        }) { entry ->
+            assertTrue(File(folder.root, ".pending_" + entry.dirName).isFile)
+        }
+        assertTrue(folder.root.listFiles()!!.single().isDirectory)
     }
 
     @Test fun playerCanUseLocalPreviewWithNoRemoteUrl() {

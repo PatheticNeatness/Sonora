@@ -118,13 +118,15 @@ class MusicRepository(
     private val creditsJson = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
     private val creditsDiskCache = diskCache?.subCache("credits", maxFiles = 200)
 
-    init {
+    // First accessed on the repository's IO dispatcher, never during app construction.
+    private val playlistMemos = lazy {
         diskCache?.read(ARTWORK_MEMO_KEY, MapSerializer(String.serializer(), String.serializer()))
             ?.value
             ?.let { saved -> synchronized(cacheLock) { playlistArtworkMemo.putAll(saved) } }
         diskCache?.read(TRACK_COUNT_MEMO_KEY, MapSerializer(String.serializer(), PlaylistTrackCountMemoEntry.serializer()))
             ?.value
             ?.let { saved -> synchronized(cacheLock) { playlistTrackCountMemo.putAll(saved) } }
+        Unit
     }
 
     suspend fun accountSubscription(): AppleSubscription = api.accountSubscription()
@@ -138,50 +140,49 @@ class MusicRepository(
     private fun fresh(entry: CacheEntry<*>?, ttl: Long): Boolean =
         entry != null && System.currentTimeMillis() - entry.at < ttl
 
-    /** Fresh-or-stale snapshots (memory + disk) so screens paint cached playlists & songs immediately on cold start. */
-    fun peekHome(): HomeData? {
+    /** Show the last snapshot before refreshing, including on an offline cold start. */
+    suspend fun peekHome(): HomeData? = withContext(Dispatchers.IO) {
         val key = homeKey()
-        val entry = getOrLoadHomeEntry(key) ?: return null
-        return entry.value.copy(libraryPlaylists = applyPlaylistOverrides(entry.value.libraryPlaylists))
+        val entry = getOrLoadHomeEntry(key) ?: return@withContext null
+        entry.value.copy(libraryPlaylists = applyPlaylistOverrides(entry.value.libraryPlaylists))
     }
 
-    fun peekCharts(type: String): ChartsData? {
+    suspend fun peekCharts(type: String): ChartsData? = withContext(Dispatchers.IO) {
         val key = "${activeStorefront()}:$type"
-        return getOrLoadChartsEntry(key)?.value
+        getOrLoadChartsEntry(key)?.value
     }
 
-    fun peekLibrary(): LibraryData? {
+    suspend fun peekLibrary(): LibraryData? = withContext(Dispatchers.IO) {
         val key = libraryKey()
-        val entry = getOrLoadLibraryEntry(key) ?: return null
-        return entry.value.copy(playlists = applyPlaylistOverrides(entry.value.playlists))
+        val entry = getOrLoadLibraryEntry(key) ?: return@withContext null
+        entry.value.copy(playlists = applyPlaylistOverrides(entry.value.playlists))
     }
 
-    fun peekPlaylist(id: String, library: Boolean): ReleaseDetail? {
+    suspend fun peekPlaylist(id: String, library: Boolean): ReleaseDetail? = withContext(Dispatchers.IO) {
         val key = releaseKey("playlist", id, library)
-        val entry = getOrLoadReleaseEntry(key) ?: return null
-        return applyReleaseOverride(entry.value, id, library)
+        val entry = getOrLoadReleaseEntry(key) ?: return@withContext null
+        applyReleaseOverride(entry.value, id, library)
     }
 
-    fun peekAlbum(id: String, library: Boolean): ReleaseDetail? {
+    suspend fun peekAlbum(id: String, library: Boolean): ReleaseDetail? = withContext(Dispatchers.IO) {
         val key = releaseKey("album", id, library)
-        return getOrLoadReleaseEntry(key)?.value
+        getOrLoadReleaseEntry(key)?.value
     }
 
     /**
-     * Returns locally cached song credits immediately (memory -> offline folder -> disk cache) so
-     * "About song" works instantaneously offline without waiting on the network.
+     * Reads credits from memory, the offline folder or the disk cache without a network request.
      */
-    fun peekSongCredits(track: Track, offlineDir: File? = null): SongCredits? {
+    suspend fun peekSongCredits(track: Track, offlineDir: File? = null): SongCredits? = withContext(Dispatchers.IO) {
         val key = track.stableKey
-        if (key.isBlank()) return null
-        synchronized(cacheLock) { creditsCache[key]?.let { return it } }
+        if (key.isBlank()) return@withContext null
+        synchronized(cacheLock) { creditsCache[key]?.let { return@withContext it } }
         if (offlineDir != null) {
             val localFile = File(offlineDir, CREDITS_FILE_NAME)
             if (localFile.exists()) {
                 val parsed = runCatching { creditsJson.decodeFromString<SongCredits>(localFile.readText()) }.getOrNull()
                 if (parsed != null) {
                     synchronized(cacheLock) { creditsCache[key] = parsed }
-                    return parsed
+                    return@withContext parsed
                 }
             }
         }
@@ -189,9 +190,9 @@ class MusicRepository(
             ?: diskCache?.read("credits_$key", SongCredits.serializer())?.value
         if (cached != null) {
             synchronized(cacheLock) { creditsCache[key] = cached }
-            return cached
+            return@withContext cached
         }
-        return null
+        null
     }
 
     /**
@@ -338,7 +339,7 @@ class MusicRepository(
         }
     }
 
-    suspend fun loadHome(force: Boolean = false): HomeData {
+    suspend fun loadHome(force: Boolean = false): HomeData = withContext(Dispatchers.IO) {
         val session = sessionStore.current
         val storefront = activeStorefront()
         val key = homeKey()
@@ -346,7 +347,7 @@ class MusicRepository(
             getOrLoadHomeEntry(key)
                 ?.takeIf { fresh(it, HOME_TTL) && it.value.schemaVersion >= HOME_SCHEMA_VERSION }
                 ?.let {
-                    return it.value.copy(libraryPlaylists = applyPlaylistOverrides(it.value.libraryPlaylists))
+                    return@withContext it.value.copy(libraryPlaylists = applyPlaylistOverrides(it.value.libraryPlaylists))
                 }
         }
 
@@ -412,14 +413,14 @@ class MusicRepository(
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { homeCache[key] = CacheEntry(data, now) }
         diskCache?.write("home_$key", data, HomeData.serializer(), now)
-        return data
+        data
     }
 
-    suspend fun loadCharts(type: String, force: Boolean = false): ChartsData {
+    suspend fun loadCharts(type: String, force: Boolean = false): ChartsData = withContext(Dispatchers.IO) {
         val storefront = activeStorefront()
         val key = "$storefront:$type"
         if (!force) {
-            getOrLoadChartsEntry(key)?.takeIf { fresh(it, CHARTS_TTL) }?.let { return it.value }
+            getOrLoadChartsEntry(key)?.takeIf { fresh(it, CHARTS_TTL) }?.let { return@withContext it.value }
         }
         val response = api.charts(storefront, type, 25)
         val results = response.results
@@ -440,7 +441,7 @@ class MusicRepository(
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { chartsCache[key] = CacheEntry(data, now) }
         diskCache?.write("charts_$key", data, ChartsData.serializer(), now)
-        return data
+        data
     }
 
     suspend fun search(term: String): SearchData {
@@ -460,12 +461,13 @@ class MusicRepository(
     private suspend fun loadLibraryInternal(
         force: Boolean,
         forceRefreshUnstampedCounts: Boolean,
-    ): LibraryData {
+    ): LibraryData = withContext(Dispatchers.IO) {
+        playlistMemos.value
         val storefront = activeStorefront()
         val key = libraryKey()
         if (!force) {
             getOrLoadLibraryEntry(key)?.takeIf { fresh(it, LIBRARY_TTL) }?.let {
-                return it.value.copy(playlists = applyPlaylistOverrides(it.value.playlists))
+                return@withContext it.value.copy(playlists = applyPlaylistOverrides(it.value.playlists))
             }
         }
         val data = coroutineScope {
@@ -501,7 +503,7 @@ class MusicRepository(
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
         diskCache?.write("library_v4_$key", data, LibraryData.serializer(), now)
-        return data
+        data
     }
 
     /**
@@ -603,14 +605,24 @@ class MusicRepository(
         return enriched
     }
 
-    suspend fun loadPlaylist(id: String, library: Boolean = false, force: Boolean = false): ReleaseDetail {
+    suspend fun loadPlaylist(id: String, library: Boolean = false, force: Boolean = false): ReleaseDetail = withContext(Dispatchers.IO) {
         val storefront = activeStorefront()
         val key = releaseKey("playlist", id, library)
         if (!force) {
             getOrLoadReleaseEntry(key)?.takeIf { fresh(it, RELEASE_TTL) }?.let {
-                return applyReleaseOverride(it.value, id, library)
+                return@withContext applyReleaseOverride(it.value, id, library)
             }
         }
+        fetchPlaylist(id, library, storefront, key)
+    }
+
+    private suspend fun fetchPlaylist(
+        id: String,
+        library: Boolean,
+        storefront: String,
+        key: String,
+        searchTarget: Track? = null,
+    ): ReleaseDetail {
         val (resource, tracks) = if (library) api.libraryPlaylist(id) else api.catalogPlaylist(storefront, id)
         val playlist = applyPlaylistOverride(resource.toPlaylist(storefront, library))
         val mappedTracks = tracks.mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) }
@@ -625,6 +637,9 @@ class MusicRepository(
             tracks = mappedTracks,
             isLibrary = library,
         )
+        // A search may visit hundreds of playlists. Don't evict offline snapshots for misses.
+        if (searchTarget != null && mappedTracks.none(searchTarget::matches)) return detail
+        if (library) playlistMemos.value
         val now = System.currentTimeMillis()
         synchronized(cacheLock) {
             releaseCache[key] = CacheEntry(detail, now)
@@ -650,7 +665,7 @@ class MusicRepository(
         return detail
     }
 
-    suspend fun addSongToLibrary(track: Track) {
+    suspend fun addSongToLibrary(track: Track) = withContext(Dispatchers.IO) {
         val catalogId = track.playableCatalogId
             ?: throw IllegalStateException("Only catalog songs can be added to your library.")
         api.addSongToLibrary(catalogId)
@@ -663,7 +678,7 @@ class MusicRepository(
         description: String = "",
         initialTrack: Track? = null,
         coverUri: Uri? = null,
-    ): Playlist {
+    ): Playlist = withContext(Dispatchers.IO) {
         val trimmed = name.trim()
         require(trimmed.isNotBlank()) { "Playlist name cannot be empty." }
         val created = api.createLibraryPlaylist(
@@ -692,10 +707,10 @@ class MusicRepository(
                 storefront = storefront,
                 isLibrary = true,
             )
-        return applyPlaylistOverride(playlist)
+        applyPlaylistOverride(playlist)
     }
 
-    suspend fun addTrackToLibraryPlaylist(playlistId: String, track: Track) {
+    suspend fun addTrackToLibraryPlaylist(playlistId: String, track: Track) = withContext(Dispatchers.IO) {
         api.addTracksToLibraryPlaylist(playlistId, listOf(track))
         invalidatePlaylistCaches(playlistId)
     }
@@ -707,7 +722,7 @@ class MusicRepository(
         coverUri: Uri? = null,
         clearCover: Boolean = false,
         localOnly: Boolean = false,
-    ): PlaylistEditResult {
+    ): PlaylistEditResult = withContext(Dispatchers.IO) {
         val trimmedName = name.trim()
         require(trimmedName.isNotBlank()) { "Playlist name cannot be empty." }
         val trimmedDesc = description.trim()
@@ -730,10 +745,10 @@ class MusicRepository(
             else -> ""
         }
         val message = if (localOnly) "Saved locally in Sonora." else "Playlist updated."
-        return PlaylistEditResult(!localOnly, message + coverNote)
+        PlaylistEditResult(!localOnly, message + coverNote)
     }
 
-    suspend fun deleteLibraryPlaylist(playlistId: String, localOnly: Boolean = false): PlaylistDeleteResult {
+    suspend fun deleteLibraryPlaylist(playlistId: String, localOnly: Boolean = false): PlaylistDeleteResult = withContext(Dispatchers.IO) {
         applyPlaylistChange(localOnly, { api.deleteLibraryPlaylist(playlistId) }) {
             if (localOnly) playlistOverrides.hidePlaylist(playlistId)
             else playlistOverrides.removePlaylistData(playlistId)
@@ -741,16 +756,16 @@ class MusicRepository(
             if (!localOnly) invalidatePlaylistCaches(playlistId)
         }
         val message = if (localOnly) "Hidden in Sonora." else "Playlist deleted from Apple Music."
-        return PlaylistDeleteResult(!localOnly, message)
+        PlaylistDeleteResult(!localOnly, message)
     }
 
-    suspend fun removeTrackFromLibraryPlaylist(playlistId: String, track: Track): Boolean {
+    suspend fun removeTrackFromLibraryPlaylist(playlistId: String, track: Track): Boolean = withContext(Dispatchers.IO) {
         api.removeTrackFromLibraryPlaylist(playlistId, track)
         invalidatePlaylistCaches(playlistId)
-        return true
+        true
     }
 
-    fun restoreHiddenPlaylists() {
+    suspend fun restoreHiddenPlaylists() = withContext(Dispatchers.IO) {
         playlistOverrides.unhideAll()
         synchronized(cacheLock) {
             libraryCache.clear()
@@ -760,18 +775,27 @@ class MusicRepository(
         diskCache?.deleteByPrefix("home_")
     }
 
-    /** Finds the first library playlist containing [track] (checking cached playlists first). */
-    suspend fun findTrackInLibraryPlaylists(track: Track): Playlist? {
+    /** Prefer a cached hit, but only report absence after checking the current library. */
+    suspend fun findTrackInLibraryPlaylists(track: Track): Playlist? = withContext(Dispatchers.IO) {
         check(sessionStore.current != null) { "Sign in to search playlists." }
-        val library = peekLibrary() ?: loadLibrary()
-        return findContainingPlaylist(
-            track, library.playlists,
+        val storefront = activeStorefront()
+        findContainingPlaylist(
+            track, peekLibrary()?.playlists.orEmpty(),
             cached = { peekPlaylist(it.id, library = true)?.tracks },
-            load = { loadPlaylist(it.id, library = true).tracks },
+            refresh = {
+                // Fetch only playlist metadata, without the library's songs, artwork or albums.
+                val current = api.libraryPlaylists().items.map { it.toPlaylist(storefront, forceLibrary = true) }
+                applyPlaylistOverrides(current)
+            },
+            load = { playlist ->
+                val key = releaseKey("playlist", playlist.id, library = true)
+                fetchPlaylist(playlist.id, true, storefront, key, searchTarget = track).tracks
+            },
         )
     }
 
     private fun invalidatePlaylistCaches(playlistId: String) {
+        playlistMemos.value
         val countSnapshot = synchronized(cacheLock) {
             libraryCache.clear()
             homeCache.clear()
@@ -804,11 +828,11 @@ class MusicRepository(
         )
     }
 
-    suspend fun loadAlbum(id: String, library: Boolean = false, force: Boolean = false): ReleaseDetail {
+    suspend fun loadAlbum(id: String, library: Boolean = false, force: Boolean = false): ReleaseDetail = withContext(Dispatchers.IO) {
         val storefront = activeStorefront()
         val key = releaseKey("album", id, library)
         if (!force) {
-            getOrLoadReleaseEntry(key)?.takeIf { fresh(it, RELEASE_TTL) }?.let { return it.value }
+            getOrLoadReleaseEntry(key)?.takeIf { fresh(it, RELEASE_TTL) }?.let { return@withContext it.value }
         }
         val (resource, tracks) = if (library) api.libraryAlbum(id) else api.catalogAlbum(storefront, id)
         val album = resource.toAlbum(storefront, library) ?: Album(
@@ -834,7 +858,7 @@ class MusicRepository(
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
         diskCache?.write("release_$key", detail, ReleaseDetail.serializer(), now)
-        return detail
+        detail
     }
 
     suspend fun loadArtist(id: String): ArtistDetail {
@@ -872,55 +896,55 @@ class MusicRepository(
         diskCache?.write("release_$key", detail, ReleaseDetail.serializer(), now)
     }
 
-    suspend fun verifyHomeIfStale(maxAgeMs: Long = VERIFY_INTERVAL_MS): HomeData? {
+    suspend fun verifyHomeIfStale(maxAgeMs: Long = VERIFY_INTERVAL_MS): HomeData? = withContext(Dispatchers.IO) {
         val key = homeKey()
         val existing = getOrLoadHomeEntry(key)
-        if (existing != null && fresh(existing, maxAgeMs)) return null
-        val freshData = runCatching { loadHome(force = true) }.getOrNull() ?: return null
+        if (existing != null && fresh(existing, maxAgeMs)) return@withContext null
+        val freshData = runCatching { loadHome(force = true) }.getOrNull() ?: return@withContext null
         val reconciled = reconcileHome(existing?.value, freshData)
         if (reconciled != freshData) storeReconciledHome(key, reconciled)
-        return if (existing == null || !sameHomeForUi(existing.value, reconciled)) reconciled else null
+        if (existing == null || !sameHomeForUi(existing.value, reconciled)) reconciled else null
     }
 
-    suspend fun verifyLibraryIfStale(maxAgeMs: Long = VERIFY_INTERVAL_MS): LibraryData? {
-        if (sessionStore.current == null) return null
+    suspend fun verifyLibraryIfStale(maxAgeMs: Long = VERIFY_INTERVAL_MS): LibraryData? = withContext(Dispatchers.IO) {
+        if (sessionStore.current == null) return@withContext null
         val key = libraryKey()
         val existing = getOrLoadLibraryEntry(key)
-        if (existing != null && fresh(existing, maxAgeMs)) return null
+        if (existing != null && fresh(existing, maxAgeMs)) return@withContext null
         val freshData = runCatching {
             loadLibraryInternal(force = true, forceRefreshUnstampedCounts = false)
-        }.getOrNull() ?: return null
+        }.getOrNull() ?: return@withContext null
         val reconciled = reconcileLibrary(existing?.value, freshData)
         if (reconciled != freshData) storeReconciledLibrary(key, reconciled)
-        return if (existing == null || !sameLibraryForUi(existing.value, reconciled)) reconciled else null
+        if (existing == null || !sameLibraryForUi(existing.value, reconciled)) reconciled else null
     }
 
     suspend fun verifyPlaylistIfStale(
         id: String,
         library: Boolean,
         maxAgeMs: Long = VERIFY_INTERVAL_MS,
-    ): ReleaseDetail? {
+    ): ReleaseDetail? = withContext(Dispatchers.IO) {
         val key = releaseKey("playlist", id, library)
         val existing = getOrLoadReleaseEntry(key)
-        if (existing != null && fresh(existing, maxAgeMs)) return null
-        val freshData = runCatching { loadPlaylist(id, library, force = true) }.getOrNull() ?: return null
+        if (existing != null && fresh(existing, maxAgeMs)) return@withContext null
+        val freshData = runCatching { loadPlaylist(id, library, force = true) }.getOrNull() ?: return@withContext null
         val reconciled = reconcileReleaseDetail(existing?.value, freshData)
         if (reconciled != freshData) storeReconciledRelease(key, reconciled)
-        return if (existing == null || !sameReleaseForUi(existing.value, reconciled)) reconciled else null
+        if (existing == null || !sameReleaseForUi(existing.value, reconciled)) reconciled else null
     }
 
     suspend fun verifyAlbumIfStale(
         id: String,
         library: Boolean,
         maxAgeMs: Long = VERIFY_INTERVAL_MS,
-    ): ReleaseDetail? {
+    ): ReleaseDetail? = withContext(Dispatchers.IO) {
         val key = releaseKey("album", id, library)
         val existing = getOrLoadReleaseEntry(key)
-        if (existing != null && fresh(existing, maxAgeMs)) return null
-        val freshData = runCatching { loadAlbum(id, library, force = true) }.getOrNull() ?: return null
+        if (existing != null && fresh(existing, maxAgeMs)) return@withContext null
+        val freshData = runCatching { loadAlbum(id, library, force = true) }.getOrNull() ?: return@withContext null
         val reconciled = reconcileReleaseDetail(existing?.value, freshData)
         if (reconciled != freshData) storeReconciledRelease(key, reconciled)
-        return if (existing == null || !sameReleaseForUi(existing.value, reconciled)) reconciled else null
+        if (existing == null || !sameReleaseForUi(existing.value, reconciled)) reconciled else null
     }
 
     companion object {

@@ -425,7 +425,7 @@ fun AppLoading(modifier: Modifier = Modifier, label: String? = null) {
 }
 
 @Composable
-fun InlineLoading(label: String = "Loading…", modifier: Modifier = Modifier) {
+fun InlineLoading(modifier: Modifier = Modifier, label: String = "Loading…") {
     Row(
         modifier = modifier.padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -439,8 +439,8 @@ fun InlineLoading(label: String = "Loading…", modifier: Modifier = Modifier) {
 @Composable
 fun ErrorState(
     message: String,
-    onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier.fillMaxWidth().padding(24.dp),
@@ -1192,7 +1192,7 @@ fun SyncFooter(
 
 /** Invokes [onReachBottom] once when the user scrolls down to the final list item. */
 @Composable
-fun rememberBottomReachSync(
+fun BottomReachSync(
     listState: LazyListState,
     enabled: Boolean = true,
     onReachBottom: () -> Unit,

@@ -106,6 +106,42 @@ class CollectionReliabilityTest {
         assertEquals(match, cached)
     }
 
+    @Test fun cachedPlaylistMissIsRecheckedBeforeReportingAbsence() = runBlocking {
+        val existing = playlists.first()
+        val match = findContainingPlaylist(
+            track, listOf(existing), cached = { emptyList() },
+            refresh = { listOf(existing) }, load = { listOf(track) },
+        )
+        assertEquals(existing, match)
+    }
+
+    @Test fun searchRefreshesMembershipAndSkipsRemovedPlaylists() = runBlocking {
+        val added = playlists.last()
+        val match = findContainingPlaylist(
+            track, listOf(playlists.first()), cached = { emptyList() },
+            refresh = { listOf(added) },
+        ) {
+            assertEquals(added, it)
+            listOf(track)
+        }
+        assertEquals(added, match)
+    }
+
+    @Test fun cachedHitWorksOfflineButFailedRefreshIsNotAnEmptyResult() = runBlocking {
+        val match = findContainingPlaylist(
+            track, playlists, cached = { listOf(track) },
+            refresh = { error("cached match should not use the network") },
+        ) { error("unexpected track request") }
+        assertEquals(playlists.first(), match)
+        val offline = IOException("offline")
+        val failure = runCatching {
+            findContainingPlaylist(
+                track, playlists, cached = { emptyList() }, refresh = { throw offline },
+            ) { emptyList() }
+        }
+        assertSame(offline, failure.exceptionOrNull())
+    }
+
     @Test fun incompleteSearchIsDistinctFromNoMatch() = runBlocking {
         val result = runCatching { findContainingPlaylist(track, playlists, { null }) { throw IOException() } }
         assertTrue(result.exceptionOrNull() is IOException)

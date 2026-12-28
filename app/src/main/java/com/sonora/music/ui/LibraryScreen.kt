@@ -87,8 +87,6 @@ import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -113,9 +111,8 @@ fun LibraryScreen(
     val strings = LocalStrings.current
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val cacheKey = "${token.orEmpty()}:$storefront"
-    val cached = remember(cacheKey) { if (token != null) repo.peekLibrary() else null }
-    var data by remember(cacheKey) { mutableStateOf(cached) }
-    var loading by remember(cacheKey) { mutableStateOf(token != null && cached == null) }
+    var data by remember(cacheKey) { mutableStateOf<LibraryData?>(null) }
+    var loading by remember(cacheKey) { mutableStateOf(token != null) }
     var error by remember(cacheKey) { mutableStateOf<String?>(null) }
     var syncing by remember(cacheKey) { mutableStateOf(false) }
     var syncError by remember(cacheKey) { mutableStateOf<String?>(null) }
@@ -137,13 +134,7 @@ fun LibraryScreen(
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
-    val activeTrackState by remember(playback) {
-        playback.state
-            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
-    )
+    val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
 
     val librarySongs = data?.songs.orEmpty()
@@ -189,7 +180,8 @@ fun LibraryScreen(
             return@LaunchedEffect
         }
         val force = refreshTick > 0 || revision > 0
-        if (data == null) loading = true
+        if (data == null) data = repo.peekLibrary()
+        loading = data == null
         if (force) {
             syncing = true
             syncError = null
@@ -217,7 +209,8 @@ fun LibraryScreen(
     }
 
     aboutSongTrack?.let { track ->
-        val activeQuality = playback.state.value.nowPlaying?.takeIf { it.track.stableKey == track.stableKey }?.quality
+        val currentSong by playback.currentSong.collectAsStateWithLifecycle()
+        val activeQuality = currentSong?.takeIf { it.track.matches(track) }?.quality
         AboutSongSheet(
             track = track,
             repo = repo,
@@ -560,7 +553,7 @@ fun LibraryScreen(
                     ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 }
                 sortedLibrary == null -> Unit
-                else -> keyedLibraryContent(
+                else -> KeyedLibraryContent(
                     tab = currentTab,
                     data = sortedLibrary,
                     recentItems = recentLibraryItems,
@@ -627,8 +620,10 @@ fun LibraryScreen(
                         actionNotice = strings.removedSongDownloadNotice(track.title)
                     },
                     onRestoreHidden = {
-                        repo.restoreHiddenPlaylists()
-                        refreshTick++
+                        scope.launch {
+                            repo.restoreHiddenPlaylists()
+                            refreshTick++
+                        }
                     },
                     listState = listState,
                     syncing = syncing,
@@ -642,7 +637,7 @@ fun LibraryScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun keyedLibraryContent(
+private fun KeyedLibraryContent(
     tab: Int,
     data: LibraryData,
     recentItems: List<RecentLibraryItem>,

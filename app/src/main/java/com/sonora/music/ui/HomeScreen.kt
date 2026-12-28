@@ -67,8 +67,6 @@ import com.sonora.music.data.HomeData
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,9 +86,8 @@ fun HomeScreen(
     val strings = LocalStrings.current
     val context = LocalContext.current
     val cacheKey = "${session?.mediaUserToken.orEmpty()}:$storefront"
-    val cached = remember(cacheKey) { repo.peekHome() }
-    var data by remember(cacheKey) { mutableStateOf(cached) }
-    var loading by remember(cacheKey) { mutableStateOf(cached == null) }
+    var data by remember(cacheKey) { mutableStateOf<HomeData?>(null) }
+    var loading by remember(cacheKey) { mutableStateOf(true) }
     var syncing by remember(cacheKey) { mutableStateOf(false) }
     var error by remember(cacheKey) { mutableStateOf<String?>(null) }
     var refreshTick by remember(cacheKey) { mutableIntStateOf(0) }
@@ -99,13 +96,7 @@ fun HomeScreen(
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
-    val activeTrackState by remember(playback) {
-        playback.state
-            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
-    )
+    val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
     val signedIn = session != null
@@ -113,7 +104,8 @@ fun HomeScreen(
 
     LaunchedEffect(refreshTick, session?.mediaUserToken, storefront) {
         val force = refreshTick > 0
-        if (data == null) loading = true
+        if (data == null) data = repo.peekHome()
+        loading = data == null
         if (force) syncing = true
         error = null
         runUiCatching { repo.loadHome(force = force) }

@@ -7,6 +7,30 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 
+private val generatedDirectory = Regex("audio_[0-9]+")
+private fun pendingMarker(dir: File) = File(dir.parentFile, ".pending_${dir.name}")
+
+/** Runs before the worker takes its first job. An unreadable index must never imply an empty one. */
+internal fun recoverDownloads(root: File, indexedDirs: Set<String>?) {
+    if (indexedDirs == null) return
+    for (file in root.listFiles().orEmpty()) {
+        if (Files.isSymbolicLink(file.toPath())) continue
+        if (file.name.startsWith(".trash_") && file.name !in indexedDirs) {
+            file.deleteRecursively()
+            continue
+        }
+        if (!generatedDirectory.matches(file.name) || !file.isDirectory) continue
+        val marker = pendingMarker(file)
+        if (file.name in indexedDirs) {
+            // The process may have stopped just after committing the index.
+            marker.delete()
+        } else if (marker.isFile || file.listFiles()?.any { it.name.endsWith(".part") } == true) {
+            // Older versions only left a .part file as evidence of an interrupted transfer.
+            if (file.deleteRecursively()) marker.delete()
+        }
+    }
+}
+
 /** The index points to the old directory until commit succeeds. Never overwrite it in place. */
 internal suspend fun stageDownload(
     root: File,
@@ -15,7 +39,10 @@ internal suspend fun stageDownload(
 ) {
     root.mkdirs()
     val dir = Files.createTempDirectory(root.toPath(), "audio_").toFile()
+    // Keep this outside the directory because a format retry can recreate the directory.
+    val marker = pendingMarker(dir)
     try {
+        if (!marker.createNewFile()) throw IOException("Could not mark the pending download.")
         val entry = download(dir)
         currentCoroutineContext().ensureActive()
         val main = entry.mainFile?.let { File(dir, it) }
@@ -24,9 +51,10 @@ internal suspend fun stageDownload(
         }
         commit(entry)
     } catch (failure: Throwable) {
-        dir.deleteRecursively()
+        if (dir.deleteRecursively()) marker.delete()
         throw failure
     }
+    marker.delete()
 }
 
 internal fun preserveExtras(oldDir: File, newDir: File, cover: File?): File? {

@@ -63,8 +63,6 @@ import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.SearchData
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -252,13 +250,7 @@ private fun SearchResults(
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val strings = LocalStrings.current
     val offlineByKey = remember(offline) { offline.downloadIndex() }
-    val activeTrackState by remember(playback) {
-        playback.state
-            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
-    )
+    val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
     LazyColumn(

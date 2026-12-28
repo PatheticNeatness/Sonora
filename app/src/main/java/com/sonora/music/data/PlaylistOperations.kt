@@ -20,16 +20,16 @@ internal suspend fun applyPlaylistChange(
 internal suspend fun findContainingPlaylist(
     track: Track,
     playlists: List<Playlist>,
-    cached: (Playlist) -> List<Track>?,
+    cached: suspend (Playlist) -> List<Track>?,
+    refresh: suspend () -> List<Playlist> = { playlists },
     load: suspend (Playlist) -> List<Track>,
 ): Playlist? {
-    val missing = mutableListOf<Playlist>()
+    // A cached hit works offline. A miss cannot rule out edits or newly created playlists.
     for (playlist in playlists) {
-        val tracks = cached(playlist)
-        if (tracks == null) missing += playlist
-        else if (tracks.any(track::matches)) return playlist
+        currentCoroutineContext().ensureActive()
+        if (cached(playlist)?.any(track::matches) == true) return playlist
     }
-    for (playlist in missing) {
+    for (playlist in refresh()) {
         currentCoroutineContext().ensureActive()
         if (load(playlist).any(track::matches)) return playlist
     }

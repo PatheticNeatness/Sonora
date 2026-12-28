@@ -49,6 +49,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -93,7 +94,7 @@ data class LocalTrackFileInfo(
  * Widevine licenses; if Apple won't issue durable offline licenses for this account, falls back
  * to saving the public preview clip and marks the download accordingly.
  */
-@UnstableApi
+@androidx.annotation.OptIn(UnstableApi::class)
 class DownloadRepository(
     context: Context,
     private val http: OkHttpClient,
@@ -114,7 +115,9 @@ class DownloadRepository(
     private val queue = Channel<DownloadJob>(Channel.UNLIMITED)
     private val lock = Any()
 
-    private val _downloads = MutableStateFlow(loadDownloads())
+    private val _indexReady = MutableStateFlow(false)
+    val indexReady = _indexReady.asStateFlow()
+    private val _downloads = MutableStateFlow(emptyList<OfflineTrack>())
     val downloads: StateFlow<List<OfflineTrack>> = _downloads.asStateFlow()
 
     private val _active = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
@@ -122,9 +125,14 @@ class DownloadRepository(
 
     init {
         scope.launch {
-            offlineRoot.listFiles()?.forEach { file ->
-                if (file.name.startsWith(".trash_")) runCatching { file.deleteRecursively() }
-            }
+            val entries = readIndex()
+            _downloads.value = entries.orEmpty().filter { entry ->
+                val main = entry.mainFile
+                main != null && File(File(offlineRoot, entry.dirName), main).isFile
+            }.sortedByDescending { it.downloadedAt }
+            _indexReady.value = true
+            runCatching { recoverDownloads(offlineRoot, entries?.mapTo(mutableSetOf()) { it.dirName }) }
+                .onFailure { Log.w(TAG, "Could not clean up interrupted downloads", it) }
             for ((track, previous) in queue) {
                 runCatching { process(track, previous) }
                     .onFailure { error ->
@@ -140,6 +148,7 @@ class DownloadRepository(
         }
         scope.launch {
             // Backfill local covers & embedded tags for existing downloads.
+            indexReady.first { it }
             delay(1800)
             enrichExistingOfflineMetadata()
             while (_active.value.values.any { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.RUNNING }) {
@@ -1019,14 +1028,11 @@ class DownloadRepository(
         trash?.let { scope.launch { runCatching { it.deleteRecursively() } } }
     }
 
-    private fun loadDownloads(): List<OfflineTrack> {
+    private fun readIndex(): List<OfflineTrack>? {
         if (!indexFile.exists()) return emptyList()
-        val parsed = runCatching { json.decodeFromString<List<OfflineTrack>>(indexFile.readText()) }
-            .getOrDefault(emptyList())
-        return parsed.filter { entry ->
-            val main = entry.mainFile
-            main != null && File(File(offlineRoot, entry.dirName), main).exists()
-        }.sortedByDescending { it.downloadedAt }
+        return runCatching { json.decodeFromString<List<OfflineTrack>>(indexFile.readText()) }
+            .onFailure { Log.w(TAG, "Could not read the downloads index", it) }
+            .getOrNull()
     }
 
     private fun writeIndex(entries: List<OfflineTrack>) {

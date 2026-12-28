@@ -89,7 +89,7 @@ fun AboutSongSheet(
     }
 
     var localInfo by remember(track.stableKey, offlineEntry) { mutableStateOf<LocalTrackFileInfo?>(null) }
-    var credits by remember(track.stableKey) { mutableStateOf(repo.peekSongCredits(track, offlineDir)) }
+    var credits by remember(track.stableKey) { mutableStateOf<SongCredits?>(null) }
     var loadingCredits by remember(track.stableKey) { mutableStateOf(credits == null && track.playableCatalogId != null) }
     var offlineCreditsNotice by remember(track.stableKey) { mutableStateOf(false) }
     var copiedPath by remember(track.stableKey) { mutableStateOf(false) }

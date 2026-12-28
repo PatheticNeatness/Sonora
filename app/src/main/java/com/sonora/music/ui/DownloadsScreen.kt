@@ -58,8 +58,6 @@ import com.sonora.music.download.DownloadRepository
 import com.sonora.music.download.DownloadStatus
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,13 +71,7 @@ fun DownloadsScreen(
 ) {
     val saved by downloads.downloads.collectAsStateWithLifecycle()
     val activeMap by downloads.active.collectAsStateWithLifecycle()
-    val activeTrackState by remember(playback) {
-        playback.state
-            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
-    )
+    val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
     val listState = rememberLazyListState()

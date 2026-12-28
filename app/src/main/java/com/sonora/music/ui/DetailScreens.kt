@@ -97,7 +97,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -151,7 +150,7 @@ fun PlaylistDetailScreen(
     ReleaseScreen(
         title = playlist.title,
         loadKey = "playlist:${playlist.isLibrary}:${playlist.id}",
-        initial = repo.peekPlaylist(playlist.id, playlist.isLibrary),
+        cached = { repo.peekPlaylist(playlist.id, playlist.isLibrary) },
         load = { force -> repo.loadPlaylist(playlist.id, playlist.isLibrary, force) },
         verifySilent = { repo.verifyPlaylistIfStale(playlist.id, playlist.isLibrary) },
         repo = repo,
@@ -186,7 +185,7 @@ fun AlbumDetailScreen(
     ReleaseScreen(
         title = album.title,
         loadKey = "album:${album.isLibrary}:${album.id}",
-        initial = repo.peekAlbum(album.id, album.isLibrary),
+        cached = { repo.peekAlbum(album.id, album.isLibrary) },
         load = { force -> repo.loadAlbum(album.id, album.isLibrary, force) },
         verifySilent = { repo.verifyAlbumIfStale(album.id, album.isLibrary) },
         repo = repo,
@@ -209,7 +208,7 @@ fun AlbumDetailScreen(
 private fun ReleaseScreen(
     title: String,
     loadKey: String,
-    initial: ReleaseDetail?,
+    cached: suspend () -> ReleaseDetail?,
     load: suspend (force: Boolean) -> ReleaseDetail,
     verifySilent: suspend () -> ReleaseDetail?,
     repo: MusicRepository,
@@ -231,8 +230,8 @@ private fun ReleaseScreen(
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val isAlbum = origin is PlaybackOrigin.AlbumOrigin
     val kindLabel = if (isAlbum) "album" else "playlist"
-    var detail by remember(loadKey) { mutableStateOf(initial) }
-    var loading by remember(loadKey) { mutableStateOf(initial == null) }
+    var detail by remember(loadKey) { mutableStateOf<ReleaseDetail?>(null) }
+    var loading by remember(loadKey) { mutableStateOf(true) }
     var error by remember(loadKey) { mutableStateOf<String?>(null) }
     var syncing by remember(loadKey) { mutableStateOf(false) }
     var syncError by remember(loadKey) { mutableStateOf<String?>(null) }
@@ -251,13 +250,7 @@ private fun ReleaseScreen(
 
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
-    val activeTrackState by remember(playback) {
-        playback.state
-            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
-    )
+    val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
     val offline by downloads.downloads.collectAsStateWithLifecycle()
@@ -353,7 +346,8 @@ private fun ReleaseScreen(
 
     LaunchedEffect(loadKey, refreshTick) {
         val force = refreshTick > 0
-        if (detail == null) loading = true
+        if (detail == null) detail = cached()
+        loading = detail == null
         if (force) {
             syncing = true
             syncError = null
@@ -381,7 +375,8 @@ private fun ReleaseScreen(
     }
 
     aboutSongTrack?.let { track ->
-        val activeQuality = playback.state.value.nowPlaying?.takeIf { it.track.stableKey == track.stableKey }?.quality
+        val currentSong by playback.currentSong.collectAsStateWithLifecycle()
+        val activeQuality = currentSong?.takeIf { it.track.matches(track) }?.quality
         AboutSongSheet(
             track = track,
             repo = repo,
@@ -696,7 +691,7 @@ private fun ReleaseScreen(
             }
             }
         },
-    ) { _ ->
+    ) { padding ->
         val release = detail
         Box(modifier = Modifier.fillMaxSize()) {
             when {
@@ -711,7 +706,11 @@ private fun ReleaseScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().nestedScroll(topBarScrollConnection),
-                        contentPadding = PaddingValues(top = listTopPadding, bottom = listBottomPadding),
+                        // Keep the content stable when the animated top bar slides away.
+                        contentPadding = PaddingValues(
+                            top = maxOf(listTopPadding, padding.calculateTopPadding()),
+                            bottom = listBottomPadding + padding.calculateBottomPadding(),
+                        ),
                     ) {
                         if (!actionNotice.isNullOrBlank()) {
                             item(key = "release-action-notice") {
@@ -1220,9 +1219,8 @@ fun ChartsScreen(
         "albums" -> strings.topAlbums
         else -> strings.topPlaylists
     }
-    val cached = remember(type) { repo.peekCharts(type) }
-    var data by remember(type) { mutableStateOf(cached) }
-    var loading by remember(type) { mutableStateOf(cached == null) }
+    var data by remember(type) { mutableStateOf<ChartsData?>(null) }
+    var loading by remember(type) { mutableStateOf(true) }
     var error by remember(type) { mutableStateOf<String?>(null) }
     var syncing by remember(type) { mutableStateOf(false) }
     var syncError by remember(type) { mutableStateOf<String?>(null) }
@@ -1232,13 +1230,7 @@ fun ChartsScreen(
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
-    val activeTrackState by remember(playback) {
-        playback.state
-            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
-    )
+    val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
 
@@ -1251,7 +1243,8 @@ fun ChartsScreen(
 
     LaunchedEffect(type, refreshTick) {
         val force = refreshTick > 0
-        if (data == null) loading = true
+        if (data == null) data = repo.peekCharts(type)
+        loading = data == null
         if (force) {
             syncing = true
             syncError = null
@@ -1452,13 +1445,7 @@ fun ArtistScreen(
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
-    val activeTrackState by remember(playback) {
-        playback.state
-            .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = playback.state.value.nowPlaying?.track?.stableKey to playback.state.value.isPlaying,
-    )
+    val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
 

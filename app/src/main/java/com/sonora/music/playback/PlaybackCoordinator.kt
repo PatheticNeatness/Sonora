@@ -42,7 +42,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -151,6 +155,12 @@ class PlaybackCoordinator(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+    // List rows only need track and play/pause changes, not position updates.
+    val activeTrack = state.map { it.nowPlaying?.track?.stableKey to it.isPlaying }
+        .stateIn(scope, SharingStarted.Eagerly, null to false)
+    val currentSong = state.map { it.nowPlaying }
+        .stateIn(scope, SharingStarted.Eagerly, null)
 
     private var controller: MediaController? = null
     private val connected = CompletableDeferred<MediaController>()
@@ -502,6 +512,7 @@ class PlaybackCoordinator(
     }
 
     private suspend fun playIndex(index: Int, myGeneration: Long) {
+        downloads.indexReady.first { it }
         val snapshot = _state.value
         if (index !in snapshot.queue.indices) return
         val track = snapshot.queue[index]

@@ -107,6 +107,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1345,7 +1346,7 @@ private fun LyricsPanel(
     // every auto-scroll cancel itself via userBrowsing -> animation stuck/jumping repeatedly.
     var userBrowsing by remember(track.stableKey) { mutableStateOf(false) }
     var isDragging by remember(track.stableKey) { mutableStateOf(false) }
-    var dragEpoch by remember(track.stableKey) { mutableStateOf(0) }
+    var dragEpoch by remember(track.stableKey) { mutableIntStateOf(0) }
 
     LaunchedEffect(listState, track.stableKey) {
         listState.interactionSource.interactions.collect { interaction ->
