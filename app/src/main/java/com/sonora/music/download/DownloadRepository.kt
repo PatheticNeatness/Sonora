@@ -437,26 +437,39 @@ class DownloadRepository(
         val id = saved.playbackLicenseId(saved.track, hls::resolveLicenseAdamId)
             ?: throw IOException("Missing license ID")
         val library = saved.licenseIsLibrary ?: saved.track.isLibrary
-        saved.requestMissingLicenses(
-            acquire = { pssh ->
-                currentCoroutineContext().ensureActive()
-                if (currentAccount() != account) throw IOException("Account changed")
-                obtainLicense(id, pssh, library)
-            },
-            persist = { licensed ->
-                synchronized(lock) {
+        try {
+            saved.requestMissingLicenses(
+                acquire = { pssh ->
+                    currentCoroutineContext().ensureActive()
                     if (currentAccount() != account) throw IOException("Account changed")
-                    val updated = _downloads.value.mergeLicenseUpdate(licensed)
-                    writeIndex(updated)
-                    _downloads.value = updated
-                    if (!licensed.requiresOnlineLicense) {
-                        _active.update { map ->
-                            map.filterValues { it.status != DownloadStatus.FAILED || !it.track.matches(saved.track) }
+                    try {
+                        obtainLicense(id, pssh, library)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (error: Exception) {
+                        throw OfflineLicenseFailure(error)
+                    }
+                },
+                persist = { licensed ->
+                    synchronized(lock) {
+                        if (currentAccount() != account) throw IOException("Account changed")
+                        val updated = _downloads.value.mergeLicenseUpdate(licensed)
+                        writeIndex(updated)
+                        _downloads.value = updated
+                        if (!licensed.requiresOnlineLicense) {
+                            _active.update { map ->
+                                map.filterValues { it.status != DownloadStatus.FAILED || !it.track.matches(saved.track) }
+                            }
                         }
                     }
-                }
-            },
-        )
+                },
+            )
+        } catch (error: OfflineLicenseFailure) {
+            // Apple's license server refuses persistent Widevine challenges for AAC streams.
+            // Rebuild the cloud entry as a plain decrypted AAC file on Wi-Fi instead of failing forever.
+            if (NetworkState.isMetered(appContext)) throw error
+            replaceCloudCopy(saved, account)
+        }
     }
 
     fun dismissError(trackKey: String) {
@@ -632,6 +645,49 @@ class DownloadRepository(
         val adamId = prepared.licenseAdamId.ifBlank { track.streamableId }
             ?: throw IOException("Not a streamable track")
         val isLibrary = prepared.licenseIsLibrary
+
+        if (!prepared.quality.isLossless) {
+            // Apple's license server refuses persistent (OFFLINE) Widevine challenges for AAC
+            // streams with errorCode -42585 / status -1021. Decrypt the HLS segments with a
+            // streaming license instead and store a plain ADTS file that needs no license at all.
+            updateActive(key) { it?.copy(progress = 0.86f, message = "Decrypting audio") }
+            val result = hls.decryptOfflineAac(
+                track = track,
+                prepared = prepared,
+                workDir = dir,
+                outDir = dir,
+                outBaseName = "audio",
+                onProgress = { fraction, stage ->
+                    updateActive(key) {
+                        it?.copy(
+                            progress = (0.86f + fraction * 0.09f).coerceIn(0.86f, 0.95f),
+                            message = stage,
+                        )
+                    }
+                },
+            )
+            updateActive(key) { it?.copy(progress = 0.95f, message = "Downloading lyrics & info") }
+            val hasLyrics = runCatching { lyrics.downloadForOffline(track, dir) }.getOrDefault(false)
+            runCatching { repo.fetchSongCredits(track, offlineDir = dir) }
+            dir.listFiles()?.filter {
+                it.isFile && it.name != result.file.name && it.name != "lyrics.json" &&
+                    it.name != MusicRepository.CREDITS_FILE_NAME
+            }?.forEach { runCatching { it.delete() } }
+            val artworkUri = cacheOfflineArtwork(track, dir)
+            return OfflineTrack(
+                track = track,
+                kind = OfflineKind.FULL,
+                dirName = dir.name,
+                mainFile = result.file.name,
+                mainPssh = null,
+                bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() },
+                note = prepared.fallbackNote,
+                quality = result.quality.takeIf { it.hasAnyInfo },
+                hasLyrics = hasLyrics,
+                artworkUri = artworkUri,
+                artworkQuality = if (artworkUri != null) OFFLINE_ARTWORK_SIZE else null,
+            )
+        }
 
         updateActive(key) { it?.copy(progress = 0.86f, message = "Acquiring offline license") }
         val (mainKeySetId, introKeySetId) = try {

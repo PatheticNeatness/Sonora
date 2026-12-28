@@ -22,6 +22,11 @@ object NetworkState {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    fun isMetered(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        return cm.isActiveNetworkMetered
+    }
+
     fun isNetworkFailure(error: Throwable): Boolean {
         var current: Throwable? = error
         var depth = 0

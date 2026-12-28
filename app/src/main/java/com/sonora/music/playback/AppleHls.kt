@@ -16,6 +16,7 @@ import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.Track
 import com.sonora.music.fairplay.NativeFairPlay
 import com.sonora.music.fairplay.NativeFairPlayException
+import com.sonora.music.transcode.AacAdtsDecryptor
 import com.sonora.music.transcode.EncryptedPart
 import com.sonora.music.transcode.LosslessOutputFormat
 import com.sonora.music.transcode.LosslessTranscoder
@@ -1204,6 +1205,33 @@ class AppleHlsResolver(
         )
         parts.forEach { runCatching { it.file.delete() } }
         TranscodedAudio(result.file, result.quality, prepared.fallbackNote)
+    }
+
+    /** Decrypts a Widevine AAC HLS download with a streaming license into a plain ADTS file. */
+    suspend fun decryptOfflineAac(
+        track: Track,
+        prepared: OfflinePrepared,
+        workDir: File,
+        outDir: File,
+        outBaseName: String,
+        onProgress: (Float, String) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): TranscodedAudio = withContext(Dispatchers.IO) {
+        val adamId = prepared.licenseAdamId.ifBlank { track.streamableId }
+            ?: throw IOException("Not a streamable track")
+        val parts = buildEncryptedParts(prepared, workDir)
+        val decryptor = AacAdtsDecryptor(sessionStore, authManager, http)
+        val result = decryptor.decrypt(
+            adamId = adamId,
+            isLibrary = prepared.licenseIsLibrary,
+            parts = parts,
+            outDir = outDir,
+            outBaseName = outBaseName,
+            onProgress = onProgress,
+            isCancelled = isCancelled,
+        )
+        parts.forEach { runCatching { it.file.delete() } }
+        TranscodedAudio(result.file, prepared.quality, prepared.fallbackNote)
     }
 
     private fun buildEncryptedParts(prepared: OfflinePrepared, workDir: File): List<EncryptedPart> {
