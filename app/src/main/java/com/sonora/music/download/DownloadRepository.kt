@@ -548,6 +548,9 @@ class DownloadRepository(
 
     private suspend fun process(track: Track, previous: OfflineTrack?, previewOnly: Boolean) {
         val key = track.stableKey
+        if (track.regionUnavailable) {
+            throw IOException(com.sonora.music.ui.stringsFor(prefs.settings.value.language).notAvailableInRegion)
+        }
         updateActive(key) { it?.copy(status = DownloadStatus.RUNNING, progress = 0.05f, message = "Preparing stream") }
         if (previous?.dirName != readyFor(track)?.dirName) {
             _active.update { it - key }

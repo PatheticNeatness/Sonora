@@ -148,6 +148,17 @@ private fun Track.matchesRemovedEntry(removed: Track): Boolean {
     return id == removed.id
 }
 
+private fun ReleaseDetail.withoutRemovedTracks(removed: List<Track>): ReleaseDetail {
+    if (removed.isEmpty()) return this
+    val remaining = tracks.filterNot { candidate -> removed.any { candidate.matchesRemovedEntry(it) } }
+    val diff = tracks.size - remaining.size
+    if (diff == 0) return this
+    return copy(
+        tracks = remaining,
+        trackCount = (trackCount - diff).coerceAtLeast(remaining.size),
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistDetailScreen(
@@ -253,6 +264,8 @@ private fun ReleaseScreen(
     var syncing by remember(loadKey) { mutableStateOf(false) }
     var syncError by remember(loadKey) { mutableStateOf<String?>(null) }
     var refreshTick by remember(loadKey) { mutableIntStateOf(0) }
+    var pendingRemovalKeys by remember(loadKey) { mutableStateOf(setOf<String>()) }
+    var removedTracks by remember(loadKey) { mutableStateOf(listOf<Track>()) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
@@ -399,7 +412,7 @@ private fun ReleaseScreen(
 
     LaunchedEffect(loadKey, refreshTick) {
         val force = refreshTick > 0
-        if (detail == null) detail = cached()
+        if (detail == null) detail = cached()?.withoutRemovedTracks(removedTracks)
         loading = detail == null
         if (force) {
             syncing = true
@@ -407,7 +420,7 @@ private fun ReleaseScreen(
         }
         error = null
         runUiCatching { load(force) }
-            .onSuccess { detail = it; syncError = null; error = null }
+            .onSuccess { detail = it.withoutRemovedTracks(removedTracks); syncError = null; error = null }
             .onFailure { failure ->
                 if (detail == null) {
                     error = friendlyLoadMessage(failure, "Could not load this release.", strings)
@@ -422,9 +435,13 @@ private fun ReleaseScreen(
     }
     BackgroundCacheVerifier(
         intervalMs = MusicRepository.VERIFY_INTERVAL_MS,
-        enabled = detail != null && !loading && !syncing,
+        enabled = detail != null && !loading && !syncing && pendingRemovalKeys.isEmpty(),
     ) {
-        verifySilent()?.let { updated -> detail = updated }
+        verifySilent()?.let { updated ->
+            if (pendingRemovalKeys.isEmpty()) {
+                detail = updated.withoutRemovedTracks(removedTracks)
+            }
+        }
     }
 
     aboutSongTrack?.let { track ->
@@ -904,6 +921,7 @@ private fun ReleaseScreen(
                         ) { index, track ->
                             val isCurrent = playingTrack?.matches(track) == true
                             val isHighlighted = highlightedTrackKey == track.stableKey
+                            val isRemoving = pendingRemovalKeys.contains(track.stableKey)
                             val dlState = computeDownloadState(track, offlineByKey, active)
                             val isOffline = dlState.isSaved
                             var trackMenuOpen by remember { mutableStateOf(false) }
@@ -922,6 +940,7 @@ private fun ReleaseScreen(
                                     showArtwork = true,
                                     isCurrent = isCurrent,
                                     isPlaying = isCurrent && isTrackPlaying,
+                                    isRemoving = isRemoving,
                                     onClick = { playback.playQueue(displayedTracks, index, origin = origin) },
                                     downloadState = dlState,
                                     downloadProgress = computeDownloadProgress(track, active),
@@ -933,7 +952,7 @@ private fun ReleaseScreen(
                                     },
                                     modifier = Modifier.weight(1f).padding(start = 4.dp),
                                 )
-                                Box {
+                                if (!isRemoving) Box {
                                     IconButton(
                                         onClick = { trackMenuOpen = true },
                                         modifier = Modifier.size(38.dp),
@@ -1014,31 +1033,35 @@ private fun ReleaseScreen(
                                                 },
                                             )
                                             if (editablePlaylist != null) {
+                                                val removeColor = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
                                                 DropdownMenuItem(
-                                                    text = { Text(strings.removeFromPlaylist) },
-                                                    leadingIcon = { Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = null) },
+                                                    text = { Text(strings.removeFromPlaylist, color = removeColor) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.RemoveCircleOutline,
+                                                            contentDescription = null,
+                                                            tint = removeColor,
+                                                        )
+                                                    },
                                                     onClick = {
                                                         trackMenuOpen = false
+                                                        val playlist = editablePlaylist
+                                                        if (pendingRemovalKeys.contains(track.stableKey)) return@DropdownMenuItem
+                                                        pendingRemovalKeys = pendingRemovalKeys + track.stableKey
                                                         scope.launch {
-                                                            runUiCatching { repo.removeTrackFromLibraryPlaylist(editablePlaylist.id, track) }
+                                                            runUiCatching { repo.removeTrackFromLibraryPlaylist(playlist.id, track) }
                                                                 .onSuccess {
+                                                                    val updatedRemoved = removedTracks + track
+                                                                    removedTracks = updatedRemoved
+                                                                    detail = detail?.withoutRemovedTracks(updatedRemoved)
+                                                                    pendingRemovalKeys = pendingRemovalKeys - track.stableKey
                                                                     val notice = "${strings.removeFromPlaylist}: \"${track.title}\""
                                                                     actionNotice = notice
                                                                     Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
-                                                                    val current = detail
-                                                                    if (current != null) {
-                                                                        val remaining = current.tracks.filterNot { it.matchesRemovedEntry(track) }
-                                                                        if (remaining.size != current.tracks.size) {
-                                                                            detail = current.copy(
-                                                                                tracks = remaining,
-                                                                                trackCount = (current.trackCount - (current.tracks.size - remaining.size))
-                                                                                    .coerceAtLeast(remaining.size),
-                                                                            )
-                                                                        }
-                                                                    }
                                                                     onPlaylistMutated()
                                                                 }
                                                                 .onFailure { err ->
+                                                                    pendingRemovalKeys = pendingRemovalKeys - track.stableKey
                                                                     val message = friendlyLoadMessage(err, strings.removeFromPlaylistFailed, strings)
                                                                     actionNotice = message
                                                                     Toast.makeText(context, message, Toast.LENGTH_LONG).show()
@@ -1345,6 +1368,10 @@ fun handleTrackDownload(
     strings: SonoraStrings = EnglishStrings,
     onFeedback: ((String) -> Unit)? = null,
 ) {
+    if (track.regionUnavailable) {
+        onFeedback?.invoke(strings.notAvailableInRegion)
+        return
+    }
     val state = computeDownloadState(track, offline, active)
     when (state) {
         TrackDownloadState.NONE -> downloads.enqueue(track)

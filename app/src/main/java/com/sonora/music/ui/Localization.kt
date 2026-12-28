@@ -846,6 +846,22 @@ class SonoraStrings(
             else -> "Loading artist…"
         }
 
+    val notAvailableInRegion: String
+        get() = when (languageCode) {
+            "ru" -> "Недоступно в вашем регионе"
+            "fr" -> "Indisponible dans votre région"
+            "ko" -> "현재 지역에서 재생할 수 없음"
+            else -> "Not available in your region"
+        }
+
+    val removingTrack: String
+        get() = when (languageCode) {
+            "ru" -> "Удаление…"
+            "fr" -> "Suppression…"
+            "ko" -> "제거 중…"
+            else -> "Removing…"
+        }
+
     val chartEmptyTitle: String
         get() = when (languageCode) {
             "ru" -> "Чарт пуст"

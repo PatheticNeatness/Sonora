@@ -1,5 +1,6 @@
 package com.sonora.music.ui
 
+import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
@@ -75,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -695,6 +697,7 @@ fun TrackRow(
     onFixLicense: (() -> Unit)? = null,
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
+    isRemoving: Boolean = false,
     showArtwork: Boolean = true,
     trailingNumber: Int? = null,
     showDownload: Boolean = true,
@@ -703,6 +706,10 @@ fun TrackRow(
 ) {
     val showDownloadQuality = LocalShowDownloadQuality.current
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    val strings = LocalStrings.current
+    val unavailable = track.regionUnavailable
+    val regionBlocked = unavailable && !downloadState.isSaved
     val isDownloading = downloadState == TrackDownloadState.DOWNLOADING
     val isQueued = downloadState == TrackDownloadState.QUEUED
     val isOffline = downloadState.isSaved
@@ -710,8 +717,9 @@ fun TrackRow(
         LocalLicenseProgress.current?.stepFor(track)
     } else null
     val rawProgress = downloadProgress?.coerceIn(0f, 1f)
-    val subtitleText = remember(track.artist, track.album) {
+    val subtitleText = remember(track.artist, track.album, isRemoving, strings.removingTrack) {
         when {
+            isRemoving -> strings.removingTrack
             track.artist.isBlank() -> track.album
             track.album.isBlank() || track.album == track.artist -> track.artist
             else -> "${track.artist} · ${track.album}"
@@ -721,10 +729,15 @@ fun TrackRow(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .alpha(if (isRemoving) 0.45f else 1f)
             .clip(RoundedCornerShape(14.dp))
-            .clickable {
+            .clickable(enabled = !isRemoving) {
                 focusManager.clearFocus()
-                onClick()
+                if (regionBlocked) {
+                    Toast.makeText(context, strings.notAvailableInRegion, Toast.LENGTH_SHORT).show()
+                } else {
+                    onClick()
+                }
             },
     ) {
         if (isDownloading) {
@@ -822,7 +835,33 @@ fun TrackRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (showQualityRow) {
+                if (unavailable) {
+                    Spacer(Modifier.height(2.dp))
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Error,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(11.dp),
+                            )
+                            Text(
+                                text = strings.notAvailableInRegion,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else if (showQualityRow) {
                     Spacer(Modifier.height(2.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -844,7 +883,9 @@ fun TrackRow(
                     }
                 }
             }
-            if (licenseStep == com.sonora.music.download.LicenseStep.CHECKING) {
+            if (isRemoving) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else if (licenseStep == com.sonora.music.download.LicenseStep.CHECKING) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
             } else if (isCurrent) {
                 TrackPlayingIndicator(isPlaying = isPlaying)
@@ -869,14 +910,20 @@ fun TrackRow(
                     color = subtitleColor,
                 )
             }
-            if (showDownload && !isOffline) {
+            if (!isRemoving && showDownload && !isOffline) {
                 TrackDownloadButton(
                     state = downloadState,
-                    onClick = onDownload,
+                    onClick = {
+                        if (regionBlocked) {
+                            Toast.makeText(context, strings.notAvailableInRegion, Toast.LENGTH_SHORT).show()
+                        } else {
+                            onDownload()
+                        }
+                    },
                     progress = downloadProgress,
                     showDownloadedIcon = false,
                 )
-            } else if (showDownload && isOffline && onRemoveDownload != null) {
+            } else if (!isRemoving && showDownload && isOffline && onRemoveDownload != null) {
                 var overflowOpen by remember { mutableStateOf(false) }
                 Box {
                     IconButton(

@@ -26,6 +26,10 @@ data class Track(
     val addedOrder: Int = -1,
     /** Same session scope as the library cache. Older download records have no scope. */
     val libraryScope: Int? = null,
+    /** Apple library resource type (`library-songs`, `library-music-videos`) for targeted removal. */
+    val libraryEntityType: String? = null,
+    /** Library entry whose catalog counterpart is unavailable in the active Apple Music storefront. */
+    val regionUnavailable: Boolean = false,
 ) {
     /** Apple catalog Adam ID when this track can be played in full, else null. */
     val playableCatalogId: String?

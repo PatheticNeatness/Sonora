@@ -34,6 +34,7 @@ import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
 import com.sonora.music.download.DownloadRepository
 import com.google.common.util.concurrent.MoreExecutors
+import com.sonora.music.ui.stringsFor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -832,6 +833,9 @@ class PlaybackCoordinator(
         ignoreOffline: Boolean = false,
         qualityOverride: AudioQuality? = null,
     ): Resolved {
+        if (track.regionUnavailable && downloads.readyFor(track) == null) {
+            throw IOException(stringsFor(prefs.settings.value.language).notAvailableInRegion)
+        }
         var savedPreviewFile: java.io.File? = null
         val offline = downloads.readyFor(track)?.takeUnless { ignoreOffline && it.kind == OfflineKind.FULL }
         if (offline != null) {

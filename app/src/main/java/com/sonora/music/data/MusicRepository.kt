@@ -18,7 +18,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -115,6 +117,7 @@ class MusicRepository(
     private val playlistArtworkMemo = mutableMapOf<String, String>()
     private val playlistTrackCountMemo = mutableMapOf<String, PlaylistTrackCountMemoEntry>()
     private val cacheLock = Any()
+    private val playlistRemovalLock = Mutex()
     private val creditsJson = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
     private val creditsDiskCache = diskCache?.subCache("credits", maxFiles = 200)
 
@@ -300,7 +303,7 @@ class MusicRepository(
 
     private fun getOrLoadLibraryEntry(key: String): CacheEntry<LibraryData>? {
         synchronized(cacheLock) { libraryCache[key]?.let { return it } }
-        val loaded = diskCache?.read("library_v4_$key", LibraryData.serializer()) ?: return null
+        val loaded = diskCache?.read("library_v5_$key", LibraryData.serializer()) ?: return null
         val entry = CacheEntry(loaded.value, loaded.savedAt)
         synchronized(cacheLock) { libraryCache[key] = entry }
         return entry
@@ -308,7 +311,7 @@ class MusicRepository(
 
     private fun getOrLoadReleaseEntry(key: String): CacheEntry<ReleaseDetail>? {
         synchronized(cacheLock) { releaseCache[key]?.let { return it } }
-        val loaded = diskCache?.read("release_$key", ReleaseDetail.serializer()) ?: return null
+        val loaded = diskCache?.read("release_v2_$key", ReleaseDetail.serializer()) ?: return null
         val entry = CacheEntry(loaded.value, loaded.savedAt)
         synchronized(cacheLock) { releaseCache[key] = entry }
         return entry
@@ -505,7 +508,7 @@ class MusicRepository(
         }
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
-        diskCache?.write("library_v4_$key", data, LibraryData.serializer(), now)
+        diskCache?.write("library_v5_$key", data, LibraryData.serializer(), now)
         data
     }
 
@@ -656,7 +659,7 @@ class MusicRepository(
                 )
             }
         }
-        diskCache?.write("release_$key", detail, ReleaseDetail.serializer(), now)
+        diskCache?.write("release_v2_$key", detail, ReleaseDetail.serializer(), now)
         if (library) {
             val snapshot = synchronized(cacheLock) { playlistTrackCountMemo.toMap() }
             diskCache?.write(
@@ -764,8 +767,10 @@ class MusicRepository(
     }
 
     suspend fun removeTrackFromLibraryPlaylist(playlistId: String, track: Track): Boolean = withContext(Dispatchers.IO) {
-        api.removeTrackFromLibraryPlaylist(playlistId, track)
-        invalidatePlaylistCaches(playlistId)
+        playlistRemovalLock.withLock {
+            api.removeTrackFromLibraryPlaylist(playlistId, track)
+            invalidatePlaylistCaches(playlistId)
+        }
         true
     }
 
@@ -861,7 +866,7 @@ class MusicRepository(
         )
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
-        diskCache?.write("release_$key", detail, ReleaseDetail.serializer(), now)
+        diskCache?.write("release_v2_$key", detail, ReleaseDetail.serializer(), now)
         detail
     }
 
@@ -891,13 +896,13 @@ class MusicRepository(
     private fun storeReconciledLibrary(key: String, data: LibraryData) {
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
-        diskCache?.write("library_v4_$key", data, LibraryData.serializer(), now)
+        diskCache?.write("library_v5_$key", data, LibraryData.serializer(), now)
     }
 
     private fun storeReconciledRelease(key: String, detail: ReleaseDetail) {
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
-        diskCache?.write("release_$key", detail, ReleaseDetail.serializer(), now)
+        diskCache?.write("release_v2_$key", detail, ReleaseDetail.serializer(), now)
     }
 
     suspend fun verifyHomeIfStale(maxAgeMs: Long = VERIFY_INTERVAL_MS): HomeData? = withContext(Dispatchers.IO) {
@@ -1078,6 +1083,9 @@ fun AppleResource.toTrack(storefront: String, addedOrder: Int = -1, libraryScope
         isLibrary = isLibrary,
         libraryId = id.takeIf { isLibrary },
         libraryScope = libraryScope.takeIf { isLibrary },
+        libraryEntityType = type.takeIf { isLibrary },
+        regionUnavailable = isLibrary && catalogRes == null &&
+            play.id.isBlank() && play.kind.isBlank() && play.catalogId.isBlank(),
         catalogId = catalogId,
         dateAdded = attr.dateAdded.ifBlank { attr.lastModifiedDate },
         addedOrder = addedOrder,

@@ -739,9 +739,22 @@ class AppleMusicApi(
     }
 
     suspend fun removeTrackFromLibraryPlaylist(playlistId: String, track: Track) {
-        // Replace the ordered track list with the same resources minus the chosen song.
-        // This is what the Apple Music web player uses for both removal and reordering;
-        // DELETE on the tracks relationship can accept a catalog id and silently do nothing.
+        // Apple's web player removes a library song with a targeted DELETE. Unlike replacing
+        // the whole track list with a PUT, it cannot overwrite concurrent removals or resurrect
+        // songs when the playlist read lags behind the write.
+        val libraryId = track.libraryId?.takeIf { it.isNotBlank() }
+        if (libraryId != null) {
+            val entityType = track.libraryEntityType?.takeIf { it.startsWith("library-") } ?: "library-songs"
+            request(
+                method = "DELETE",
+                path = "/v1/me/library/playlists/$playlistId/tracks",
+                params = listOf("ids[$entityType]" to libraryId, "mode" to "all"),
+                requiresSession = true,
+            )
+            return
+        }
+        // Fallback for legacy records without a library resource id: replace the ordered
+        // track list with the same resources minus the chosen song.
         val resources = libraryPlaylist(playlistId).second
         val remaining = remainingPlaylistTrackRefs(resources, track)
             ?: throw AppleApiException(404, "This song is no longer in the playlist.")
