@@ -23,6 +23,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+internal class DownloadRemovedException : java.io.IOException("Download removed")
+
 /** Only directory names and counters are persisted. Song metadata always comes from the live index. */
 @Serializable
 internal data class LicenseQueue(
@@ -164,13 +166,14 @@ internal class ManualLicenseChecks(
                 }, replaceAudio = true, onResult = { entry, result ->
                     val error = result.exceptionOrNull()
                     if (error is Pause || (error != null && !NetworkState.isOnline(context))) throw Pause()
+                    val removedByUser = error is DownloadRemovedException
                     synchronized(lock) {
                         val current = queue ?: return@synchronized
                         if (current.account != batch.account) return@synchronized
                         val position = if (current.dirs.getOrNull(current.done) == entry.dirName) current.done
                             else current.dirs.indexOf(entry.dirName)
                         if (position < current.done) return@synchronized
-                        val next = current.copy(done = position).advance(result.isSuccess)
+                        val next = current.copy(done = position).advance(result.isSuccess || removedByUser)
                         if (next.done == next.dirs.size) {
                             clear()
                             _reports.tryEmit(LicenseReport(next.done, next.failed))
@@ -194,9 +197,13 @@ internal class ManualLicenseChecks(
             true
         } finally {
             synchronized(lock) {
-                val step = if (NetworkState.isOnline(context)) LicenseStep.QUEUED else LicenseStep.WAITING
-                _progress.value = _progress.value?.copy(step = step, current = null)
-                notifyProgress(force = true)
+                if (queue == null) {
+                    _progress.value = null
+                } else {
+                    val step = if (NetworkState.isOnline(context)) LicenseStep.QUEUED else LicenseStep.WAITING
+                    _progress.value = _progress.value?.copy(step = step, current = null)
+                    notifyProgress(force = true)
+                }
             }
         }
     }

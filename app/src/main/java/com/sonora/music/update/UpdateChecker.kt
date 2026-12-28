@@ -5,7 +5,9 @@ import android.content.Intent
 import com.sonora.music.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -86,6 +88,7 @@ class UpdateChecker(
 
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
+    private var installWatchJob: Job? = null
 
     val isConfigured: Boolean
         get() = githubRepo.isNotBlank() && githubRepo.contains("/")
@@ -144,7 +147,7 @@ class UpdateChecker(
                     if (!response.isSuccessful) {
                         throw IOException("Download failed (HTTP ${response.code})")
                     }
-                    val body = response.body ?: throw IOException("Empty update download")
+                    val body = response.body
                     val total = body.contentLength().takeIf { it > 0L } ?: release.apkSizeBytes
                     var downloaded = 0L
                     var lastEmitAt = 0L
@@ -170,11 +173,13 @@ class UpdateChecker(
                     verifyUpdateFile(temp, release)
                     submitUpdate(appContext, temp, release.version) { id ->
                         _state.value = UpdateState.Installing(release, id)
+                        watchInstallSession(release, id)
                     }
                 } finally {
                     temp.delete()
                 }
             }.onFailure { error ->
+                installWatchJob?.cancel()
                 _state.value = UpdateState.Error(
                     error.message?.takeIf { it.isNotBlank() } ?: "Could not download update APK.",
                 )
@@ -185,7 +190,10 @@ class UpdateChecker(
     internal fun installStatus(id: Int, status: Int, confirmation: Intent?) {
         val current = _state.value as? UpdateState.Installing ?: return
         if (id != current.sessionId) return
-        _state.compareAndSet(current, current.afterStatus(status, confirmation))
+        val next = current.afterStatus(status, confirmation)
+        if (_state.compareAndSet(current, next) && next !is UpdateState.Installing) {
+            installWatchJob?.cancel()
+        }
     }
 
     fun takeConfirmation(state: UpdateState.Installing): Intent? {
@@ -193,8 +201,41 @@ class UpdateChecker(
         return if (_state.compareAndSet(state, state.copy(confirmation = null))) intent else null
     }
 
+    fun cancelInstall() {
+        val current = _state.value as? UpdateState.Installing ?: return
+        installWatchJob?.cancel()
+        if (_state.compareAndSet(current, UpdateState.Available(current.release))) {
+            abandonUpdateSession(appContext, current.sessionId)
+        }
+    }
+
     fun installLaunchFailed() {
+        installWatchJob?.cancel()
+        val current = _state.value as? UpdateState.Installing
+        if (current != null) abandonUpdateSession(appContext, current.sessionId)
         _state.value = UpdateState.Error("Could not open Android’s installer. Try again in Settings.")
+    }
+
+    /**
+     * Recovers from OEM installers that dismiss confirmation sheets without broadcasting
+     * STATUS_FAILURE_ABORTED so the updater never stays stuck in Installing indefinitely.
+     */
+    private fun watchInstallSession(release: AppReleaseInfo, sessionId: Int) {
+        installWatchJob?.cancel()
+        installWatchJob = scope.launch {
+            delay(15_000L)
+            var checks = 0
+            while (checks < 24) {
+                val current = _state.value as? UpdateState.Installing ?: return@launch
+                if (current.sessionId != sessionId) return@launch
+                if (current.confirmation == null && !hasActiveUpdateSession(appContext, sessionId)) {
+                    _state.compareAndSet(current, UpdateState.Available(release))
+                    return@launch
+                }
+                delay(5_000L)
+                checks++
+            }
+        }
     }
 
     private suspend fun fetchLatestRelease(): AppReleaseInfo? = withContext(Dispatchers.IO) {
@@ -208,7 +249,7 @@ class UpdateChecker(
             if (!response.isSuccessful) {
                 throw IOException("GitHub API returned HTTP ${response.code}")
             }
-            val body = response.body?.string().orEmpty()
+            val body = response.body.string()
             val dto = json.decodeFromString<GitHubReleaseDto>(body)
             if (dto.draft || dto.prerelease) return@withContext null
             toReleaseInfo(dto)

@@ -16,18 +16,36 @@ android {
         applicationId = "com.sonora.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 58
-        versionName = "1.10.3"
+        versionCode = 59
+        versionName = "1.10.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val githubRepo = (findProperty("sonora.githubRepo") as String?) ?: "PatheticNeatness/Sonora"
         buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
     }
 
+    val releaseKeystorePath = (findProperty("sonora.keystorePath") as String?)
+        ?: System.getenv("SONORA_KEYSTORE_PATH")
+    val releaseKeystoreFile = releaseKeystorePath?.takeIf { it.isNotBlank() }?.let { file(it) }?.takeIf { it.isFile }
+
+    signingConfigs {
+        if (releaseKeystoreFile != null) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = (findProperty("sonora.keystorePassword") as String?)
+                    ?: System.getenv("SONORA_KEYSTORE_PASSWORD")
+                keyAlias = (findProperty("sonora.keyAlias") as String?)
+                    ?: System.getenv("SONORA_KEY_ALIAS")
+                keyPassword = (findProperty("sonora.keyPassword") as String?)
+                    ?: System.getenv("SONORA_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // Sideload-friendly default: sign release with the debug key. Replace with a real
-            // release keystore before publishing to a store.
-            signingConfig = signingConfigs.getByName("debug")
+            // Use a dedicated release keystore when configured via gradle.properties or env vars;
+            // fall back to the debug key for local sideload builds so existing installs upgrade smoothly.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

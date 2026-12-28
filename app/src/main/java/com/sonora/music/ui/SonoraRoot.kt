@@ -413,7 +413,14 @@ fun SonoraRoot() {
     SonoraTheme(settings) {
         val indexReady by container.downloads.indexReady.collectAsStateWithLifecycle()
         if (!indexReady) {
-            AppLoading(modifier = Modifier.fillMaxSize())
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    AppLoading()
+                }
+            }
             return@SonoraTheme
         }
         val licenses by container.downloads.licenseProgress.collectAsStateWithLifecycle()
@@ -511,9 +518,12 @@ fun SonoraRoot() {
                     targetState = route as? Route.PlaylistRoute,
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
-                        if (safeTab != 2) EnterTransition.None togetherWith ExitTransition.None
-                        else (slideInHorizontally(tween(210)) { it / 12 } + fadeIn(tween(170))) togetherWith
-                            (slideOutHorizontally(tween(170)) { it / 14 } + fadeOut(tween(145)))
+                        if (safeTab != 2 || (targetState == null && route != Route.Tabs)) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (slideInHorizontally(tween(210)) { it / 12 } + fadeIn(tween(170))) togetherWith
+                                (slideOutHorizontally(tween(170)) { it / 14 } + fadeOut(tween(145)))
+                        }
                     },
                     label = "Library playlist",
                 ) { current ->
@@ -763,6 +773,11 @@ fun SonoraRoot() {
                         confirmButton = {
                             TextButton(onClick = { dismissedUpdateTag = u.release.tagName }) {
                                 Text(strings.hide)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { updater.cancelInstall() }) {
+                                Text(strings.cancel)
                             }
                         },
                     )

@@ -64,9 +64,22 @@ internal fun submitUpdate(context: Context, apk: File, version: String, onSessio
             session.commit(callback.intentSender)
         }
     } catch (error: Exception) {
-        runCatching { installer.abandonSession(id) }
+        abandonUpdateSession(context, id)
         throw error
     }
+}
+
+internal fun abandonUpdateSession(context: Context, sessionId: Int) {
+    try {
+        context.packageManager.packageInstaller.abandonSession(sessionId)
+    } catch (_: Exception) {
+    }
+}
+
+internal fun hasActiveUpdateSession(context: Context, sessionId: Int): Boolean = try {
+    context.packageManager.packageInstaller.getSessionInfo(sessionId) != null
+} catch (_: Exception) {
+    false
 }
 
 internal fun UpdateState.Installing.afterStatus(status: Int, confirmation: Intent?): UpdateState = when (status) {

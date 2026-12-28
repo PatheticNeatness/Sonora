@@ -203,7 +203,33 @@ class AppPrefs(context: Context) {
 
     internal fun savePlaylistPosition(key: String, position: PlaylistPosition) {
         val value = "${position.row}:${position.offset}:${position.trackKey.orEmpty()}"
-        prefs.edit().putString("position_$key", value).apply()
+        val tracked = prefs.getString(KEY_POSITION_KEYS, "")
+            .orEmpty()
+            .split('\u001f')
+            .filter { it.isNotBlank() && it != key }
+        val updated = listOf(key) + tracked
+        val kept = updated.take(MAX_SAVED_PLAYLIST_POSITIONS)
+        val evicted = updated.drop(MAX_SAVED_PLAYLIST_POSITIONS)
+        prefs.edit().apply {
+            putString("position_$key", value)
+            putString(KEY_POSITION_KEYS, kept.joinToString("\u001f"))
+            for (oldKey in evicted) remove("position_$oldKey")
+        }.apply()
+    }
+
+    internal fun removePlaylistPositions(playlistId: String) {
+        if (playlistId.isBlank()) return
+        val needle = ":$playlistId:"
+        val allMatching = prefs.all.keys.filter { it.startsWith("position_") && needle in it }
+        val tracked = prefs.getString(KEY_POSITION_KEYS, "")
+            .orEmpty()
+            .split('\u001f')
+            .filter { it.isNotBlank() && needle !in it }
+        prefs.edit().apply {
+            for (prefKey in allMatching) remove(prefKey)
+            if (tracked.isEmpty()) remove(KEY_POSITION_KEYS)
+            else putString(KEY_POSITION_KEYS, tracked.joinToString("\u001f"))
+        }.apply()
     }
 
     fun setPlaylistTrackSort(option: SongSortOption) {
@@ -298,5 +324,7 @@ class AppPrefs(context: Context) {
         const val KEY_PINNED_PLAYLISTS = "pinned_playlists"
         const val KEY_RECENTLY_ADDED_GRID = "recently_added_grid"
         const val KEY_RECENT_SEARCHES = "recent_searches"
+        const val KEY_POSITION_KEYS = "playlist_position_keys"
+        const val MAX_SAVED_PLAYLIST_POSITIONS = 80
     }
 }

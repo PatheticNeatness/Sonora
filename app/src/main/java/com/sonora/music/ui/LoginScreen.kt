@@ -50,7 +50,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 private data class LoginAttempt(val id: Int, val clearCookies: Boolean)
 
@@ -115,10 +118,8 @@ fun LoginScreen(
         error = null
         verifying = false
         if (attempt.clearCookies) {
-            status = "Loading Apple's sign-in page…"
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
-            delay(300)
+            status = strings.loadingAppleSignIn
+            clearWebViewCookies()
             webView.loadUrl(AppleAuthManager.LOGIN_URL)
         }
         while (isActive) {
@@ -228,6 +229,18 @@ fun LoginScreen(
             }
         }
     }
+}
+
+private suspend fun clearWebViewCookies() {
+    val manager = CookieManager.getInstance()
+    withTimeoutOrNull(2000L) {
+        suspendCancellableCoroutine<Unit> { cont ->
+            manager.removeAllCookies {
+                if (cont.isActive) cont.resume(Unit)
+            }
+        }
+    }
+    manager.flush()
 }
 
 private fun collectAppleCookies(): String {

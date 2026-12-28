@@ -152,7 +152,7 @@ fun OfflineArtworkLookupDialog(
                                         scope.launch {
                                             try {
                                                 val localUri = downloads.applyCustomArtwork(track, candidate.url)
-                                                playback.updateTrackArtwork(track.stableKey, localUri)
+                                                playback.updateTrackArtwork(track, localUri)
                                                 onApplied(localUri)
                                                 onDismiss()
                                             } catch (cancel: kotlinx.coroutines.CancellationException) {

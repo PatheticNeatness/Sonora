@@ -42,6 +42,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -175,6 +177,7 @@ class PlaybackCoordinator(
     private var pendingSeekMs: Long? = null
     private var pendingSeekAtElapsed: Long = 0L
     private var pendingSeekRetryUsed: Boolean = false
+    private val pendingSeekActive = MutableStateFlow(false)
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -196,10 +199,6 @@ class PlaybackCoordinator(
             }
         }
 
-        override fun onRepeatModeChanged(repeatMode: Int) {
-            _state.update { it.copy(repeatMode = repeatMode) }
-        }
-
         override fun onTracksChanged(tracks: Tracks) {
             val detected = extractAudioQuality(tracks) ?: return
             _state.update { current ->
@@ -212,6 +211,7 @@ class PlaybackCoordinator(
             Log.w(TAG, "Player error ${error.errorCodeName}: ${error.message}", error)
             pendingSeekMs = null
             pendingSeekRetryUsed = false
+            pendingSeekActive.value = false
             val now = _state.value.nowPlaying
             val activeMediaId = controller?.currentMediaItem?.mediaId
             if (now != null && (
@@ -291,41 +291,49 @@ class PlaybackCoordinator(
             MoreExecutors.directExecutor(),
         )
         scope.launch {
-            while (isActive) {
-                delay(500)
-                val c = controller
-                if (c != null) {
-                    val nowElapsed = SystemClock.elapsedRealtime()
-                    val rawPosition = c.currentPosition.coerceAtLeast(0L)
-                    var reportedPosition = rawPosition
-                    val pending = pendingSeekMs
-                    if (pending != null) {
-                        if (kotlin.math.abs(rawPosition - pending) <= 600L) {
-                            pendingSeekMs = null
-                        } else {
-                            val elapsed = nowElapsed - pendingSeekAtElapsed
-                            if (elapsed > 900L && !pendingSeekRetryUsed) {
-                                pendingSeekRetryUsed = true
-                                pendingSeekAtElapsed = nowElapsed
-                                runCatching { c.seekTo(pending) }
-                            }
-                            if (elapsed > 10000L) {
+            kotlinx.coroutines.flow.combine(
+                _state.map { it.isPlaying || it.isBuffering }.distinctUntilChanged(),
+                pendingSeekActive,
+            ) { activePlayback, seeking -> activePlayback || seeking }
+                .distinctUntilChanged()
+                .collectLatest { shouldPoll ->
+                    if (!shouldPoll) return@collectLatest
+                    while (isActive) {
+                        delay(500)
+                        val c = controller ?: continue
+                        val nowElapsed = SystemClock.elapsedRealtime()
+                        val rawPosition = c.currentPosition.coerceAtLeast(0L)
+                        var reportedPosition = rawPosition
+                        val pending = pendingSeekMs
+                        if (pending != null) {
+                            if (kotlin.math.abs(rawPosition - pending) <= 600L) {
                                 pendingSeekMs = null
+                                pendingSeekActive.value = false
                             } else {
-                                reportedPosition = pending
+                                val elapsed = nowElapsed - pendingSeekAtElapsed
+                                if (elapsed > 900L && !pendingSeekRetryUsed) {
+                                    pendingSeekRetryUsed = true
+                                    pendingSeekAtElapsed = nowElapsed
+                                    runCatching { c.seekTo(pending) }
+                                }
+                                if (elapsed > 10000L) {
+                                    pendingSeekMs = null
+                                    pendingSeekActive.value = false
+                                } else {
+                                    reportedPosition = pending
+                                }
                             }
                         }
-                    }
-                    val duration = c.duration.takeIf { it > 0L }
-                    _state.update { current ->
-                        if (!c.isPlaying && !current.isBuffering && pendingSeekMs == null) {
-                            current
-                        } else {
-                            current.copy(positionMs = reportedPosition, durationMs = duration ?: current.durationMs)
+                        val duration = c.duration.takeIf { it > 0L }
+                        _state.update { current ->
+                            if (!c.isPlaying && !current.isBuffering && pendingSeekMs == null) {
+                                current
+                            } else {
+                                current.copy(positionMs = reportedPosition, durationMs = duration ?: current.durationMs)
+                            }
                         }
                     }
                 }
-            }
         }
     }
 
@@ -348,9 +356,9 @@ class PlaybackCoordinator(
         contextQueue: List<Track>? = null,
         origin: PlaybackOrigin = PlaybackOrigin.None,
     ) {
-        val queue = contextQueue?.takeIf { list -> list.isNotEmpty() && list.any { it.stableKey == track.stableKey } }
+        val queue = contextQueue?.takeIf { list -> list.isNotEmpty() && list.any { it.matches(track) } }
             ?: listOf(track)
-        val index = queue.indexOfFirst { it.stableKey == track.stableKey }.coerceAtLeast(0)
+        val index = queue.indexOfFirst { it.matches(track) }.coerceAtLeast(0)
         playQueue(queue, index, origin = origin)
     }
 
@@ -406,11 +414,28 @@ class PlaybackCoordinator(
         pendingSeekMs = target
         pendingSeekAtElapsed = SystemClock.elapsedRealtime()
         pendingSeekRetryUsed = false
+        pendingSeekActive.value = true
         c.seekTo(target)
         _state.update { it.copy(positionMs = target) }
     }
 
     /** Updates the artwork shown for a track after the offline cover was changed. */
+    fun updateTrackArtwork(track: Track, artworkUrl: String) {
+        _state.update { current ->
+            val queue = current.queue.map { candidate ->
+                if (candidate.matches(track)) candidate.copy(artworkUrl = artworkUrl) else candidate
+            }
+            val now = current.nowPlaying?.let { playing ->
+                if (playing.track.matches(track)) {
+                    playing.copy(track = playing.track.copy(artworkUrl = artworkUrl))
+                } else {
+                    playing
+                }
+            }
+            current.copy(queue = queue, nowPlaying = now)
+        }
+    }
+
     fun updateTrackArtwork(trackKey: String, artworkUrl: String) {
         _state.update { current ->
             val queue = current.queue.map { track ->
@@ -427,8 +452,26 @@ class PlaybackCoordinator(
         }
     }
 
+    fun setShuffleEnabled(enabled: Boolean) {
+        if (_state.value.shuffle != enabled) {
+            _state.update { it.withShuffle(enabled) }
+        }
+    }
+
     fun toggleShuffle() {
         _state.update { it.withShuffle(!it.shuffle) }
+    }
+
+    fun setRepeatMode(mode: Int) {
+        val normalized = when (mode) {
+            Player.REPEAT_MODE_ONE, Player.REPEAT_MODE_ALL -> mode
+            else -> Player.REPEAT_MODE_OFF
+        }
+        // Keep ExoPlayer's own repeat mode OFF because it holds a single MediaItem; logical repeat
+        // is driven in handleEnded()/nextIndex so queue advancement always works.
+        if (_state.value.repeatMode != normalized) {
+            _state.update { it.copy(repeatMode = normalized) }
+        }
     }
 
     fun cycleRepeat() {
@@ -437,9 +480,7 @@ class PlaybackCoordinator(
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
         }
-        _state.update { it.copy(repeatMode = next) }
-        // The player holds a single MediaItem, so ExoPlayer's own repeat modes would loop that one
-        // item forever and bypass queue advancement. Repeat is handled in handleEnded/next instead.
+        setRepeatMode(next)
     }
 
     fun dismissNotice() {
@@ -481,6 +522,7 @@ class PlaybackCoordinator(
         loadedOfflineKey = null
         pendingSeekMs = null
         pendingSeekRetryUsed = false
+        pendingSeekActive.value = false
         _state.update {
             it.copy(
                 index = index,

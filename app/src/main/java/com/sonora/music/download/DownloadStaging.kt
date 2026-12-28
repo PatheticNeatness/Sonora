@@ -64,6 +64,31 @@ internal fun preserveExtras(oldDir: File, newDir: File, cover: File?): File? {
         val target = File(newDir, name)
         if (old.isFile && !target.exists()) old.copyTo(target)
     }
-    return cover?.takeIf { it.isFile && it.parentFile == oldDir }
+    val copied = cover?.takeIf { it.isFile && it.parentFile == oldDir }
         ?.let { it.copyTo(File(newDir, it.name), overwrite = true) }
+    if (copied != null) {
+        newDir.listFiles()?.forEach { file ->
+            val isCover = file.name.startsWith("cover.") || file.name.startsWith("cover_")
+            if (file.isFile && isCover && file != copied) {
+                file.delete()
+            }
+        }
+    }
+    return copied
 }
+
+internal fun shouldPreserveOldCover(
+    old: OfflineTrack,
+    replacement: OfflineTrack,
+    oldCover: File?,
+): Boolean {
+    if (oldCover == null || !oldCover.isFile) return false
+    if (replacement.artworkUri.isNullOrBlank()) return true
+    // Custom covers applied via OfflineArtworkLookupDialog use a timestamped stem (`cover_1200_<ts>`).
+    if (CUSTOM_COVER_NAME.matches(oldCover.name)) return true
+    val oldQuality = old.artworkQuality ?: 0
+    val newQuality = replacement.artworkQuality ?: 0
+    return oldQuality >= newQuality
+}
+
+private val CUSTOM_COVER_NAME = Regex("""^cover_\d+_\d+\.[^.]+$""")

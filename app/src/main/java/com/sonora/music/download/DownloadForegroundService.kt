@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.sonora.music.MainActivity
 import com.sonora.music.SonoraApp
+import com.sonora.music.ui.stringsFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -135,6 +136,7 @@ class DownloadForegroundService : Service() {
     }
 
     private fun buildNotification(active: Map<String, DownloadProgress>): Notification {
+        val strings = stringsFor((application as SonoraApp).container.prefs.settings.value.language)
         val pending = active.values.filter {
             it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED
         }
@@ -143,17 +145,17 @@ class DownloadForegroundService : Service() {
         val percent = ((running?.progress ?: 0f) * 100).toInt().coerceIn(0, 100)
 
         val title = when {
-            running != null -> "Downloading: ${running.track.title}"
-            else -> "Preparing downloads…"
+            running != null -> strings.downloadingTitleNotification(running.track.title)
+            else -> strings.preparingDownloadsNotification
         }
         val text = buildString {
             if (running != null && running.status == DownloadStatus.RUNNING) {
                 append("$percent%")
-                if (remaining > 1) append(" · ${remaining - 1} more in queue")
+                if (remaining > 1) append(" · ${strings.moreInQueueNotification(remaining - 1)}")
             } else if (remaining > 0) {
-                append("$remaining song${if (remaining == 1) "" else "s"} queued")
+                append(strings.songsQueuedNotification(remaining))
             } else {
-                append("Finishing up…")
+                append(strings.finishingUpNotification)
             }
         }
 

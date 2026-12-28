@@ -3,20 +3,33 @@ package com.sonora.music
 import com.sonora.music.api.AppleAttributes
 import com.sonora.music.api.AppleResource
 import com.sonora.music.core.Album
+import com.sonora.music.core.OfflineKind
+import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.PlaylistSortOption
+import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
 import com.sonora.music.data.LibraryData
+import com.sonora.music.data.MusicDiskCache
 import com.sonora.music.data.reconcileLibrary
 import com.sonora.music.data.toPlaylist
+import com.sonora.music.download.preserveExtras
+import com.sonora.music.download.shouldPreserveOldCover
 import com.sonora.music.ui.EnglishStrings
 import com.sonora.music.ui.FrenchStrings
 import com.sonora.music.ui.KoreanStrings
 import com.sonora.music.ui.RussianStrings
 import com.sonora.music.ui.buildRecentLibraryItems
 import com.sonora.music.ui.sortPlaylistsWithPinned
+import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class AuditFixesTest {
 
@@ -109,5 +122,65 @@ class AuditFixesTest {
 
         assertEquals("1곡", KoreanStrings.trackCountText(1))
         assertEquals("12곡", KoreanStrings.trackCountText(12))
+    }
+
+    @Test
+    fun coverPreservationDoesNotDowngradeHighResCoverButKeepsCustomUserCovers() {
+        val root = Files.createTempDirectory("sonora-cover-test").toFile()
+        try {
+            val oldDir = File(root, "old").apply { mkdirs() }
+            val newDir = File(root, "new").apply { mkdirs() }
+            val track = Track(id = "1", title = "Song", artist = "Artist")
+
+            // 1) Old 600px default cover must NOT overwrite freshly downloaded 1200px cover.
+            val oldLowRes = File(oldDir, "cover.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val oldEntry = OfflineTrack(
+                track = track,
+                kind = OfflineKind.PREVIEW,
+                dirName = "old",
+                artworkUri = oldLowRes.toURI().toString(),
+                artworkQuality = null,
+            )
+            val newHighRes = File(newDir, "cover_1200.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+            val newEntry = OfflineTrack(
+                track = track,
+                kind = OfflineKind.FULL,
+                dirName = "new",
+                artworkUri = newHighRes.toURI().toString(),
+                artworkQuality = 1200,
+            )
+            assertFalse(shouldPreserveOldCover(oldEntry, newEntry, oldLowRes))
+
+            // 2) Custom timestamped cover MUST be preserved and clean up the default cover in newDir.
+            val customCover = File(oldDir, "cover_1200_1798400000000.jpg").apply { writeBytes(byteArrayOf(7, 8, 9)) }
+            val oldCustomEntry = oldEntry.copy(artworkUri = customCover.toURI().toString(), artworkQuality = 1200)
+            assertTrue(shouldPreserveOldCover(oldCustomEntry, newEntry, customCover))
+            val copied = preserveExtras(oldDir, newDir, customCover)
+            assertNotNull(copied)
+            assertEquals(customCover.name, copied!!.name)
+            assertFalse(newHighRes.exists())
+
+            // 3) Missing replacement cover falls back to preserving old cover.
+            assertTrue(shouldPreserveOldCover(oldEntry, newEntry.copy(artworkUri = null, artworkQuality = null), oldLowRes))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun diskCacheDelimitedDeleteOnlyRemovesMatchingPlaylistEntry() {
+        val root = Files.createTempDirectory("sonora-cache-test").toFile()
+        try {
+            val cache = MusicDiskCache(root)
+            cache.write("release_us:playlist:true:p.1:12345", "one", String.serializer())
+            cache.write("release_us:playlist:true:p.10:12345", "ten", String.serializer())
+
+            cache.deleteContaining(":p.1:")
+
+            assertNull(cache.read("release_us:playlist:true:p.1:12345", String.serializer()))
+            assertEquals("ten", cache.read("release_us:playlist:true:p.10:12345", String.serializer())?.value)
+        } finally {
+            root.deleteRecursively()
+        }
     }
 }

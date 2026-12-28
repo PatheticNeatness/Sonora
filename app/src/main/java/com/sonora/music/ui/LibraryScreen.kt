@@ -23,7 +23,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
@@ -35,10 +37,8 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -743,7 +743,7 @@ private fun KeyedLibraryContent(
                         )
                         IconButton(onClick = onToggleRecentlyAddedLayout) {
                             Icon(
-                                imageVector = if (recentlyAddedGrid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                                imageVector = if (recentlyAddedGrid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
                                 contentDescription = strings.recentlyAddedLayoutToggleLabel(recentlyAddedGrid),
                             )
                         }
@@ -897,7 +897,7 @@ private fun KeyedLibraryContent(
                                             leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                                             onClick = {
                                                 trackMenuOpen = false
-                                                handleTrackDownload(track, downloads, offline, active) {
+                                                handleTrackDownload(track, downloads, offline, active, strings) {
                                                     Toast.makeText(context, it, Toast.LENGTH_LONG).show()
                                                 }
                                             },
@@ -913,7 +913,7 @@ private fun KeyedLibraryContent(
                                     }
                                     DropdownMenuItem(
                                         text = { Text(strings.addToPlaylist) },
-                                        leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
                                         onClick = {
                                             trackMenuOpen = false
                                             onAddSongToPlaylist(track)

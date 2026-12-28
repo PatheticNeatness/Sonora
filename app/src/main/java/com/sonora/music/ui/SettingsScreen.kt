@@ -1017,7 +1017,7 @@ fun SettingsScreen(
                                     onClick = {
                                         if (settings.appIcon != option) {
                                             prefs.setAppIcon(option)
-                                            iconChangedNote = "App icon switched to ${option.label} — your launcher may take a moment to refresh."
+                                            iconChangedNote = strings.iconSwitchedNotice(option.label)
                                         }
                                     },
                                 )
@@ -1170,7 +1170,16 @@ fun SettingsScreen(
                             )
                         }
                         is UpdateState.Installing -> {
-                            Text(strings.installingUpdate)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(strings.installingUpdate, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { updater.cancelInstall() }) {
+                                    Text(strings.cancel)
+                                }
+                            }
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
                         is UpdateState.Error -> {

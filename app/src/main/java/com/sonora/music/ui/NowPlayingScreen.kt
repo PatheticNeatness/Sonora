@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -69,7 +70,6 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -570,7 +570,7 @@ fun NowPlayingScreen(
                                         )
                                         DropdownMenuItem(
                                             text = { Text(strings.addToPlaylist) },
-                                            leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
                                             onClick = {
                                                 showMenu = false
                                                 if (!signedIn) {
@@ -580,7 +580,7 @@ fun NowPlayingScreen(
                                                 showAddToPlaylist = true
                                             },
                                         )
-                                        val dlState = computeDownloadState(now.track, offline, activeDownloads)
+                                        val dlState = computeDownloadState(now.track, offlineByKey, activeDownloads)
                                         val isOffline = dlState.isSaved
                                         if (!dlState.hasFullDownload) {
                                             val dlLabel = when (dlState) {

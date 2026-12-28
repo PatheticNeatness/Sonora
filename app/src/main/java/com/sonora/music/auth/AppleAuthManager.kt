@@ -164,7 +164,7 @@ class AppleAuthManager(
         val builder = Request.Builder().url(url).header("User-Agent", DESKTOP_UA).header("Accept", "*/*")
         headers.forEach { (key, value) -> builder.header(key, value) }
         client.newCall(builder.build()).execute().use { response ->
-            val body = response.body?.string().orEmpty()
+            val body = response.body.string()
             if (!response.isSuccessful) {
                 throw AppleAuthException("Apple request failed (${response.code})")
             }

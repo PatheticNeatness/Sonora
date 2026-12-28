@@ -139,10 +139,24 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
+            fun notifyRepeatModeChanged(mode: Int) {
+                for (listener in sessionListeners) {
+                    runCatching { listener.onRepeatModeChanged(mode) }
+                }
+            }
+
+            fun notifyShuffleModeChanged(enabled: Boolean) {
+                for (listener in sessionListeners) {
+                    runCatching { listener.onShuffleModeEnabledChanged(enabled) }
+                }
+            }
+
             override fun getAvailableCommands(): Player.Commands {
                 val baseCommands = super.getAvailableCommands()
                 val playbackState = container.playback.state.value
                 return baseCommands.buildUpon().apply {
+                    add(Player.COMMAND_SET_REPEAT_MODE)
+                    add(Player.COMMAND_SET_SHUFFLE_MODE)
                     if (playbackState.hasNext) {
                         add(Player.COMMAND_SEEK_TO_NEXT)
                         add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
@@ -157,11 +171,26 @@ class PlaybackService : MediaSessionService() {
             override fun isCommandAvailable(command: Int): Boolean {
                 val playbackState = container.playback.state.value
                 return when (command) {
+                    Player.COMMAND_SET_REPEAT_MODE, Player.COMMAND_SET_SHUFFLE_MODE -> true
                     Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> playbackState.hasNext
                     Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM ->
                         playbackState.canGoBack(currentPosition)
                     else -> super.isCommandAvailable(command)
                 }
+            }
+
+            override fun getRepeatMode(): Int = container.playback.state.value.repeatMode
+
+            override fun setRepeatMode(repeatMode: Int) {
+                // Never forward to exoPlayer.setRepeatMode; ExoPlayer holds one item and would
+                // loop it forever instead of advancing PlaybackCoordinator's logical queue.
+                container.playback.setRepeatMode(repeatMode)
+            }
+
+            override fun getShuffleModeEnabled(): Boolean = container.playback.state.value.shuffle
+
+            override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
+                container.playback.setShuffleEnabled(shuffleModeEnabled)
             }
 
             override fun hasNextMediaItem(): Boolean = container.playback.state.value.hasNext
@@ -197,6 +226,22 @@ class PlaybackService : MediaSessionService() {
                 .distinctUntilChanged()
                 .collect {
                     sessionPlayer.notifyAvailableCommandsChanged()
+                }
+        }
+        serviceScope.launch {
+            container.playback.state
+                .map { it.repeatMode }
+                .distinctUntilChanged()
+                .collect { mode ->
+                    sessionPlayer.notifyRepeatModeChanged(mode)
+                }
+        }
+        serviceScope.launch {
+            container.playback.state
+                .map { it.shuffle }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    sessionPlayer.notifyShuffleModeChanged(enabled)
                 }
         }
     }

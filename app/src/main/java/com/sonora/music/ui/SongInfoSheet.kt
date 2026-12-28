@@ -260,7 +260,7 @@ fun AboutSongSheet(
                     val savedExtras = buildList {
                         if (localInfo?.hasLyricsFile == true || offlineEntry.hasLyrics) add(strings.lyricsLabel)
                         if (localInfo?.hasCreditsFile == true) add(strings.trackCredits)
-                    }.joinToString(", ").ifBlank { "Audio only" }
+                    }.joinToString(", ").ifBlank { strings.audioOnlyLabel }
                     AboutInfoRow(strings.savedOfflineLabel, savedExtras)
 
                     if (!offlineEntry.note.isNullOrBlank()) {
@@ -321,7 +321,7 @@ fun AboutSongSheet(
                 } else {
                     AboutInfoRow(strings.statusLabel, strings.notDownloadedStreamingOnly)
                     Text(
-                        text = "Download this song to store the audio, lyrics, and credits locally on your smartphone.",
+                        text = strings.downloadToStoreLocallyHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -331,13 +331,13 @@ fun AboutSongSheet(
             // Section 2: Audio Quality Characteristics
             AboutSectionCard(
                 icon = if (effectiveQuality?.isLossless == true) Icons.Rounded.GraphicEq else Icons.Rounded.HighQuality,
-                title = "Audio Quality",
+                title = strings.audioQualityTitle,
             ) {
                 if (effectiveQuality != null && effectiveQuality.hasAnyInfo) {
                     if (effectiveQuality.transcoded) {
-                        AboutInfoRow("Processing", "Transcoded on device")
+                        AboutInfoRow(strings.qualityProcessing, strings.qualityTranscodedOnDevice)
                         if (effectiveQuality.sourceSummary.isNotBlank()) {
-                            AboutInfoRow("Original stream", effectiveQuality.sourceSummary)
+                            AboutInfoRow(strings.qualityOriginalStream, effectiveQuality.sourceSummary)
                         }
                     }
                     if (effectiveQuality.codec.isNotBlank()) {
@@ -346,34 +346,29 @@ fun AboutSongSheet(
                             effectiveQuality.isLossless -> "${effectiveQuality.codec} (Lossless)"
                             else -> effectiveQuality.codec
                         }
-                        AboutInfoRow("Codec", codecText)
+                        AboutInfoRow(strings.qualityCodec, codecText)
                     }
                     if (effectiveQuality.effectiveBitrateKbps > 0) {
-                        AboutInfoRow("Bitrate", "${effectiveQuality.effectiveBitrateKbps} kbps")
+                        AboutInfoRow(strings.qualityBitrate, "${effectiveQuality.effectiveBitrateKbps} kbps")
                     }
                     if (effectiveQuality.sampleRateHz > 0) {
-                        AboutInfoRow("Sample rate", AudioQualityInfo.formatSampleRate(effectiveQuality.sampleRateHz))
+                        AboutInfoRow(strings.qualitySampleRate, AudioQualityInfo.formatSampleRate(effectiveQuality.sampleRateHz))
                     }
                     if (effectiveQuality.bitDepth > 0) {
-                        AboutInfoRow("Bit depth", "${effectiveQuality.bitDepth}-bit")
+                        AboutInfoRow(strings.qualityBitDepth, "${effectiveQuality.bitDepth}-bit")
                     }
                     if (effectiveQuality.channels > 0) {
-                        val chText = when (effectiveQuality.channels) {
-                            1 -> "Mono (1 ch)"
-                            2 -> "Stereo (2 ch)"
-                            else -> "${effectiveQuality.channels} channels"
-                        }
-                        AboutInfoRow("Channels", chText)
+                        AboutInfoRow(strings.qualityChannels, strings.channelsText(effectiveQuality.channels))
                     }
                     if (effectiveQuality.group.isNotBlank()) {
-                        AboutInfoRow("Stream profile", effectiveQuality.group)
+                        AboutInfoRow(strings.streamProfileLabel, effectiveQuality.group)
                     }
                 } else {
                     Text(
                         text = if (offlineEntry != null) {
-                            "Exact audio characteristics were not recorded for this download."
+                            strings.audioCharacteristicsUnavailableOffline
                         } else {
-                            "Download or play this song to inspect its active codec, bitrate, and sample rate."
+                            strings.audioCharacteristicsPlayOrDownloadHint
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -384,7 +379,7 @@ fun AboutSongSheet(
                 if (traits.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Available on Apple Music",
+                        text = strings.availableOnAppleMusic,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -402,7 +397,7 @@ fun AboutSongSheet(
             // Section 3: Song Credits & Release Info
             AboutSectionCard(
                 icon = Icons.Rounded.Info,
-                title = "Credits & Release Info",
+                title = strings.creditsAndReleaseInfo,
                 trailing = {
                     if (loadingCredits) {
                         Row(
@@ -411,7 +406,7 @@ fun AboutSongSheet(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                             Text(
-                                "Loading…",
+                                strings.loadingCredits,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -419,26 +414,26 @@ fun AboutSongSheet(
                     }
                 },
             ) {
-                AboutInfoRow("Artist", credits?.artist?.ifBlank { track.artist } ?: track.artist)
+                AboutInfoRow(strings.artist, credits?.artist?.ifBlank { track.artist } ?: track.artist)
                 val albumText = credits?.album?.ifBlank { track.album } ?: track.album
-                if (albumText.isNotBlank()) AboutInfoRow("Album", albumText)
-                credits?.composer?.takeIf { it.isNotBlank() }?.let { AboutInfoRow("Composer", it) }
-                credits?.releaseDate?.takeIf { it.isNotBlank() }?.let { AboutInfoRow("Release date", it) }
-                credits?.genres?.takeIf { it.isNotEmpty() }?.let { AboutInfoRow("Genre", it.joinToString(", ")) }
-                credits?.recordLabel?.takeIf { it.isNotBlank() }?.let { AboutInfoRow("Record label", it) }
+                if (albumText.isNotBlank()) AboutInfoRow(strings.albumLabel, albumText)
+                credits?.composer?.takeIf { it.isNotBlank() }?.let { AboutInfoRow(strings.composerLabel, it) }
+                credits?.releaseDate?.takeIf { it.isNotBlank() }?.let { AboutInfoRow(strings.releaseDateLabel, it) }
+                credits?.genres?.takeIf { it.isNotEmpty() }?.let { AboutInfoRow(strings.genreLabel, it.joinToString(", ")) }
+                credits?.recordLabel?.takeIf { it.isNotBlank() }?.let { AboutInfoRow(strings.recordLabelTitle, it) }
                 val trackNum = credits?.trackNumber?.takeIf { it > 0 } ?: track.trackNumber
                 val trackTotal = credits?.trackCount ?: 0
                 if (trackNum > 0) {
                     val disc = credits?.discNumber?.takeIf { it > 0 } ?: track.discNumber
                     val pos = buildString {
-                        append(if (trackTotal > 0) "$trackNum of $trackTotal" else "$trackNum")
-                        if (disc > 0) append(" (Disc $disc)")
+                        append(if (trackTotal > 0) "$trackNum / $trackTotal" else "$trackNum")
+                        if (disc > 0) append(" · #$disc")
                     }
-                    AboutInfoRow("Track", pos)
+                    AboutInfoRow(strings.trackNumberLabel, pos)
                 }
                 credits?.isrc?.takeIf { it.isNotBlank() }?.let { AboutInfoRow("ISRC", it) }
-                credits?.attribution?.takeIf { it.isNotBlank() }?.let { AboutInfoRow("Attribution", it) }
-                credits?.copyright?.takeIf { it.isNotBlank() }?.let { AboutInfoRow("Copyright", it) }
+                credits?.attribution?.takeIf { it.isNotBlank() }?.let { AboutInfoRow(strings.attributionLabel, it) }
+                credits?.copyright?.takeIf { it.isNotBlank() }?.let { AboutInfoRow(strings.copyrightLabel, it) }
 
                 val groups = credits?.creditGroups.orEmpty()
                 if (groups.isNotEmpty()) {
@@ -476,7 +471,7 @@ fun AboutSongSheet(
                     }
                 } else if (offlineCreditsNotice) {
                     Text(
-                        text = "Offline — full Apple Music credits will load automatically when online and be cached for offline viewing.",
+                        text = strings.creditsOfflineAutoHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp),

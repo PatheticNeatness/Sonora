@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import com.sonora.music.core.AppleSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -91,16 +92,30 @@ class SessionStore(context: Context) {
     }
 
     private fun write(session: AppleSession) {
-        try {
-            val plain = json.encodeToString(session).encodeToByteArray()
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-            val iv = cipher.iv
-            val ciphertext = cipher.doFinal(plain)
-            val blob = Base64.encodeToString(iv + ciphertext, Base64.NO_WRAP)
-            prefs.edit().putString(KEY_BLOB, blob).apply()
-        } catch (_: Exception) {
+        val plain = json.encodeToString(session).encodeToByteArray()
+        if (encryptAndStore(plain)) return
+        // Android Keystore entries can become permanently invalidated after lockscreen or
+        // credential resets; regenerate the alias once and retry before giving up.
+        runCatching {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)
         }
+        if (!encryptAndStore(plain)) {
+            Log.e(TAG, "Failed to persist encrypted Apple session to Android Keystore")
+        }
+    }
+
+    private fun encryptAndStore(plain: ByteArray): Boolean = try {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(plain)
+        val blob = Base64.encodeToString(iv + ciphertext, Base64.NO_WRAP)
+        prefs.edit().putString(KEY_BLOB, blob).apply()
+        true
+    } catch (error: Exception) {
+        Log.w(TAG, "Session encryption attempt failed: ${error.message}")
+        false
     }
 
     private fun secretKey(): SecretKey {
@@ -121,6 +136,7 @@ class SessionStore(context: Context) {
     }
 
     private companion object {
+        const val TAG = "SonoraSession"
         const val PREFS_NAME = "sonora_secure_session"
         const val KEY_BLOB = "apple_session_v1"
         const val KEY_ALIAS = "sonora_session_key"

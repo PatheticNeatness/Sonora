@@ -756,6 +756,7 @@ class MusicRepository(
             if (localOnly) playlistOverrides.hidePlaylist(playlistId)
             else playlistOverrides.removePlaylistData(playlistId)
             prefs.unpinPlaylist(playlistId)
+            prefs.removePlaylistPositions(playlistId)
             if (!localOnly) invalidatePlaylistCaches(playlistId)
         }
         val message = if (localOnly) "Hidden in Sonora." else "Playlist deleted from Apple Music."
@@ -816,7 +817,7 @@ class MusicRepository(
         }
         diskCache?.deleteByPrefix("library_")
         diskCache?.deleteByPrefix("home_")
-        diskCache?.deleteContaining(playlistId)
+        diskCache?.deleteContaining(":$playlistId:")
     }
 
     private fun applyPlaylistOverrides(playlists: List<Playlist>): List<Playlist> =

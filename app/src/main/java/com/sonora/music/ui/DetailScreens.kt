@@ -48,6 +48,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
@@ -64,7 +65,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Search
@@ -101,6 +101,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -367,17 +368,23 @@ private fun ReleaseScreen(
         }
     }
 
-    // Persist settled positions only. Search results have different row numbers.
+    // Persist settled positions only. Search results and transient banners shift row indices.
+    val currentHeaders by rememberUpdatedState(headerItemsCount)
+    val hasTransientNotice by rememberUpdatedState(!actionNotice.isNullOrBlank())
     if (!isAlbum && positioned && playlistSearchQuery.isBlank() && sortedTracks.isNotEmpty()) {
-        LaunchedEffect(listState, sortedTracks, headerItemsCount) {
+        LaunchedEffect(listState, sortedTracks) {
             snapshotFlow {
-                if (listState.isScrollInProgress || listState.layoutInfo.totalItemsCount != sortedTracks.size + headerItemsCount) {
+                val headers = currentHeaders
+                if (hasTransientNotice ||
+                    listState.isScrollInProgress ||
+                    listState.layoutInfo.totalItemsCount != sortedTracks.size + headers
+                ) {
                     null
                 } else {
-                    val row = listState.firstVisibleItemIndex - headerItemsCount
+                    val row = listState.firstVisibleItemIndex - headers
                     PlaylistPosition(row, listState.firstVisibleItemScrollOffset, sortedTracks.getOrNull(row)?.stableKey)
                 }
-            }.collect { position ->
+            }.distinctUntilChanged().collect { position ->
                 if (position != null) prefs.savePlaylistPosition(loadKey, position)
             }
         }
@@ -974,7 +981,7 @@ private fun ReleaseScreen(
                                             }
                                             DropdownMenuItem(
                                                 text = { Text(strings.addToPlaylist) },
-                                                leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
+                                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
                                                 onClick = {
                                                     trackMenuOpen = false
                                                     if (!signedIn) onRequireSignIn() else addToPlaylistTrack = track

@@ -41,6 +41,7 @@ import com.sonora.music.playback.WidevineMediaDrm
 import com.sonora.music.playback.playbackLicenseId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -123,6 +124,9 @@ class DownloadRepository(
     private data class DownloadJob(val track: Track, val previous: OfflineTrack?, val previewOnly: Boolean)
     private val queue = Channel<DownloadJob>(Channel.UNLIMITED)
     private val lock = Any()
+    private val cancelledQueueKeys = mutableSetOf<String>()
+    private var activeWorkerTrack: Track? = null
+    private var activeWorkerJob: Job? = null
     private val licenseChecks = LicenseChecks()
     private val licenseRequests = Mutex()
 
@@ -153,19 +157,47 @@ class DownloadRepository(
             runCatching { recoverDownloads(offlineRoot, entries?.mapTo(mutableSetOf()) { it.dirName }) }
                 .onFailure { Log.w(TAG, "Could not clean up interrupted downloads", it) }
             for ((track, previous, previewOnly) in queue) {
-                runCatching { process(track, previous, previewOnly) }
-                    .onFailure { error ->
-                        if (error is CancellationException) currentCoroutineContext().ensureActive()
-                        Log.w(TAG, "Download failed for ${track.stableKey}: ${error.message}", error)
-                        updateActive(track.stableKey) { current ->
-                            (current ?: DownloadProgress(track.stableKey, track, DownloadStatus.RUNNING)).copy(
-                                status = DownloadStatus.FAILED,
-                                message = error.friendlyMessage(),
-                                licenseFailed = error is OfflineLicenseFailure && !isTransferFailure(error),
-                                connectionFailed = isTransferFailure(error),
-                            )
+                val cancelledBeforeStart = synchronized(lock) { cancelledQueueKeys.remove(track.stableKey) }
+                if (cancelledBeforeStart) {
+                    _active.update { it - track.stableKey }
+                    continue
+                }
+                val result = runCatching {
+                    coroutineScope {
+                        val worker = launch { process(track, previous, previewOnly) }
+                        synchronized(lock) {
+                            activeWorkerTrack = track
+                            activeWorkerJob = worker
+                        }
+                        try {
+                            worker.join()
+                        } finally {
+                            synchronized(lock) {
+                                if (activeWorkerJob === worker) {
+                                    activeWorkerJob = null
+                                    activeWorkerTrack = null
+                                }
+                            }
                         }
                     }
+                }
+                result.onFailure { error ->
+                    val removedByUser = synchronized(lock) { cancelledQueueKeys.remove(track.stableKey) }
+                    if (removedByUser) {
+                        _active.update { it - track.stableKey }
+                        return@onFailure
+                    }
+                    if (error is CancellationException) currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "Download failed for ${track.stableKey}: ${error.message}", error)
+                    updateActive(track.stableKey) { current ->
+                        (current ?: DownloadProgress(track.stableKey, track, DownloadStatus.RUNNING)).copy(
+                            status = DownloadStatus.FAILED,
+                            message = error.friendlyMessage(),
+                            licenseFailed = error is OfflineLicenseFailure && !isTransferFailure(error),
+                            connectionFailed = isTransferFailure(error),
+                        )
+                    }
+                }
             }
         }
         scope.launch {
@@ -330,6 +362,7 @@ class DownloadRepository(
             val saved = _downloads.value.downloadIndex()
             val plan = planDownloads(tracks, saved, _active.value)
             if (plan.queued.isEmpty()) return 0
+            cancelledQueueKeys.removeAll(plan.queued.keys)
             _active.update { (it - plan.retried) + plan.queued }
             for (progress in plan.queued.values) {
                 val previous = saved.downloadFor(progress.track)
@@ -354,7 +387,7 @@ class DownloadRepository(
 
     private suspend fun replaceCloudCopy(entry: OfflineTrack, account: Int) {
         val saved = _downloads.value.firstOrNull { it.dirName == entry.dirName }
-            ?: throw IOException("Download removed")
+            ?: throw DownloadRemovedException()
         if (!saved.requiresOnlineLicense) return
         if (!saved.needsLicenseFor(account) || currentAccount() != account) throw IOException("Account changed")
         // Re-resolve the asset, just like removing and downloading it again, without deleting a usable copy.
@@ -436,21 +469,41 @@ class DownloadRepository(
         removeAll(listOf(track))
     }
 
-    /** Removes all offline downloads (audio + lyrics) matching [tracks]. Returns how many were removed. */
+    /** Removes all offline downloads (audio + lyrics) matching [tracks] and cancels matching queued/active jobs. */
     fun removeAll(tracks: List<Track>): Int {
         if (tracks.isEmpty()) return 0
-        val (removedCount, trashDirs) = synchronized(lock) {
+        val (removedCount, trashDirs, jobToCancel) = synchronized(lock) {
             val saved = _downloads.value.downloadIndex()
             val matches = tracks.mapNotNull { saved.downloadFor(it) }.toSet()
-            if (matches.isEmpty()) return 0
-            _downloads.value = _downloads.value.filterNot { it in matches }
-            matches.size to matches.mapNotNull { moveToTrashLocked(it.dirName) }
-        }
-        scope.launch {
-            for (dir in trashDirs) {
-                runCatching { dir.deleteRecursively() }
+            val activeKeysToCancel = _active.value.values
+                .filter { progress -> tracks.any { it.matches(progress.track) } }
+                .map { it.trackKey }
+            if (activeKeysToCancel.isNotEmpty()) {
+                cancelledQueueKeys.addAll(activeKeysToCancel)
+                _active.update { it - activeKeysToCancel.toSet() }
             }
-            synchronized(lock) { persistLocked() }
+            val workerTrack = activeWorkerTrack
+            val workerCancel = if (workerTrack != null && tracks.any { it.matches(workerTrack) }) {
+                cancelledQueueKeys.add(workerTrack.stableKey)
+                activeWorkerJob
+            } else null
+            if (matches.isEmpty()) {
+                Triple(0, emptyList<File>(), workerCancel)
+            } else {
+                _downloads.value = _downloads.value.filterNot { it in matches }
+                val trashed = matches.mapNotNull { moveToTrashLocked(it.dirName) }
+                // Persist index immediately under lock so a sudden process kill never leaves stale entries.
+                persistLocked()
+                Triple(matches.size, trashed, workerCancel)
+            }
+        }
+        jobToCancel?.cancel()
+        if (trashDirs.isNotEmpty()) {
+            scope.launch {
+                for (dir in trashDirs) {
+                    runCatching { dir.deleteRecursively() }
+                }
+            }
         }
         return removedCount
     }
@@ -818,18 +871,29 @@ class DownloadRepository(
 
     /** Downloads and saves a chosen cover into the offline track folder; returns the local file URI. */
     suspend fun applyCustomArtwork(track: Track, artworkUrl: String): String = withContext(Dispatchers.IO) {
-        val entry = readyFor(track) ?: throw IOException("This song is not saved offline")
-        val dir = File(offlineRoot, entry.dirName)
-        if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not open the offline folder")
+        if (readyFor(track) == null) throw IOException("This song is not saved offline")
         val (bytes, extension) = fetchArtworkBytes(artworkUrl, OFFLINE_ARTWORK_SIZE)
         // Use a timestamped stem so Coil, Artwork, and ArtworkBackdrop's paletteCache immediately
         // recognize the replaced cover as a new URI while saveArtworkBytes cleans up the old file.
         val stem = "cover_${OFFLINE_ARTWORK_SIZE}_${System.currentTimeMillis()}"
-        val target = saveArtworkBytes(dir, bytes, extension, stem)
-        val localUri = Uri.fromFile(target).toString()
-        val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        commitDownload(entry.copy(artworkUri = localUri, artworkQuality = OFFLINE_ARTWORK_SIZE, bytes = totalBytes), entry)
-        localUri
+        synchronized(lock) {
+            val current = readyFor(track) ?: throw IOException("This song is not saved offline")
+            val dir = File(offlineRoot, current.dirName)
+            if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not open the offline folder")
+            val target = saveArtworkBytes(dir, bytes, extension, stem)
+            val localUri = Uri.fromFile(target).toString()
+            val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            val updatedEntry = current.copy(
+                artworkUri = localUri,
+                artworkQuality = OFFLINE_ARTWORK_SIZE,
+                bytes = totalBytes,
+            )
+            val updatedList = (_downloads.value.filterNot { it == current } + updatedEntry)
+                .sortedByDescending { it.downloadedAt }
+            writeIndex(updatedList)
+            _downloads.value = updatedList
+            localUri
+        }
     }
 
     /**
@@ -946,7 +1010,7 @@ class DownloadRepository(
             .build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Artwork download failed (HTTP ${response.code})")
-            val body = response.body ?: throw IOException("Artwork response was empty")
+            val body = response.body
             val bytes = body.bytes()
             if (bytes.isEmpty()) throw IOException("Artwork image was empty")
             if (bytes.size > 15 * 1024 * 1024) throw IOException("Artwork image is too large")
@@ -1049,7 +1113,13 @@ class DownloadRepository(
             val replacing = old != null && old.dirName != entry.dirName
             val completed = if (old != null && replacing) {
                 val dir = File(offlineRoot, entry.dirName)
-                val cover = preserveExtras(File(offlineRoot, old.dirName), dir, localArtworkFile(old.artworkUri))
+                val oldCoverFile = localArtworkFile(old.artworkUri)
+                val keepOldCover = shouldPreserveOldCover(old, enriched, oldCoverFile)
+                val cover = preserveExtras(
+                    File(offlineRoot, old.dirName),
+                    dir,
+                    if (keepOldCover) oldCoverFile else null,
+                )
                 enriched.copy(
                     artworkUri = cover?.let { Uri.fromFile(it).toString() } ?: enriched.artworkUri,
                     artworkQuality = if (cover != null) old.artworkQuality else enriched.artworkQuality,
@@ -1075,11 +1145,31 @@ class DownloadRepository(
     private fun writeIndex(entries: List<OfflineTrack>) {
         indexFile.parentFile?.mkdirs()
         val temp = File(indexFile.parentFile, indexFile.name + ".tmp")
-        temp.writeText(json.encodeToString(entries))
-        java.nio.file.Files.move(
-            temp.toPath(), indexFile.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-        )
+        try {
+            temp.writeText(json.encodeToString(entries))
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    indexFile.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                try {
+                    java.nio.file.Files.move(
+                        temp.toPath(),
+                        indexFile.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } catch (_: IOException) {
+                    temp.copyTo(indexFile, overwrite = true)
+                    temp.delete()
+                }
+            }
+        } catch (error: Throwable) {
+            temp.delete()
+            throw error
+        }
     }
 
     private fun persistLocked() {

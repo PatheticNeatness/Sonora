@@ -819,6 +819,200 @@ class SonoraStrings(
             else -> "Song was not found in your library playlists."
         }
 
+    val customCoversStoredLocallyHint: String
+        get() = when (languageCode) {
+            "ru" -> "Пользовательские обложки хранятся локально на этом устройстве."
+            "fr" -> "Les pochettes personnalisées sont enregistrées localement sur cet appareil."
+            "ko" -> "사용자 지정 커버는 이 기기에 로컬로 저장됩니다."
+            else -> "Custom covers are stored locally on this device."
+        }
+
+    fun addedToPlaylistNotice(playlistTitle: String): String = when (languageCode) {
+        "ru" -> "Добавлено в «$playlistTitle»"
+        "fr" -> "Ajouté à « $playlistTitle »"
+        "ko" -> "\"$playlistTitle\"에 추가됨"
+        else -> "Added to \"$playlistTitle\""
+    }
+
+    fun createdPlaylistWithTrackNotice(playlistTitle: String, trackTitle: String): String = when (languageCode) {
+        "ru" -> "Создан плейлист «$playlistTitle» с треком «$trackTitle»"
+        "fr" -> "Playlist « $playlistTitle » créée avec « $trackTitle »"
+        "ko" -> "\"$trackTitle\"이(가) 포함된 \"$playlistTitle\" 생성됨"
+        else -> "Created \"$playlistTitle\" with \"$trackTitle\""
+    }
+
+    fun iconSwitchedNotice(label: String): String = when (languageCode) {
+        "ru" -> "Иконка изменена на «$label» — лаунчеру может потребоваться несколько секунд для обновления."
+        "fr" -> "Icône changée en « $label » — le lanceur peut mettre un instant à se mettre à jour."
+        "ko" -> "앱 아이콘이 \"$label\"(으)로 변경되었습니다. 런처에 반영되기까지 잠시 걸릴 수 있습니다."
+        else -> "App icon switched to $label — your launcher may take a moment to refresh."
+    }
+
+    val audioOnlyLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Только аудио"
+            "fr" -> "Audio uniquement"
+            "ko" -> "오디오만"
+            else -> "Audio only"
+        }
+
+    val downloadToStoreLocallyHint: String
+        get() = when (languageCode) {
+            "ru" -> "Скачайте этот трек, чтобы сохранить аудио, текст и сведения о нём на устройстве."
+            "fr" -> "Téléchargez ce titre pour enregistrer l'audio, les paroles et les crédits sur votre appareil."
+            "ko" -> "이 노래를 다운로드하면 오디오, 가사 및 크레딧이 기기에 저장됩니다."
+            else -> "Download this song to store the audio, lyrics, and credits locally on your smartphone."
+        }
+
+    val streamProfileLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Профиль потока"
+            "fr" -> "Profil du flux"
+            "ko" -> "스트림 프로필"
+            else -> "Stream profile"
+        }
+
+    val audioCharacteristicsUnavailableOffline: String
+        get() = when (languageCode) {
+            "ru" -> "Точные характеристики аудио не были записаны для этой загрузки."
+            "fr" -> "Les caractéristiques audio exactes n'ont pas été enregistrées pour ce téléchargement."
+            "ko" -> "이 다운로드의 정확한 오디오 정보가 기록되지 않았습니다."
+            else -> "Exact audio characteristics were not recorded for this download."
+        }
+
+    val audioCharacteristicsPlayOrDownloadHint: String
+        get() = when (languageCode) {
+            "ru" -> "Воспроизведите или скачайте этот трек, чтобы увидеть кодек, битрейт и частоту."
+            "fr" -> "Lisez ou téléchargez ce titre pour afficher son codec, débit et échantillonnage."
+            "ko" -> "코덱, 비트레이트, 샘플레이트를 확인하려면 이 노래를 재생하거나 다운로드하세요."
+            else -> "Download or play this song to inspect its active codec, bitrate, and sample rate."
+        }
+
+    val availableOnAppleMusic: String
+        get() = when (languageCode) {
+            "ru" -> "Доступно в Apple Music"
+            "fr" -> "Disponible sur Apple Music"
+            "ko" -> "Apple Music에서 제공"
+            else -> "Available on Apple Music"
+        }
+
+    val creditsAndReleaseInfo: String
+        get() = when (languageCode) {
+            "ru" -> "Авторы и сведения о релизе"
+            "fr" -> "Crédits et infos de sortie"
+            "ko" -> "크레딧 및 발매 정보"
+            else -> "Credits & Release Info"
+        }
+
+    val albumLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Альбом"
+            "fr" -> "Album"
+            "ko" -> "앨범"
+            else -> "Album"
+        }
+
+    val composerLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Композитор"
+            "fr" -> "Compositeur"
+            "ko" -> "작곡가"
+            else -> "Composer"
+        }
+
+    val releaseDateLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Дата выхода"
+            "fr" -> "Date de sortie"
+            "ko" -> "발매일"
+            else -> "Release date"
+        }
+
+    val genreLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Жанр"
+            "fr" -> "Genre"
+            "ko" -> "장르"
+            else -> "Genre"
+        }
+
+    val recordLabelTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Лейбл"
+            "fr" -> "Label"
+            "ko" -> "레이블"
+            else -> "Record label"
+        }
+
+    val trackNumberLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Трек"
+            "fr" -> "Piste"
+            "ko" -> "트랙"
+            else -> "Track"
+        }
+
+    val attributionLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Атрибуция"
+            "fr" -> "Attribution"
+            "ko" -> "저작자 표시"
+            else -> "Attribution"
+        }
+
+    val copyrightLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Авторские права"
+            "fr" -> "Droits d'auteur"
+            "ko" -> "저작권"
+            else -> "Copyright"
+        }
+
+    val creditsOfflineAutoHint: String
+        get() = when (languageCode) {
+            "ru" -> "Офлайн — полные сведения из Apple Music загрузятся автоматически при подключении к сети и сохранятся в кэше."
+            "fr" -> "Hors ligne — les crédits complets d'Apple Music se chargeront automatiquement une fois en ligne et seront mis en cache."
+            "ko" -> "오프라인 — 온라인에 연결되면 Apple Music 크레딧이 자동으로 로드되어 오프라인용으로 캐시됩니다."
+            else -> "Offline — full Apple Music credits will load automatically when online and be cached for offline viewing."
+        }
+
+    fun downloadingTitleNotification(title: String): String = when (languageCode) {
+        "ru" -> "Загрузка: $title"
+        "fr" -> "Téléchargement : $title"
+        "ko" -> "다운로드 중: $title"
+        else -> "Downloading: $title"
+    }
+
+    val preparingDownloadsNotification: String
+        get() = when (languageCode) {
+            "ru" -> "Подготовка загрузок…"
+            "fr" -> "Préparation des téléchargements…"
+            "ko" -> "다운로드 준비 중…"
+            else -> "Preparing downloads…"
+        }
+
+    fun moreInQueueNotification(remaining: Int): String = when (languageCode) {
+        "ru" -> "ещё $remaining в очереди"
+        "fr" -> "$remaining de plus en file"
+        "ko" -> "대기열에 ${remaining}곡 남음"
+        else -> "$remaining more in queue"
+    }
+
+    fun songsQueuedNotification(count: Int): String = when (languageCode) {
+        "ru" -> "В очереди: $count"
+        "fr" -> "$count titre${if (count == 1) "" else "s"} en attente"
+        "ko" -> "${count}곡 대기 중"
+        else -> "$count song${if (count == 1) "" else "s"} queued"
+    }
+
+    val finishingUpNotification: String
+        get() = when (languageCode) {
+            "ru" -> "Завершение…"
+            "fr" -> "Finalisation…"
+            "ko" -> "마무리 중…"
+            else -> "Finishing up…"
+        }
+
     fun removeCollectionDownloadsConfirmText(count: Int, title: String): String = when (languageCode) {
         "ru" -> "Удалить все загруженные треки ($count) и их офлайн-тексты из «$title»?"
         "fr" -> "Supprimer tous les titres téléchargés ($count) et leurs paroles hors ligne de « $title » ?"

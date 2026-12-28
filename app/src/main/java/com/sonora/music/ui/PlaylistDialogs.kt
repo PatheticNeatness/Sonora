@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -101,10 +101,10 @@ fun AddToPlaylistDialog(
                         busy = false
                         showCreate = false
                         onDismiss()
-                        onFeedback("Created \"${created.title}\" with \"${track.title}\"")
+                        onFeedback(strings.createdPlaylistWithTrackNotice(created.title, track.title))
                     }.onFailure { err ->
                         busy = false
-                        error = err.message ?: "Could not create playlist."
+                        error = err.message ?: strings.somethingWentWrong
                     }
                 }
             },
@@ -154,7 +154,7 @@ fun AddToPlaylistDialog(
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
                     else -> LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
-                        items(playlists, key = { it.id }) { playlist ->
+                        itemsIndexed(playlists, key = { index, pl -> "${pl.id}-$index" }) { _, playlist ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -166,11 +166,11 @@ fun AddToPlaylistDialog(
                                                 .onSuccess {
                                                     busy = false
                                                     onDismiss()
-                                                    onFeedback("Added to \"${playlist.title}\"")
+                                                    onFeedback(strings.addedToPlaylistNotice(playlist.title))
                                                 }
                                                 .onFailure { err ->
                                                     busy = false
-                                                    error = err.message ?: "Could not add song to playlist."
+                                                    error = err.message ?: strings.somethingWentWrong
                                                 }
                                         }
                                     }
@@ -182,6 +182,7 @@ fun AddToPlaylistDialog(
                                     url = playlist.artworkUrl,
                                     contentDescription = null,
                                     modifier = Modifier.size(44.dp),
+                                    sizePx = 200,
                                     shape = RoundedCornerShape(10.dp),
                                     icon = Icons.Rounded.Album,
                                     iconSize = 20.dp,
@@ -194,9 +195,9 @@ fun AddToPlaylistDialog(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (playlist.trackCount > 0) {
+                                    if (playlist.trackCount >= 0) {
                                         Text(
-                                            text = "${playlist.trackCount} tracks",
+                                            text = strings.trackCountText(playlist.trackCount),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -292,7 +293,7 @@ fun PlaylistEditorDialog(
                     }
                 }
                 Text(
-                    text = "Custom covers are stored locally on this device.",
+                    text = strings.customCoversStoredLocallyHint,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
