@@ -13,6 +13,7 @@ import com.sonora.music.core.ReleaseDetail
 import com.sonora.music.core.SongCredits
 import com.sonora.music.core.Track
 import com.sonora.music.auth.SessionStore
+import com.sonora.music.playback.RegionAvailabilityChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -107,6 +108,7 @@ class MusicRepository(
     private val prefs: AppPrefs,
     val playlistOverrides: PlaylistOverridesStore,
     private val diskCache: MusicDiskCache? = null,
+    private val regionAvailability: RegionAvailabilityChecker? = null,
 ) {
     private data class CacheEntry<T>(val value: T, val at: Long)
     private val homeCache = mutableMapOf<String, CacheEntry<HomeData>>()
@@ -139,6 +141,27 @@ class MusicRepository(
     private fun libraryKey(): String = "${activeStorefront()}:${sessionHash()}"
     internal fun playlistPositionKey(playlist: Playlist): String =
         releaseKey("playlist", playlist.id, playlist.isLibrary)
+
+    private suspend fun resolveRegionAvailability(tracks: List<Track>, storefront: String): List<Track> {
+        val checker = regionAvailability ?: return tracks
+        if (tracks.none { it.regionUnavailable }) return tracks
+        val gate = Semaphore(4)
+        return coroutineScope {
+            tracks.map { track ->
+                if (!track.regionUnavailable) {
+                    async { track }
+                } else {
+                    async {
+                        val unavailable = gate.withPermit {
+                            runCatching { checker.isRegionUnavailable(track, storefront) }
+                                .getOrDefault(false)
+                        }
+                        track.copy(regionUnavailable = unavailable)
+                    }
+                }
+            }.awaitAll()
+        }
+    }
 
     private fun releaseKey(kind: String, id: String, library: Boolean): String =
         "${activeStorefront()}:$kind:$library:$id:${if (library) sessionHash() else 0}"
@@ -303,7 +326,7 @@ class MusicRepository(
 
     private fun getOrLoadLibraryEntry(key: String): CacheEntry<LibraryData>? {
         synchronized(cacheLock) { libraryCache[key]?.let { return it } }
-        val loaded = diskCache?.read("library_v5_$key", LibraryData.serializer()) ?: return null
+        val loaded = diskCache?.read("library_v6_$key", LibraryData.serializer()) ?: return null
         val entry = CacheEntry(loaded.value, loaded.savedAt)
         synchronized(cacheLock) { libraryCache[key] = entry }
         return entry
@@ -311,7 +334,7 @@ class MusicRepository(
 
     private fun getOrLoadReleaseEntry(key: String): CacheEntry<ReleaseDetail>? {
         synchronized(cacheLock) { releaseCache[key]?.let { return it } }
-        val loaded = diskCache?.read("release_v2_$key", ReleaseDetail.serializer()) ?: return null
+        val loaded = diskCache?.read("release_v3_$key", ReleaseDetail.serializer()) ?: return null
         val entry = CacheEntry(loaded.value, loaded.savedAt)
         synchronized(cacheLock) { releaseCache[key] = entry }
         return entry
@@ -377,7 +400,10 @@ class MusicRepository(
                 .mapNotNull { it.toAlbum(storefront) }
             val playlists = playlistsDeferred.await()?.results?.playlists?.firstOrNull()?.data.orEmpty()
                 .mapNotNull { it.toPlaylist(storefront) }
-            val recent = recentDeferred?.await().orEmpty().mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) }
+            val recent = resolveRegionAvailability(
+                recentDeferred?.await().orEmpty().mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) },
+                storefront,
+            )
             val library = applyPlaylistOverrides(
                 attachMissingPlaylistArtwork(
                     libraryDeferred?.await().orEmpty().mapNotNull { it.toPlaylist(storefront) },
@@ -494,9 +520,12 @@ class MusicRepository(
             val playlists = playlistsDeferred.await()
             val songsPage = songsDeferred.await()
             val albumsPage = albumsDeferred.await()
-            val songs = songsPage.items.mapIndexedNotNull { idx, res ->
-                res.toTrack(storefront, addedOrder = if (songsPage.sortedByDateAddedDesc) idx else -1, libraryScope = sessionHash())
-            }
+            val songs = resolveRegionAvailability(
+                songsPage.items.mapIndexedNotNull { idx, res ->
+                    res.toTrack(storefront, addedOrder = if (songsPage.sortedByDateAddedDesc) idx else -1, libraryScope = sessionHash())
+                },
+                storefront,
+            )
             val albums = albumsPage.items.mapIndexedNotNull { idx, res ->
                 res.toAlbum(storefront, addedOrder = if (albumsPage.sortedByDateAddedDesc) idx else -1)
             }
@@ -508,7 +537,7 @@ class MusicRepository(
         }
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
-        diskCache?.write("library_v5_$key", data, LibraryData.serializer(), now)
+        diskCache?.write("library_v6_$key", data, LibraryData.serializer(), now)
         data
     }
 
@@ -631,7 +660,10 @@ class MusicRepository(
     ): ReleaseDetail {
         val (resource, tracks) = if (library) api.libraryPlaylist(id) else api.catalogPlaylist(storefront, id)
         val playlist = applyPlaylistOverride(resource.toPlaylist(storefront, library))
-        val mappedTracks = tracks.mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) }
+        val mappedTracks = resolveRegionAvailability(
+            tracks.mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) },
+            storefront,
+        )
         val resolvedCount = maxOf(playlist.trackCount.coerceAtLeast(0), mappedTracks.size)
         val detail = ReleaseDetail(
             id = id,
@@ -659,7 +691,7 @@ class MusicRepository(
                 )
             }
         }
-        diskCache?.write("release_v2_$key", detail, ReleaseDetail.serializer(), now)
+        diskCache?.write("release_v3_$key", detail, ReleaseDetail.serializer(), now)
         if (library) {
             val snapshot = synchronized(cacheLock) { playlistTrackCountMemo.toMap() }
             diskCache?.write(
@@ -852,7 +884,10 @@ class MusicRepository(
             storefront = storefront,
             isLibrary = library,
         )
-        val mappedTracks = tracks.mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) }
+        val mappedTracks = resolveRegionAvailability(
+            tracks.mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) },
+            storefront,
+        )
         val detail = ReleaseDetail(
             id = id,
             title = album.title,
@@ -866,7 +901,7 @@ class MusicRepository(
         )
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
-        diskCache?.write("release_v2_$key", detail, ReleaseDetail.serializer(), now)
+        diskCache?.write("release_v3_$key", detail, ReleaseDetail.serializer(), now)
         detail
     }
 
@@ -896,13 +931,13 @@ class MusicRepository(
     private fun storeReconciledLibrary(key: String, data: LibraryData) {
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
-        diskCache?.write("library_v5_$key", data, LibraryData.serializer(), now)
+        diskCache?.write("library_v6_$key", data, LibraryData.serializer(), now)
     }
 
     private fun storeReconciledRelease(key: String, detail: ReleaseDetail) {
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
-        diskCache?.write("release_v2_$key", detail, ReleaseDetail.serializer(), now)
+        diskCache?.write("release_v3_$key", detail, ReleaseDetail.serializer(), now)
     }
 
     suspend fun verifyHomeIfStale(maxAgeMs: Long = VERIFY_INTERVAL_MS): HomeData? = withContext(Dispatchers.IO) {
@@ -960,7 +995,7 @@ class MusicRepository(
         private const val ARTWORK_MEMO_KEY = "playlist_artwork_memo"
         private const val TRACK_COUNT_MEMO_KEY = "playlist_track_count_memo"
         const val CREDITS_FILE_NAME = "credits.json"
-        const val HOME_SCHEMA_VERSION = 1
+        const val HOME_SCHEMA_VERSION = 2
         const val HOME_TTL = 15 * 60 * 1000L
         const val CHARTS_TTL = 30 * 60 * 1000L
         const val LIBRARY_TTL = 30 * 60 * 1000L

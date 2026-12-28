@@ -17,6 +17,7 @@ import com.sonora.music.fairplay.NativeFairPlay
 import com.sonora.music.lyrics.LyricsRepository
 import com.sonora.music.playback.AppleHlsResolver
 import com.sonora.music.playback.PlaybackCoordinator
+import com.sonora.music.playback.RegionAvailabilityChecker
 import com.sonora.music.update.UpdateChecker
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toPath
@@ -36,10 +37,11 @@ class AppContainer(application: Application) {
     val api = AppleMusicApi(httpClient, sessionStore, authManager)
     val playlistOverrides = PlaylistOverridesStore(application)
     val musicDiskCache = MusicDiskCache(File(application.filesDir, "music_cache"))
-    val repo = MusicRepository(api, sessionStore, prefs, playlistOverrides, musicDiskCache)
     val lyrics = LyricsRepository(api, httpClient, sessionStore, prefs)
     val nativeFairPlay = NativeFairPlay(application)
     val hls = AppleHlsResolver(application, api, httpClient, sessionStore, prefs, authManager, nativeFairPlay)
+    val regionAvailability = RegionAvailabilityChecker(hls, sessionStore, authManager, httpClient, musicDiskCache)
+    val repo = MusicRepository(api, sessionStore, prefs, playlistOverrides, musicDiskCache, regionAvailability)
     val downloads = DownloadRepository(application, httpClient, api, sessionStore, authManager, hls, prefs, lyrics, repo)
     val playback = PlaybackCoordinator(application, sessionStore, hls, downloads, prefs)
     val updater = UpdateChecker(application, httpClient)
