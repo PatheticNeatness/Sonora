@@ -49,6 +49,12 @@ Minimum Android version: 8.0 (API 26). Target SDK 37 (Android 16+); edge-to-edge
 3. Tap **Sign in with Apple ID**, sign in on Apple's page in the WebView, and wait for the session verification. With an Apple Music subscription, full streaming, your library, recently played, and full offline downloads are unlocked.
 4. Change storefronts in **Settings**; the choice overrides the account storefront for charts, search and catalog pages.
 
+### Cloud icon on a download
+
+The cloud means the audio is on this device, but playback still needs an online license check. Connect to the internet and press **Play** to listen. Playing online does not save an offline license.
+
+To try for offline access, sign in to Apple Music and open **Downloads → ⋮** beside the track → **Retry offline license**. This requests only the missing licenses and keeps the existing audio. If all required licenses are saved, the label changes to **Offline audio**. If the service does not issue an offline license, the cloud remains.
+
 ## Known limits
 
 - Lossless playback works either through the bundled native FairPlay helper (requires separate native sign-in and a lossless-capable Apple Music subscription) or through the device's Widevine CDM with on-device transcoding. Without the native helper, devices with a very old or broken Widevine implementation may only get preview playback; Sonora shows the reason and falls back automatically.

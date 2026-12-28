@@ -290,6 +290,22 @@ class SonoraStrings(
     val qualityHiResLabel: String,
     val qualityHiResDetail: String,
 ) {
+    val retryOfflineLicense: String
+        get() = when (languageCode) {
+            "ru" -> "Повторить запрос офлайн-лицензии"
+            "fr" -> "Redemander la licence hors ligne"
+            "ko" -> "오프라인 라이선스 다시 요청"
+            else -> "Retry offline license"
+        }
+
+    val offlineLicenseUnavailable: String
+        get() = when (languageCode) {
+            "ru" -> "Не удалось получить офлайн-лицензию. Аудио сохранено, но для воспроизведения нужен интернет."
+            "fr" -> "Licence hors ligne indisponible. Le titre reste enregistré, mais sa lecture nécessite Internet."
+            "ko" -> "오프라인 라이선스를 받지 못했습니다. 저장된 곡을 재생하려면 인터넷에 연결하세요."
+            else -> "Couldn’t get an offline license. The audio is still saved and needs internet to play."
+        }
+
     val playlistStartTitle: String
         get() = when (languageCode) {
             "ru" -> "При открытии плейлиста"

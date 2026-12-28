@@ -26,6 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,13 +53,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.AppleSession
+import com.sonora.music.core.NetworkState
 import com.sonora.music.core.OfflineKind
+import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.formatBytes
 import com.sonora.music.download.DownloadProgress
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.download.DownloadStatus
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +90,31 @@ fun DownloadsScreen(
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val context = LocalContext.current
     val strings = LocalStrings.current
+    val scope = rememberCoroutineScope()
+    var licensingDir by remember { mutableStateOf<String?>(null) }
+
+    fun requestOfflineLicense(entry: OfflineTrack) {
+        if (licensingDir != null) return
+        if (session == null) return onSignIn()
+        if (!NetworkState.isOnline(context)) {
+            Toast.makeText(context, strings.noInternet, Toast.LENGTH_SHORT).show()
+            return
+        }
+        licensingDir = entry.dirName
+        scope.launch {
+            try {
+                val error = runUiCatching { downloads.retryOfflineLicense(entry) }.exceptionOrNull()
+                val message = when {
+                    error == null -> strings.offlineAudio
+                    NetworkState.isNetworkFailure(error) -> strings.noInternet
+                    else -> strings.offlineLicenseUnavailable
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            } finally {
+                licensingDir = null
+            }
+        }
+    }
 
     artworkLookupTrack?.let { lookupTrack ->
         OfflineArtworkLookupDialog(
@@ -265,6 +295,9 @@ fun DownloadsScreen(
                         if (isCurrent) {
                             TrackPlayingIndicator(isPlaying = isTrackPlaying)
                         }
+                        if (licensingDir == entry.dirName) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
                         if (entry.kind == OfflineKind.PREVIEW) {
                             IconButton(onClick = { downloads.enqueue(entry.track) }) {
                                 Icon(Icons.Rounded.Download, contentDescription = strings.download)
@@ -279,6 +312,16 @@ fun DownloadsScreen(
                             }
                             if (rowMenuOpen) {
                                 DropdownMenu(expanded = true, onDismissRequest = { rowMenuOpen = false }) {
+                                    if (entry.requiresOnlineLicense) {
+                                        DropdownMenuItem(
+                                            text = { Text(strings.retryOfflineLicense) },
+                                            enabled = licensingDir == null,
+                                            onClick = {
+                                                rowMenuOpen = false
+                                                requestOfflineLicense(entry)
+                                            },
+                                        )
+                                    }
                                     ArtworkLookupMenuItem(
                                         onClick = {
                                             rowMenuOpen = false

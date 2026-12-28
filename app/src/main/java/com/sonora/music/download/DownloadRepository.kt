@@ -38,6 +38,7 @@ import com.sonora.music.lyrics.LyricsRepository
 import com.sonora.music.playback.AppleHlsResolver
 import com.sonora.music.playback.AppleWidevineDrmCallback
 import com.sonora.music.playback.WidevineMediaDrm
+import com.sonora.music.playback.playbackLicenseId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +53,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -90,9 +93,8 @@ data class LocalTrackFileInfo(
 )
 
 /**
- * Offline storage. First tries to save the full Widevine-encrypted HLS stream plus offline
- * Widevine licenses; if Apple won't issue durable offline licenses for this account, falls back
- * to saving the public preview clip and marks the download accordingly.
+ * A saved full track can still require an online license. Keep its audio available while
+ * the user retries offline licensing. Previews are a separate fallback for missing audio.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class DownloadRepository(
@@ -114,6 +116,7 @@ class DownloadRepository(
     private data class DownloadJob(val track: Track, val previous: OfflineTrack?)
     private val queue = Channel<DownloadJob>(Channel.UNLIMITED)
     private val lock = Any()
+    private val licenseRetry = Mutex()
 
     private val _indexReady = MutableStateFlow(false)
     val indexReady = _indexReady.asStateFlow()
@@ -309,6 +312,29 @@ class DownloadRepository(
     }
 
     fun retry(track: Track) = enqueue(track)
+
+    /** Serialize retries, but never hold the index lock during a network or MediaDrm call. */
+    suspend fun retryOfflineLicense(entry: OfflineTrack) = withContext(Dispatchers.IO) {
+        licenseRetry.withLock {
+            val saved = _downloads.value.firstOrNull { it.dirName == entry.dirName }
+                ?: throw IOException("Download removed")
+            if (!saved.requiresOnlineLicense) return@withLock
+            if (sessionStore.current == null) throw IOException("Sign in to Apple Music")
+            val id = saved.playbackLicenseId(saved.track, hls::resolveLicenseAdamId)
+                ?: throw IOException("Missing license ID")
+            val library = saved.licenseIsLibrary ?: saved.track.isLibrary
+            saved.requestMissingLicenses(
+                acquire = { pssh -> acquireOfflineLicense(id, pssh, library) },
+                persist = { licensed ->
+                    synchronized(lock) {
+                        val updated = _downloads.value.mergeLicenseUpdate(licensed)
+                        writeIndex(updated)
+                        _downloads.value = updated
+                    }
+                },
+            )
+        }
+    }
 
     fun dismissError(trackKey: String) {
         _active.update { map ->
@@ -566,7 +592,6 @@ class DownloadRepository(
         val combinedNote = listOfNotNull(
             extraNote,
             prepared.fallbackNote,
-            if (mainKeySetId == null) "Full audio saved locally · brief license check needed on play" else null,
             if (introDropped) "Saved without the intro prefetch section (intro license unavailable)" else null,
         ).joinToString(" · ").takeIf { it.isNotBlank() }
         val entry = OfflineTrack(
