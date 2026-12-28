@@ -1,5 +1,6 @@
 package com.sonora.music.ui
 
+import com.sonora.music.core.downloadIndex
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -264,7 +265,7 @@ fun NowPlayingScreen(
     }
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
+    val offlineByKey = remember(offline) { offline.downloadIndex() }
     val displayTrack = remember(now?.track, offlineByKey) {
         now?.track?.let { offlineDisplayTrack(it, offlineByKey) }
     }
@@ -284,7 +285,7 @@ fun NowPlayingScreen(
         if (!showLyrics || now == null) return@LaunchedEffect
         if (lyricsSearched && lyricsData?.trackKey == now.track.stableKey) return@LaunchedEffect
         lyricsLoading = true
-        val offlineDir = downloads.offlineDirFor(now.track.stableKey)
+        val offlineDir = downloads.offlineDirFor(now.track)
         lyricsData = runUiCatching { lyricsRepo.loadLyrics(now.track, offlineDir) }.getOrNull()
         lyricsSearched = true
         lyricsLoading = false
@@ -535,12 +536,15 @@ fun NowPlayingScreen(
                                                 } else {
                                                     findingInPlaylist = true
                                                     scope.launch {
-                                                        val match = runUiCatching { repo.findTrackInLibraryPlaylists(now.track) }.getOrNull()
-                                                        findingInPlaylist = false
-                                                        if (match != null) {
-                                                            onLocateInPlaylist(match, now.track)
-                                                        } else {
-                                                            actionFeedback = "Song was not found in your library playlists."
+                                                        try {
+                                                            runUiCatching { repo.findTrackInLibraryPlaylists(now.track) }
+                                                                .onSuccess { match ->
+                                                                    if (match != null) onLocateInPlaylist(match, now.track)
+                                                                    else actionFeedback = strings.songNotInPlaylists
+                                                                }
+                                                                .onFailure { actionFeedback = strings.playlistSearchIncomplete }
+                                                        } finally {
+                                                            findingInPlaylist = false
                                                         }
                                                     }
                                                 }
@@ -622,7 +626,7 @@ fun NowPlayingScreen(
                                                 text = strings.removeDownload,
                                                 onClick = {
                                                     showMenu = false
-                                                    downloads.remove(now.track.stableKey)
+                                                    downloads.remove(now.track)
                                                     actionFeedback = "${strings.removeDownload}: \"${now.track.title}\""
                                                 },
                                             )
@@ -925,12 +929,13 @@ fun NowPlayingScreen(
                                 )
                             }
 
-                            val upcomingStart = state.index + 1
-                            if (upcomingStart in state.queue.indices) {
+                            val upcoming = state.upcoming(20)
+                            if (upcoming.isNotEmpty()) {
                                 itemsIndexed(
-                                    items = state.queue.subList(upcomingStart, state.queue.size).take(20),
-                                    key = { index, track -> "up-${track.stableKey}-$index" },
-                                ) { index, track ->
+                                    items = upcoming,
+                                    key = { _, queueIndex -> "up-$queueIndex" },
+                                ) { _, queueIndex ->
+                                    val track = state.queue[queueIndex]
                                     Surface(
                                         color = if (useArtworkBg) Color.White.copy(alpha = 0.07f) else Color.Transparent,
                                         shape = RoundedCornerShape(16.dp),
@@ -938,7 +943,7 @@ fun NowPlayingScreen(
                                         TrackRow(
                                             track = offlineDisplayTrack(track, offlineByKey),
                                             showArtwork = true,
-                                            onClick = { playback.playFromQueue(upcomingStart + index) },
+                                            onClick = { playback.playFromQueue(queueIndex) },
                                             downloadState = TrackDownloadState.NONE,
                                             onDownload = {},
                                             showDownload = false,

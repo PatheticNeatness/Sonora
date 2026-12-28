@@ -1,5 +1,6 @@
 package com.sonora.music.ui
 
+import com.sonora.music.core.downloadIndex
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -134,7 +135,7 @@ fun LibraryScreen(
     var pendingFocusTrackKey by remember { mutableStateOf<String?>(null) }
     val listState = remember(currentTab) { LazyListState() }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
-    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
+    val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
     val activeTrackState by remember(playback) {
         playback.state
@@ -147,13 +148,11 @@ fun LibraryScreen(
 
     val librarySongs = data?.songs.orEmpty()
     val uniqueLibrarySongs = remember(librarySongs) { librarySongs.distinctBy { it.stableKey } }
-    val downloadedLibrarySongsCount = remember(uniqueLibrarySongs, offlineByKey, active) {
-        uniqueLibrarySongs.count { t ->
-            val st = computeDownloadState(t, offlineByKey, active)
-            st.isSaved
-        }
+    val songCounts = remember(uniqueLibrarySongs, offlineByKey, active) {
+        collectionDownloads(uniqueLibrarySongs, offlineByKey, active)
     }
-    val allLibrarySongsDownloaded = uniqueLibrarySongs.isNotEmpty() && downloadedLibrarySongsCount >= uniqueLibrarySongs.size
+    val downloadedLibrarySongsCount = songCounts.saved
+    val allLibrarySongsDownloaded = songCounts.allFull
 
     LaunchedEffect(actionNotice) {
         if (actionNotice != null) {
@@ -199,14 +198,12 @@ fun LibraryScreen(
         runUiCatching { repo.loadLibrary(force = force) }
             .onSuccess { data = it; syncError = null; error = null }
             .onFailure { failure ->
-                if (!isSilentNetworkFailure(context, failure)) {
-                    if (data == null) {
-                        error = friendlyLoadMessage(failure, "Could not load your library.", strings)
-                    } else {
-                        syncError = null
-                        error = null
-                        showTransientLoadFailure(context, failure, "Could not load your library.", strings)
-                    }
+                if (data == null) {
+                    error = friendlyLoadMessage(failure, "Could not load your library.", strings)
+                } else {
+                    syncError = null
+                    error = null
+                    showTransientLoadFailure(context, failure, "Could not load your library.", strings)
                 }
             }
         loading = false
@@ -261,7 +258,7 @@ fun LibraryScreen(
             hasCustomCover = false,
             confirmLabel = strings.create,
             onDismiss = { showCreatePlaylist = false },
-            onSubmit = { name, desc, pickedCover, _ ->
+            onSubmit = { name, desc, pickedCover, _, _ ->
                 showCreatePlaylist = false
                 scope.launch {
                     runUiCatching {
@@ -287,7 +284,8 @@ fun LibraryScreen(
             hasCustomCover = hasCustomCover,
             confirmLabel = strings.save,
             onDismiss = { editingPlaylist = null },
-            onSubmit = { name, desc, pickedCover, clearCover ->
+            allowLocalEdit = true,
+            onSubmit = { name, desc, pickedCover, clearCover, localOnly ->
                 editingPlaylist = null
                 scope.launch {
                     runUiCatching {
@@ -297,10 +295,11 @@ fun LibraryScreen(
                             description = desc,
                             coverUri = pickedCover,
                             clearCover = clearCover,
+                            localOnly = localOnly,
                         )
                     }.onSuccess { res ->
                         actionNotice = res.message
-                        refreshTick++
+                        if (localOnly) data = repo.peekLibrary() ?: data else refreshTick++
                     }.onFailure { err ->
                         actionNotice = err.message ?: strings.somethingWentWrong
                     }
@@ -330,31 +329,20 @@ fun LibraryScreen(
     }
 
     deletingPlaylist?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deletingPlaylist = null },
-            title = { Text(strings.removePlaylistConfirmTitle(target.title)) },
-            text = {
-                Text(strings.removePlaylistConfirmMessage)
-            },
-            confirmButton = {
-                Button(onClick = {
-                    deletingPlaylist = null
-                    scope.launch {
-                        runUiCatching { repo.deleteLibraryPlaylist(target.id) }
-                            .onSuccess { res ->
-                                actionNotice = res.message
-                                refreshTick++
-                            }
-                            .onFailure { err ->
-                                actionNotice = err.message ?: strings.somethingWentWrong
-                            }
+        DeletePlaylistDialog(
+            title = target.title,
+            onDismiss = { deletingPlaylist = null },
+        ) { localOnly ->
+            deletingPlaylist = null
+            scope.launch {
+                runUiCatching { repo.deleteLibraryPlaylist(target.id, localOnly) }
+                    .onSuccess { res ->
+                        actionNotice = res.message
+                        if (localOnly) data = repo.peekLibrary() ?: data else refreshTick++
                     }
-                }) { Text(strings.delete) }
-            },
-            dismissButton = {
-                TextButton(onClick = { deletingPlaylist = null }) { Text(strings.cancel) }
-            },
-        )
+                    .onFailure { err -> actionNotice = err.message ?: strings.somethingWentWrong }
+            }
+        }
     }
 
     Scaffold(
@@ -635,7 +623,7 @@ fun LibraryScreen(
                     onAboutSong = { aboutSongTrack = it },
                     onArtworkLookup = { artworkLookupTrack = it },
                     onRemoveSongDownload = { track ->
-                        downloads.remove(track.stableKey)
+                        downloads.remove(track)
                         actionNotice = strings.removedSongDownloadNotice(track.title)
                     },
                     onRestoreHidden = {

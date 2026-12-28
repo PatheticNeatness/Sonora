@@ -1,5 +1,6 @@
 package com.sonora.music.ui
 
+import com.sonora.music.core.downloadIndex
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,7 +97,7 @@ fun HomeScreen(
     var showMenu by remember { mutableStateOf(false) }
     var artworkLookupTrack by remember { mutableStateOf<com.sonora.music.core.Track?>(null) }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
-    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
+    val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
     val activeTrackState by remember(playback) {
         playback.state
@@ -118,13 +119,11 @@ fun HomeScreen(
         runUiCatching { repo.loadHome(force = force) }
             .onSuccess { data = it; error = null }
             .onFailure { failure ->
-                if (!isSilentNetworkFailure(context, failure)) {
-                    if (data == null) {
-                        error = friendlyLoadMessage(failure, "Could not load Home.", strings)
-                    } else {
-                        error = null
-                        showTransientLoadFailure(context, failure, "Could not load Home.", strings)
-                    }
+                if (data == null) {
+                    error = friendlyLoadMessage(failure, "Could not load Home.", strings)
+                } else {
+                    error = null
+                    showTransientLoadFailure(context, failure, "Could not load Home.", strings)
                 }
             }
         loading = false
@@ -391,7 +390,7 @@ fun HomeScreen(
                                 downloadProgress = computeDownloadProgress(track, active),
                                 downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                                 onDownload = { handleTrackDownload(track, downloads, offline, active) },
-                                onRemoveDownload = { downloads.remove(track.stableKey) },
+                                onRemoveDownload = { downloads.remove(track) },
                                 onArtworkLookup = { artworkLookupTrack = track },
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
@@ -444,7 +443,7 @@ fun HomeScreen(
                                 downloadProgress = computeDownloadProgress(track, active),
                                 downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                                 onDownload = { handleTrackDownload(track, downloads, offline, active) },
-                                onRemoveDownload = { downloads.remove(track.stableKey) },
+                                onRemoveDownload = { downloads.remove(track) },
                                 onArtworkLookup = { artworkLookupTrack = track },
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )

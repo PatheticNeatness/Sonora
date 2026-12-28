@@ -147,7 +147,7 @@ class PlaybackService : MediaSessionService() {
                         add(Player.COMMAND_SEEK_TO_NEXT)
                         add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     }
-                    if (playbackState.hasPrevious || currentPosition > 3_000L) {
+                    if (playbackState.canGoBack(currentPosition)) {
                         add(Player.COMMAND_SEEK_TO_PREVIOUS)
                         add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                     }
@@ -159,7 +159,7 @@ class PlaybackService : MediaSessionService() {
                 return when (command) {
                     Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> playbackState.hasNext
                     Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM ->
-                        playbackState.hasPrevious || currentPosition > 3_000L
+                        playbackState.canGoBack(currentPosition)
                     else -> super.isCommandAvailable(command)
                 }
             }
@@ -167,7 +167,7 @@ class PlaybackService : MediaSessionService() {
             override fun hasNextMediaItem(): Boolean = container.playback.state.value.hasNext
 
             override fun hasPreviousMediaItem(): Boolean =
-                container.playback.state.value.hasPrevious || currentPosition > 3_000L
+                container.playback.state.value.canGoBack(currentPosition)
 
             override fun seekToNext() {
                 container.playback.next()

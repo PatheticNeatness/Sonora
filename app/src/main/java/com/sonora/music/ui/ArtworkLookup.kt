@@ -136,7 +136,7 @@ fun OfflineArtworkLookupDialog(
                                         message = null
                                         scope.launch {
                                             try {
-                                                val localUri = downloads.applyCustomArtwork(track.stableKey, candidate.url)
+                                                val localUri = downloads.applyCustomArtwork(track, candidate.url)
                                                 playback.updateTrackArtwork(track.stableKey, localUri)
                                                 onApplied(localUri)
                                                 onDismiss()

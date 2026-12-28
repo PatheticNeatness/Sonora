@@ -28,10 +28,6 @@ fun friendlyLoadMessage(error: Throwable, fallback: String, strings: SonoraStrin
         error.message?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() } ?: fallback
     }
 
-/** True when the device has both Wi-Fi and mobile data off and the failure is network-related. */
-fun isSilentNetworkFailure(context: Context, error: Throwable): Boolean =
-    NetworkState.isNetworkFailure(error) && !NetworkState.isOnline(context)
-
 /**
  * Shows a short connection error notification instead of a persistent banner. When Wi-Fi and
  * mobile data are both disabled manually, network failures are treated as expected and silent.

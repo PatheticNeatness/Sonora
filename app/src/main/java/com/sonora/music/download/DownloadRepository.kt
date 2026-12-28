@@ -26,6 +26,8 @@ import com.sonora.music.transcode.TranscodeCapabilities
 import com.sonora.music.core.NetworkState
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
+import com.sonora.music.core.downloadFor
+import com.sonora.music.core.downloadIndex
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
 import com.sonora.music.data.MusicRepository
@@ -108,7 +110,8 @@ class DownloadRepository(
     private val indexFile = File(appContext.filesDir, "downloads.json")
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val queue = Channel<Track>(Channel.UNLIMITED)
+    private data class DownloadJob(val track: Track, val previous: OfflineTrack?)
+    private val queue = Channel<DownloadJob>(Channel.UNLIMITED)
     private val lock = Any()
 
     private val _downloads = MutableStateFlow(loadDownloads())
@@ -122,8 +125,8 @@ class DownloadRepository(
             offlineRoot.listFiles()?.forEach { file ->
                 if (file.name.startsWith(".trash_")) runCatching { file.deleteRecursively() }
             }
-            for (track in queue) {
-                runCatching { process(track) }
+            for ((track, previous) in queue) {
+                runCatching { process(track, previous) }
                     .onFailure { error ->
                         Log.w(TAG, "Download failed for ${track.stableKey}: ${error.message}", error)
                         updateActive(track.stableKey) { current ->
@@ -146,8 +149,8 @@ class DownloadRepository(
         }
     }
 
-    fun readyFor(trackKey: String): OfflineTrack? =
-        _downloads.value.firstOrNull { it.track.stableKey == trackKey }
+    fun readyFor(track: Track): OfflineTrack? =
+        _downloads.value.firstOrNull { it.track.matches(track) }
 
     fun offlineFile(entry: OfflineTrack): File? {
         val name = entry.mainFile ?: return null
@@ -180,8 +183,8 @@ class DownloadRepository(
         }
     }
 
-    fun offlineDirFor(trackKey: String): File? {
-        val entry = readyFor(trackKey) ?: return null
+    fun offlineDirFor(track: Track): File? {
+        val entry = readyFor(track) ?: return null
         return File(offlineRoot, entry.dirName).takeIf { it.exists() }
     }
 
@@ -277,75 +280,26 @@ class DownloadRepository(
     }
 
     fun enqueue(track: Track) {
-        val key = track.stableKey
-        if (key.isBlank()) return
-        var trash: File? = null
-        val shouldStart = synchronized(lock) {
-            val existing = _active.value[key]
-            if (existing != null && existing.status != DownloadStatus.FAILED) return@synchronized false
-            val offline = _downloads.value.firstOrNull { it.track.stableKey == key }
-            if (offline != null) {
-                if (offline.kind == OfflineKind.FULL) return@synchronized false
-                // Upgrading a preview clip to the full song: detach the preview before queueing.
-                trash = detachPreviewLocked(key)
-            }
-            _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
-            queue.trySend(track)
-            true
-        }
-        trash?.let { dir -> scope.launch { runCatching { dir.deleteRecursively() } } }
-        if (shouldStart) DownloadForegroundService.ensureRunning(appContext)
+        enqueueAll(listOf(track))
     }
 
-    /** Enqueues all tracks in [tracks] that are not already downloaded or in progress. Returns newly queued count. */
+    /** Leave previews available until a replacement is safely indexed. */
     fun enqueueAll(tracks: List<Track>): Int {
-        var added = 0
-        val seen = HashSet<String>()
-        val trashDirs = mutableListOf<File>()
-        synchronized(lock) {
-            for (track in tracks) {
-                val key = track.stableKey
-                if (key.isBlank() || !seen.add(key)) continue
-                val existing = _active.value[key]
-                if (existing != null && existing.status != DownloadStatus.FAILED) continue
-                val offline = _downloads.value.firstOrNull { it.track.stableKey == key }
-                if (offline != null) {
-                    if (offline.kind == OfflineKind.FULL) continue
-                    // Preview entries get upgraded to the full download.
-                    detachPreviewLocked(key)?.let { trashDirs += it }
-                }
-                _active.update { it + (key to DownloadProgress(key, track, DownloadStatus.QUEUED, 0f)) }
-                queue.trySend(track)
-                added++
+        val added = synchronized(lock) {
+            val saved = _downloads.value.downloadIndex()
+            val plan = planDownloads(tracks, saved, _active.value)
+            if (plan.queued.isEmpty()) return 0
+            _active.update { (it - plan.retried) + plan.queued }
+            for (progress in plan.queued.values) {
+                queue.trySend(DownloadJob(progress.track, saved.downloadFor(progress.track)))
             }
+            plan.queued.size
         }
-        if (trashDirs.isNotEmpty()) {
-            scope.launch {
-                for (dir in trashDirs) runCatching { dir.deleteRecursively() }
-            }
-        }
-        if (added > 0) DownloadForegroundService.ensureRunning(appContext)
+        DownloadForegroundService.ensureRunning(appContext)
         return added
     }
 
-    /** Must be called while holding [lock]. Removes a preview entry so it can be replaced by a full download. */
-    private fun detachPreviewLocked(key: String): File? {
-        val preview = _downloads.value.firstOrNull {
-            it.track.stableKey == key && it.kind == OfflineKind.PREVIEW
-        } ?: return null
-        _downloads.value = _downloads.value.filterNot { it.track.stableKey == key }
-        val trash = moveToTrashLocked(preview.dirName)
-        persistLocked()
-        return trash
-    }
-
-    fun retry(track: Track) {
-        val key = track.stableKey
-        if (_active.value[key]?.status == DownloadStatus.FAILED) {
-            _active.update { it - key }
-        }
-        enqueue(track)
-    }
+    fun retry(track: Track) = enqueue(track)
 
     fun dismissError(trackKey: String) {
         _active.update { map ->
@@ -353,26 +307,18 @@ class DownloadRepository(
         }
     }
 
-    fun remove(trackKey: String) {
-        val trashDir = synchronized(lock) {
-            val match = _downloads.value.firstOrNull { it.track.stableKey == trackKey } ?: return
-            _downloads.value = _downloads.value.filterNot { it.track.stableKey == trackKey }
-            moveToTrashLocked(match.dirName)
-        }
-        scope.launch {
-            trashDir?.let { runCatching { it.deleteRecursively() } }
-            synchronized(lock) { persistLocked() }
-        }
+    fun remove(track: Track) {
+        removeAll(listOf(track))
     }
 
     /** Removes all offline downloads (audio + lyrics) matching [tracks]. Returns how many were removed. */
     fun removeAll(tracks: List<Track>): Int {
-        val keys = tracks.map { it.stableKey }.filter { it.isNotBlank() }.toSet()
-        if (keys.isEmpty()) return 0
+        if (tracks.isEmpty()) return 0
         val (removedCount, trashDirs) = synchronized(lock) {
-            val matches = _downloads.value.filter { it.track.stableKey in keys }
+            val saved = _downloads.value.downloadIndex()
+            val matches = tracks.mapNotNull { saved.downloadFor(it) }.toSet()
             if (matches.isEmpty()) return 0
-            _downloads.value = _downloads.value.filterNot { it.track.stableKey in keys }
+            _downloads.value = _downloads.value.filterNot { it in matches }
             matches.size to matches.mapNotNull { moveToTrashLocked(it.dirName) }
         }
         scope.launch {
@@ -403,15 +349,23 @@ class DownloadRepository(
 
     fun totalDownloadedBytes(): Long = _downloads.value.sumOf { it.bytes }
 
-    private suspend fun process(track: Track) {
+    private suspend fun process(track: Track, previous: OfflineTrack?) {
         val key = track.stableKey
         updateActive(key) { it?.copy(status = DownloadStatus.RUNNING, progress = 0.05f, message = "Preparing stream") }
-        val dir = File(offlineRoot, safeDirName(key))
-        dir.deleteRecursively()
-        dir.mkdirs()
+        if (previous?.dirName != readyFor(track)?.dirName) {
+            _active.update { it - key }
+            return
+        }
+        stageDownload(offlineRoot, { dir -> download(track, dir, previous != null) }) { entry ->
+            commitDownload(entry, previous)
+        }
+        _active.update { it - key }
+    }
 
+    private suspend fun download(track: Track, dir: File, upgrading: Boolean): OfflineTrack {
+        val key = track.stableKey
         var note: String? = null
-        val fullError: Throwable? = if (sessionStore.current != null && track.streamableId != null) {
+        val full = if (sessionStore.current != null && track.streamableId != null) {
             val requestedQuality = prefs.settings.value.downloadQuality
             val caps = TranscodeCapabilities.current()
             val effectiveQuality = requestedQuality.effectiveForDevice(
@@ -430,6 +384,7 @@ class DownloadRepository(
                 }
             }
             val primaryError = primaryAttempt.exceptionOrNull()
+            if (primaryError is kotlinx.coroutines.CancellationException) throw primaryError
             var fairPlayDownloadFallback = primaryAttempt.isFailure &&
                 primaryError is com.sonora.music.playback.FairPlayOnlyHlsAsset &&
                 !transcodeLossless &&
@@ -459,7 +414,7 @@ class DownloadRepository(
                     dir.deleteRecursively()
                     dir.mkdirs()
                     note = "FairPlay-only track — Native FairPlay failed (${error.friendlyMessage()})"
-                }.exceptionOrNull()
+                }
             } else if (primaryAttempt.isFailure && effectiveQuality.wantsLossless) {
                 dir.deleteRecursively()
                 dir.mkdirs()
@@ -487,35 +442,28 @@ class DownloadRepository(
                     dir.deleteRecursively()
                     dir.mkdirs()
                     note = error.friendlyMessage()
-                }.exceptionOrNull()
+                }
             } else {
                 primaryAttempt.onFailure { error ->
                     dir.deleteRecursively()
                     dir.mkdirs()
                     note = error.friendlyMessage()
-                }.exceptionOrNull()
+                }
             }
         } else {
             null
         }
 
-        if (fullError == null && readyFor(key) == null) {
-            // saveFull failed silently only if it returned without adding (should not happen)
+        full?.getOrNull()?.let { return it }
+        val error = full?.exceptionOrNull()
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        if (upgrading) throw error ?: IOException("Full download unavailable. Saved preview retained.")
+        return try {
+            savePreview(track, key, dir, note)
+        } catch (failure: IOException) {
+            if (note.isNullOrBlank()) throw failure
+            throw IOException("${failure.friendlyMessage()} (full download: $note)", failure)
         }
-        if (readyFor(key) != null) {
-            updateActive(key) { it?.copy(progress = 1f) }
-            _active.update { it - key }
-            return
-        }
-
-        val previewError = runCatching { savePreview(track, key, dir, note) }.exceptionOrNull()
-        if (previewError != null) {
-            dir.deleteRecursively()
-            val detail = previewError.friendlyMessage()
-            throw IOException(if (note.isNullOrBlank()) detail else "$detail (full download: $note)")
-        }
-        updateActive(key) { it?.copy(progress = 1f) }
-        _active.update { it - key }
     }
 
     private suspend fun saveFull(
@@ -524,7 +472,7 @@ class DownloadRepository(
         dir: File,
         quality: AudioQuality,
         extraNote: String? = null,
-    ) {
+    ): OfflineTrack {
         // Uploaded library files are only available as a progressive MP3/M4A asset, not HLS.
         val progressive = hls.progressiveAsset(track)
         if (progressive != null) {
@@ -557,8 +505,7 @@ class DownloadRepository(
                 artworkUri = artworkUri,
                 artworkQuality = if (artworkUri != null) OFFLINE_ARTWORK_SIZE else null,
             )
-            addOrReplace(entry)
-            return
+            return entry
         }
         val prepared = hls.downloadForOffline(track, dir, qualityOverride = quality) { fraction, _ ->
             updateActive(key) {
@@ -632,7 +579,7 @@ class DownloadRepository(
             artworkUri = artworkUri,
             artworkQuality = if (artworkUri != null) OFFLINE_ARTWORK_SIZE else null,
         )
-        addOrReplace(entry)
+        return entry
     }
 
     private suspend fun saveTranscoded(
@@ -641,7 +588,7 @@ class DownloadRepository(
         dir: File,
         quality: AudioQuality,
         extraNote: String? = null,
-    ) {
+    ): OfflineTrack {
         updateActive(key) { it?.copy(progress = 0.08f, message = "Downloading lossless") }
         val result = hls.downloadAndTranscode(
             track = track,
@@ -677,10 +624,10 @@ class DownloadRepository(
             artworkUri = artworkUri,
             artworkQuality = if (artworkUri != null) OFFLINE_ARTWORK_SIZE else null,
         )
-        addOrReplace(entry)
+        return entry
     }
 
-    private suspend fun savePreview(track: Track, key: String, dir: File, note: String?) {
+    private suspend fun savePreview(track: Track, key: String, dir: File, note: String?): OfflineTrack {
         var previewUrl = track.previewUrl
         if (previewUrl.isNullOrBlank()) {
             val catalogId = track.playableCatalogId
@@ -740,7 +687,7 @@ class DownloadRepository(
             artworkUri = artworkUri,
             artworkQuality = if (artworkUri != null) OFFLINE_ARTWORK_SIZE else null,
         )
-        addOrReplace(entry)
+        return entry
     }
 
     private suspend fun acquireOfflineLicense(adamId: String, pssh: String, isLibrary: Boolean): String {
@@ -824,8 +771,8 @@ class DownloadRepository(
     }
 
     /** Downloads and saves a chosen cover into the offline track folder; returns the local file URI. */
-    suspend fun applyCustomArtwork(trackKey: String, artworkUrl: String): String = withContext(Dispatchers.IO) {
-        val entry = readyFor(trackKey) ?: throw IOException("This song is not saved offline")
+    suspend fun applyCustomArtwork(track: Track, artworkUrl: String): String = withContext(Dispatchers.IO) {
+        val entry = readyFor(track) ?: throw IOException("This song is not saved offline")
         val dir = File(offlineRoot, entry.dirName)
         if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not open the offline folder")
         val (bytes, extension) = fetchArtworkBytes(artworkUrl, OFFLINE_ARTWORK_SIZE)
@@ -835,7 +782,7 @@ class DownloadRepository(
         val target = saveArtworkBytes(dir, bytes, extension, stem)
         val localUri = Uri.fromFile(target).toString()
         val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        addOrReplace(entry.copy(artworkUri = localUri, artworkQuality = OFFLINE_ARTWORK_SIZE, bytes = totalBytes))
+        commitDownload(entry.copy(artworkUri = localUri, artworkQuality = OFFLINE_ARTWORK_SIZE, bytes = totalBytes), entry)
         localUri
     }
 
@@ -893,7 +840,7 @@ class DownloadRepository(
     private suspend fun migrateArtworkEntry(entry: OfflineTrack): String? {
         val key = entry.track.stableKey
         val dir = File(offlineRoot, entry.dirName)
-        if (!dir.exists() || readyFor(key) == null) return null
+        if (!dir.exists() || readyFor(entry.track) == null) return null
         val existing = entry.artworkUri
         if (!existing.isNullOrBlank()) {
             if (existing.startsWith("content:", ignoreCase = true)) return existing
@@ -1048,14 +995,28 @@ class DownloadRepository(
         }
     }
 
-    private fun addOrReplace(entry: OfflineTrack) {
+    private fun commitDownload(entry: OfflineTrack, previous: OfflineTrack?) {
         val enriched = enrichTrackFromLocalMetadata(entry)
-        synchronized(lock) {
-            val key = enriched.track.stableKey
-            val updated = _downloads.value.filterNot { it.track.stableKey == key } + enriched
-            _downloads.value = updated.sortedByDescending { it.downloadedAt }
-            persistLocked()
+        val trash = synchronized(lock) {
+            val old = readyFor(entry.track)
+            if (old?.dirName != previous?.dirName) throw IOException("Download changed. Please retry.")
+            val replacing = old != null && old.dirName != entry.dirName
+            val completed = if (old != null && replacing) {
+                val dir = File(offlineRoot, entry.dirName)
+                val cover = preserveExtras(File(offlineRoot, old.dirName), dir, localArtworkFile(old.artworkUri))
+                enriched.copy(
+                    artworkUri = cover?.let { Uri.fromFile(it).toString() } ?: enriched.artworkUri,
+                    artworkQuality = if (cover != null) old.artworkQuality else enriched.artworkQuality,
+                    hasLyrics = enriched.hasLyrics || File(dir, "lyrics.json").isFile,
+                    bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() },
+                )
+            } else enriched
+            val updated = (_downloads.value.filterNot { it == old } + completed).sortedByDescending { it.downloadedAt }
+            writeIndex(updated)
+            _downloads.value = updated
+            if (old != null && replacing) runCatching { moveToTrashLocked(old.dirName) }.getOrNull() else null
         }
+        trash?.let { scope.launch { runCatching { it.deleteRecursively() } } }
     }
 
     private fun loadDownloads(): List<OfflineTrack> {
@@ -1068,15 +1029,19 @@ class DownloadRepository(
         }.sortedByDescending { it.downloadedAt }
     }
 
+    private fun writeIndex(entries: List<OfflineTrack>) {
+        indexFile.parentFile?.mkdirs()
+        val temp = File(indexFile.parentFile, indexFile.name + ".tmp")
+        temp.writeText(json.encodeToString(entries))
+        java.nio.file.Files.move(
+            temp.toPath(), indexFile.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        )
+    }
+
     private fun persistLocked() {
         try {
-            indexFile.parentFile?.mkdirs()
-            val temp = File(indexFile.parentFile, indexFile.name + ".tmp")
-            temp.writeText(json.encodeToString(_downloads.value))
-            if (!temp.renameTo(indexFile)) {
-                temp.copyTo(indexFile, overwrite = true)
-                temp.delete()
-            }
+            writeIndex(_downloads.value)
         } catch (error: Exception) {
             Log.w(TAG, "Could not persist downloads index", error)
         }
@@ -1087,11 +1052,6 @@ class DownloadRepository(
             val next = transform(map[key])
             if (next == null) map - key else map + (key to next)
         }
-    }
-
-    private fun safeDirName(key: String): String {
-        val cleaned = key.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
-        return cleaned.ifBlank { "track_${key.hashCode().toUInt()}" }
     }
 
     private fun Throwable.friendlyMessage(): String =

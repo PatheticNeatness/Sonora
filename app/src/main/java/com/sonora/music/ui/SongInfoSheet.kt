@@ -81,11 +81,11 @@ fun AboutSongSheet(
     val strings = LocalStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val offlineList by downloads.downloads.collectAsStateWithLifecycle()
-    val offlineEntry = remember(track.stableKey, offlineList) {
-        offlineList.firstOrNull { it.track.stableKey == track.stableKey }
+    val offlineEntry = remember(track, offlineList) {
+        offlineList.firstOrNull { it.track.matches(track) }
     }
     val offlineDir = remember(track.stableKey, offlineEntry) {
-        if (offlineEntry != null) downloads.offlineDirFor(track.stableKey) else null
+        if (offlineEntry != null) downloads.offlineDirFor(track) else null
     }
 
     var localInfo by remember(track.stableKey, offlineEntry) { mutableStateOf<LocalTrackFileInfo?>(null) }

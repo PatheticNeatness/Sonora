@@ -657,10 +657,42 @@ class SonoraStrings(
 
     val removePlaylistConfirmMessage: String
         get() = when (languageCode) {
-            "ru" -> "Sonora попытается удалить этот плейлист из вашей медиатеки Apple Music. Если веб-API Apple запретит удаление, он будет скрыт локально в Sonora."
-            "fr" -> "Sonora va tenter de supprimer cette playlist de votre bibliothèque Apple Music. Si l'API web d'Apple bloque la suppression, elle sera masquée localement dans Sonora."
-            "ko" -> "Apple Music 보관함에서 이 플레이리스트 삭제를 시도합니다. Apple 웹 API에서 삭제를 제한하는 경우 Sonora에서 로컬로 숨겨집니다."
-            else -> "Sonora will attempt to delete this playlist from your Apple Music library. If Apple's web API restricts deletion, it will be hidden locally in Sonora."
+            "ru" -> "Удалить плейлист из медиатеки Apple Music или только скрыть его в Sonora?"
+            "fr" -> "Supprimer cette playlist de la bibliothèque Apple Music ou la masquer uniquement dans Sonora ?"
+            "ko" -> "Apple Music 보관함에서 삭제할까요, 아니면 Sonora에서만 숨길까요?"
+            else -> "Delete this playlist from Apple Music or just hide it in Sonora?"
+        }
+
+    val hideLocally: String
+        get() = when (languageCode) {
+            "ru" -> "Скрыть в Sonora"
+            "fr" -> "Masquer dans Sonora"
+            "ko" -> "Sonora에서 숨기기"
+            else -> "Hide in Sonora"
+        }
+
+    val saveLocally: String
+        get() = when (languageCode) {
+            "ru" -> "Сохранить только в Sonora"
+            "fr" -> "Enregistrer dans Sonora uniquement"
+            "ko" -> "Sonora에만 저장"
+            else -> "Save only in Sonora"
+        }
+
+    val playlistSearchIncomplete: String
+        get() = when (languageCode) {
+            "ru" -> "Не удалось проверить все плейлисты. Повторите попытку."
+            "fr" -> "Certaines playlists n’ont pas pu être vérifiées. Réessayez."
+            "ko" -> "일부 플레이리스트를 확인하지 못했습니다. 다시 시도해 주세요."
+            else -> "Couldn’t check all playlists. Please try again."
+        }
+
+    val songNotInPlaylists: String
+        get() = when (languageCode) {
+            "ru" -> "Трек не найден в ваших плейлистах."
+            "fr" -> "Titre introuvable dans vos playlists."
+            "ko" -> "플레이리스트에 이 곡이 없습니다."
+            else -> "Song was not found in your library playlists."
         }
 
     fun removeCollectionDownloadsConfirmText(count: Int, title: String): String = when (languageCode) {

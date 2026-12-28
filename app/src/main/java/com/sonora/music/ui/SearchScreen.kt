@@ -1,5 +1,6 @@
 package com.sonora.music.ui
 
+import com.sonora.music.core.downloadIndex
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,7 +49,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -90,7 +90,6 @@ fun SearchScreen(
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val active by downloads.active.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
-    val context = LocalContext.current
     val strings = LocalStrings.current
     val scope = rememberCoroutineScope()
 
@@ -111,7 +110,7 @@ fun SearchScreen(
         runUiCatching { repo.search(pendingTerm) }
             .onSuccess { results = it; error = null }
             .onFailure { failure ->
-                error = if (isSilentNetworkFailure(context, failure)) null else friendlyLoadMessage(failure, "Search failed.", strings)
+                error = friendlyLoadMessage(failure, "Search failed.", strings)
             }
         loading = false
     }
@@ -252,7 +251,7 @@ private fun SearchResults(
 ) {
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val strings = LocalStrings.current
-    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
+    val offlineByKey = remember(offline) { offline.downloadIndex() }
     val activeTrackState by remember(playback) {
         playback.state
             .map { it.nowPlaying?.track?.stableKey to it.isPlaying }
@@ -284,7 +283,7 @@ private fun SearchResults(
                     downloadProgress = computeDownloadProgress(track, active),
                     downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
-                    onRemoveDownload = { downloads.remove(track.stableKey) },
+                    onRemoveDownload = { downloads.remove(track) },
                     onArtworkLookup = { onArtworkLookup(track) },
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )

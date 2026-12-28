@@ -24,6 +24,8 @@ data class Track(
     val dateAdded: String = "",
     /** 0-based position from Apple's `sort=-dateAdded` response (0 = most recently added), or -1 if unknown. */
     val addedOrder: Int = -1,
+    /** Same session scope as the library cache. Older download records have no scope. */
+    val libraryScope: Int? = null,
 ) {
     /** Apple catalog Adam ID when this track can be played in full, else null. */
     val playableCatalogId: String?
@@ -36,6 +38,15 @@ data class Track(
     /** Stable identity for library/download lookups. */
     val stableKey: String
         get() = playableCatalogId ?: libraryId ?: id
+
+    fun matches(other: Track): Boolean {
+        val catalog = playableCatalogId
+        val otherCatalog = other.playableCatalogId
+        if (catalog != null && otherCatalog != null) return catalog == otherCatalog
+        if (libraryScope != null && other.libraryScope != null && libraryScope != other.libraryScope) return false
+        val library = libraryId ?: id
+        return library.isNotBlank() && library == (other.libraryId ?: other.id)
+    }
 }
 
 @Serializable

@@ -54,10 +54,6 @@ class AppleMusicApi(
     companion object {
         private const val TAG = "SonoraApi"
         private const val TRACK_PAGE_LIMIT = 100
-        private const val MAX_TRACK_PAGES = 10
-        private const val MAX_PLAYLIST_TRACKS = 1000
-        private const val MAX_LIBRARY_SONG_PAGES = 10
-        private const val MAX_LIBRARY_COLLECTION_PAGES = 5
 
         /**
          * Parses Apple Music's `/v1/catalog/{storefront}/songs/{id}/credits` JSON payload into
@@ -134,10 +130,9 @@ class AppleMusicApi(
         )
         val resource = json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
             ?: throw AppleApiException(404, "This playlist is not available in the selected storefront.")
-        val tracks = loadRemainingTracks(
-            initial = resource.relationships.tracks.data,
-            trackCount = resource.attributes.trackCount,
-            fetchPage = { offset ->
+        val tracks = collectPages(
+            resource.trackPage(), TRACK_PAGE_LIMIT, relationship = true,
+            fetch = { offset ->
                 val nextBody = get(
                     "/v1/catalog/$storefront/playlists/$id/tracks",
                     listOf(
@@ -146,7 +141,7 @@ class AppleMusicApi(
                         "extend" to "extendedAssetUrls",
                     ),
                 )
-                json.decodeFromString<AppleResourceListResponse>(nextBody).data
+                json.decodeFromString<AppleResourceListResponse>(nextBody)
             },
         )
         return resource to tracks
@@ -163,19 +158,7 @@ class AppleMusicApi(
         )
         val resource = json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
             ?: throw AppleApiException(404, "This album is not available in the selected storefront.")
-        var tracks = resource.relationships.tracks.data
-        if (tracks.isEmpty()) {
-            val tracksBody = runCatching {
-                get(
-                    "/v1/catalog/$storefront/albums/$id/tracks",
-                    listOf("limit" to "100", "extend" to "extendedAssetUrls"),
-                )
-            }.getOrNull()
-            if (tracksBody != null) {
-                tracks = json.decodeFromString<AppleResourceListResponse>(tracksBody).data
-            }
-        }
-        return resource to tracks
+        return resource to albumTracks(resource, "/v1/catalog/$storefront/albums/$id/tracks", library = false)
     }
 
     suspend fun catalogArtist(storefront: String, id: String): Pair<AppleResource, List<AppleResource>> {
@@ -197,7 +180,7 @@ class AppleMusicApi(
 
     suspend fun libraryPlaylists(
         limit: Int = 100,
-        maxPages: Int = MAX_LIBRARY_COLLECTION_PAGES,
+        maxPages: Int = Int.MAX_VALUE,
     ): LibraryCollectionPage =
         fetchLibraryCollection(
             path = "/v1/me/library/playlists",
@@ -223,7 +206,6 @@ class AppleMusicApi(
         fetchLibraryCollection(
             path = "/v1/me/library/songs",
             pageLimit = limit.coerceIn(1, 100),
-            maxPages = MAX_LIBRARY_SONG_PAGES,
             includeCatalog = true,
         )
 
@@ -231,7 +213,6 @@ class AppleMusicApi(
         fetchLibraryCollection(
             path = "/v1/me/library/albums",
             pageLimit = limit.coerceIn(1, 100),
-            maxPages = MAX_LIBRARY_COLLECTION_PAGES,
             includeCatalog = true,
         )
 
@@ -246,7 +227,7 @@ class AppleMusicApi(
     private suspend fun fetchLibraryCollection(
         path: String,
         pageLimit: Int,
-        maxPages: Int,
+        maxPages: Int = Int.MAX_VALUE,
         includeCatalog: Boolean = false,
     ): LibraryCollectionPage {
         val baseStrategies = listOf(
@@ -292,30 +273,14 @@ class AppleMusicApi(
         }
 
         val initial = firstResponse ?: throw (lastError ?: AppleApiException(500, "Could not load library."))
-        val all = initial.data.toMutableList()
-        var nextUrl = initial.next
-        var offset = all.size
-        var pages = 1
-
-        while (pages < maxPages && (nextUrl.isNotBlank() || all.size >= pages * pageLimit)) {
-            val pageResp = try {
-                val body = get(
-                    path,
-                    listOf("limit" to pageLimit.toString(), "offset" to offset.toString()) + chosenParams,
-                    requiresSession = true,
-                )
-                json.decodeFromString<AppleResourceListResponse>(body)
-            } catch (_: Exception) {
-                break
-            }
-            if (pageResp.data.isEmpty()) break
-            all += pageResp.data
-            offset += pageResp.data.size
-            nextUrl = pageResp.next
-            pages++
-            if (pageResp.data.size < pageLimit && nextUrl.isBlank()) break
+        val all = collectPages(initial, pageLimit, maxPages) { offset ->
+            val body = get(
+                path,
+                listOf("limit" to pageLimit.toString(), "offset" to offset.toString()) + chosenParams,
+                requiresSession = true,
+            )
+            json.decodeFromString<AppleResourceListResponse>(body)
         }
-
         return LibraryCollectionPage(items = all, sortedByDateAddedDesc = sortedByDateAdded)
     }
 
@@ -369,10 +334,9 @@ class AppleMusicApi(
         val responseBody = body ?: throw (lastErr ?: AppleApiException(400, "Could not load library playlist."))
         val resource = json.decodeFromString<AppleResourceResponse>(responseBody).data.firstOrNull()
             ?: throw AppleApiException(404, "This library playlist could not be found.")
-        val tracks = loadRemainingTracks(
-            initial = resource.relationships.tracks.data,
-            trackCount = maxOf(resource.attributes.trackCount, resource.relationships.tracks.meta.total),
-            fetchPage = { offset ->
+        val tracks = collectPages(
+            resource.trackPage(), TRACK_PAGE_LIMIT, relationship = true,
+            fetch = { offset ->
                 val baseParams = listOf(
                     "limit" to TRACK_PAGE_LIMIT.toString(),
                     "offset" to offset.toString(),
@@ -393,44 +357,33 @@ class AppleMusicApi(
                 } else {
                     get("/v1/me/library/playlists/$id/tracks", baseParams, requiresSession = true)
                 }
-                json.decodeFromString<AppleResourceListResponse>(tracksBody).data
+                json.decodeFromString<AppleResourceListResponse>(tracksBody)
             },
         )
         return resource to tracks
     }
 
-    /**
-     * Apple now caps relationship track limits at 100. When the playlist is longer, keep
-     * requesting pages of 100 from the /tracks relationship until a short page or an error
-     * (Apple answers 404 "No related resources" past the end) ends the walk.
-     */
-    private suspend fun loadRemainingTracks(
-        initial: List<AppleResource>,
-        trackCount: Int,
-        fetchPage: suspend (offset: Int) -> List<AppleResource>,
-    ): List<AppleResource> {
-        val tracks = initial.toMutableList()
-        var offset = tracks.size
-        var pages = 0
-        val declaredCount = trackCount.takeIf { it > 0 }
-        var moreExpected = when {
-            tracks.isEmpty() -> declaredCount == null || declaredCount > 0
-            declaredCount != null -> declaredCount > tracks.size
-            else -> tracks.size >= TRACK_PAGE_LIMIT
-        }
-        while (moreExpected && pages < MAX_TRACK_PAGES && tracks.size < MAX_PLAYLIST_TRACKS) {
-            val page = try {
-                fetchPage(offset)
-            } catch (_: Exception) {
-                break
+    private suspend fun albumTracks(resource: AppleResource, path: String, library: Boolean): List<AppleResource> {
+        var includeCatalog = library
+        return collectPages(resource.trackPage(), TRACK_PAGE_LIMIT, relationship = true) { offset ->
+            val params = listOf(
+                "limit" to TRACK_PAGE_LIMIT.toString(),
+                "offset" to offset.toString(),
+                "extend" to "extendedAssetUrls",
+            )
+            val body = if (includeCatalog) {
+                try {
+                    get(path, params + ("include" to "catalog"), requiresSession = true)
+                } catch (error: AppleApiException) {
+                    if (error.statusCode != 400) throw error
+                    includeCatalog = false
+                    get(path, params, requiresSession = true)
+                }
+            } else {
+                get(path, params, requiresSession = library)
             }
-            if (page.isEmpty()) break
-            tracks += page
-            offset += page.size
-            pages++
-            moreExpected = page.size >= TRACK_PAGE_LIMIT
+            json.decodeFromString<AppleResourceListResponse>(body)
         }
-        return tracks
     }
 
     suspend fun libraryAlbum(id: String): Pair<AppleResource, List<AppleResource>> {
@@ -455,26 +408,7 @@ class AppleMusicApi(
         }
         val resource = json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
             ?: throw AppleApiException(404, "This library album could not be found.")
-        var tracks = resource.relationships.tracks.data
-        if (tracks.isEmpty()) {
-            val tracksBody = runCatching {
-                get(
-                    "/v1/me/library/albums/$id/tracks",
-                    listOf("limit" to "100", "include" to "catalog", "extend" to "extendedAssetUrls"),
-                    requiresSession = true,
-                )
-            }.getOrNull() ?: runCatching {
-                get(
-                    "/v1/me/library/albums/$id/tracks",
-                    listOf("limit" to "100", "extend" to "extendedAssetUrls"),
-                    requiresSession = true,
-                )
-            }.getOrNull()
-            if (tracksBody != null) {
-                tracks = json.decodeFromString<AppleResourceListResponse>(tracksBody).data
-            }
-        }
-        return resource to tracks
+        return resource to albumTracks(resource, "/v1/me/library/albums/$id/tracks", library = true)
     }
 
     suspend fun recentlyPlayedTracks(limit: Int = 20): List<AppleResource> {

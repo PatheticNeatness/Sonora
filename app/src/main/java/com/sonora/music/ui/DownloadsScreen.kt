@@ -297,7 +297,7 @@ fun DownloadsScreen(
                                         text = strings.removeDownload,
                                         onClick = {
                                             rowMenuOpen = false
-                                            downloads.remove(entry.track.stableKey)
+                                            downloads.remove(entry.track)
                                         },
                                     )
                                 }

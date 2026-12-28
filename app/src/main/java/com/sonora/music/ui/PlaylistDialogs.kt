@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -85,7 +86,7 @@ fun AddToPlaylistDialog(
             hasCustomCover = false,
             confirmLabel = strings.createAndAdd,
             onDismiss = { showCreate = false },
-            onSubmit = { name, desc, pickedCover, _ ->
+            onSubmit = { name, desc, pickedCover, _, _ ->
                 busy = true
                 scope.launch {
                     runUiCatching {
@@ -225,13 +226,15 @@ fun PlaylistEditorDialog(
     hasCustomCover: Boolean,
     confirmLabel: String,
     onDismiss: () -> Unit,
-    onSubmit: (name: String, description: String, pickedCover: Uri?, clearCover: Boolean) -> Unit,
+    allowLocalEdit: Boolean = false,
+    onSubmit: (name: String, description: String, pickedCover: Uri?, clearCover: Boolean, localOnly: Boolean) -> Unit,
 ) {
     val strings = LocalStrings.current
     var name by remember(initialName) { mutableStateOf(initialName) }
     var description by remember(initialDescription) { mutableStateOf(initialDescription) }
     var pickedCover by remember { mutableStateOf<Uri?>(null) }
     var clearCover by remember { mutableStateOf(false) }
+    var localOnly by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -306,11 +309,17 @@ fun PlaylistEditorDialog(
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (allowLocalEdit) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = localOnly, onCheckedChange = { localOnly = it })
+                        Text(strings.saveLocally)
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSubmit(name.trim(), description.trim(), pickedCover, clearCover) },
+                onClick = { onSubmit(name.trim(), description.trim(), pickedCover, clearCover, localOnly) },
                 enabled = name.trim().isNotEmpty(),
             ) {
                 Text(confirmLabel)
@@ -318,6 +327,23 @@ fun PlaylistEditorDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(strings.cancel) }
+        },
+    )
+}
+
+@Composable
+internal fun DeletePlaylistDialog(title: String, onDismiss: () -> Unit, onConfirm: (Boolean) -> Unit) {
+    val strings = LocalStrings.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.removePlaylistConfirmTitle(title)) },
+        text = { Text(strings.removePlaylistConfirmMessage) },
+        confirmButton = { Button(onClick = { onConfirm(false) }) { Text(strings.delete) } },
+        dismissButton = {
+            Column {
+                TextButton(onClick = { onConfirm(true) }) { Text(strings.hideLocally) }
+                TextButton(onClick = onDismiss) { Text(strings.cancel) }
+            }
         },
     )
 }

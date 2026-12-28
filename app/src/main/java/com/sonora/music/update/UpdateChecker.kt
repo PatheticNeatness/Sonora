@@ -260,7 +260,22 @@ class UpdateChecker(
             if (a.preRelease == null && b.preRelease != null) return true
             if (a.preRelease != null && b.preRelease == null) return false
             if (a.preRelease != null && b.preRelease != null) {
-                return a.preRelease.compareTo(b.preRelease, ignoreCase = true) > 0
+                val left = a.preRelease.split('.')
+                val right = b.preRelease.split('.')
+                for (i in 0 until minOf(left.size, right.size)) {
+                    val x = left[i]
+                    val y = right[i]
+                    if (x == y) continue
+                    val xn = x.toBigIntegerOrNull()
+                    val yn = y.toBigIntegerOrNull()
+                    when {
+                        xn == null && yn == null -> return x > y
+                        xn == null -> return true
+                        yn == null -> return false
+                        xn != yn -> return xn > yn
+                    }
+                }
+                return left.size > right.size
             }
             return false
         }

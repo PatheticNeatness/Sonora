@@ -370,7 +370,7 @@ class MusicRepository(
                 .mapNotNull { it.toAlbum(storefront) }
             val playlists = playlistsDeferred.await()?.results?.playlists?.firstOrNull()?.data.orEmpty()
                 .mapNotNull { it.toPlaylist(storefront) }
-            val recent = recentDeferred?.await().orEmpty().mapNotNull { it.toTrack(storefront) }
+            val recent = recentDeferred?.await().orEmpty().mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) }
             val library = applyPlaylistOverrides(
                 attachMissingPlaylistArtwork(
                     libraryDeferred?.await().orEmpty().mapNotNull { it.toPlaylist(storefront) },
@@ -487,7 +487,7 @@ class MusicRepository(
             val songsPage = songsDeferred.await()
             val albumsPage = albumsDeferred.await()
             val songs = songsPage.items.mapIndexedNotNull { idx, res ->
-                res.toTrack(storefront, addedOrder = if (songsPage.sortedByDateAddedDesc) idx else -1)
+                res.toTrack(storefront, addedOrder = if (songsPage.sortedByDateAddedDesc) idx else -1, libraryScope = sessionHash())
             }
             val albums = albumsPage.items.mapIndexedNotNull { idx, res ->
                 res.toAlbum(storefront, addedOrder = if (albumsPage.sortedByDateAddedDesc) idx else -1)
@@ -613,7 +613,7 @@ class MusicRepository(
         }
         val (resource, tracks) = if (library) api.libraryPlaylist(id) else api.catalogPlaylist(storefront, id)
         val playlist = applyPlaylistOverride(resource.toPlaylist(storefront, library))
-        val mappedTracks = tracks.mapNotNull { it.toTrack(storefront) }
+        val mappedTracks = tracks.mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) }
         val resolvedCount = maxOf(playlist.trackCount.coerceAtLeast(0), mappedTracks.size)
         val detail = ReleaseDetail(
             id = id,
@@ -706,54 +706,42 @@ class MusicRepository(
         description: String,
         coverUri: Uri? = null,
         clearCover: Boolean = false,
+        localOnly: Boolean = false,
     ): PlaylistEditResult {
         val trimmedName = name.trim()
         require(trimmedName.isNotBlank()) { "Playlist name cannot be empty." }
         val trimmedDesc = description.trim()
 
-        if (clearCover) {
-            playlistOverrides.clearCover(playlistId)
-        } else if (coverUri != null) {
-            playlistOverrides.saveCoverFromUri(playlistId, coverUri)
-        }
-
-        val remoteResult = runCatching {
-            api.updateLibraryPlaylist(playlistId, trimmedName, trimmedDesc)
+        var coverSaved = false
+        applyPlaylistChange(localOnly, { api.updateLibraryPlaylist(playlistId, trimmedName, trimmedDesc) }) {
+            if (localOnly) playlistOverrides.saveMetadataOverride(playlistId, trimmedName, trimmedDesc)
+            else playlistOverrides.clearMetadataOverride(playlistId)
+            if (!localOnly) invalidatePlaylistCaches(playlistId)
+            if (clearCover) {
+                playlistOverrides.clearCover(playlistId)
+            } else if (coverUri != null) {
+                coverSaved = playlistOverrides.saveCoverFromUri(playlistId, coverUri) != null
+            }
         }
         val coverNote = when {
-            coverUri != null -> " Custom cover saved on this device."
+            coverSaved -> " Custom cover saved on this device."
+            coverUri != null -> " Could not save the selected cover."
             clearCover -> " Cover reset."
             else -> ""
         }
-        val result = if (remoteResult.isSuccess) {
-            playlistOverrides.clearMetadataOverride(playlistId)
-            PlaylistEditResult(true, "Playlist updated.$coverNote".trim())
-        } else {
-            playlistOverrides.saveMetadataOverride(playlistId, trimmedName, trimmedDesc)
-            PlaylistEditResult(
-                false,
-                "Saved locally in Sonora (Apple's web API restricted editing this playlist).$coverNote".trim(),
-            )
-        }
-        invalidatePlaylistCaches(playlistId)
-        return result
+        val message = if (localOnly) "Saved locally in Sonora." else "Playlist updated."
+        return PlaylistEditResult(!localOnly, message + coverNote)
     }
 
-    suspend fun deleteLibraryPlaylist(playlistId: String): PlaylistDeleteResult {
-        val remote = runCatching { api.deleteLibraryPlaylist(playlistId) }
-        val result = if (remote.isSuccess) {
-            playlistOverrides.removePlaylistData(playlistId)
-            PlaylistDeleteResult(true, "Playlist deleted from Apple Music.")
-        } else {
-            playlistOverrides.hidePlaylist(playlistId)
-            PlaylistDeleteResult(
-                false,
-                "Hidden in Sonora (Apple's web API blocks deleting playlists from iCloud; delete permanently in the Apple Music app).",
-            )
+    suspend fun deleteLibraryPlaylist(playlistId: String, localOnly: Boolean = false): PlaylistDeleteResult {
+        applyPlaylistChange(localOnly, { api.deleteLibraryPlaylist(playlistId) }) {
+            if (localOnly) playlistOverrides.hidePlaylist(playlistId)
+            else playlistOverrides.removePlaylistData(playlistId)
+            prefs.unpinPlaylist(playlistId)
+            if (!localOnly) invalidatePlaylistCaches(playlistId)
         }
-        prefs.unpinPlaylist(playlistId)
-        invalidatePlaylistCaches(playlistId)
-        return result
+        val message = if (localOnly) "Hidden in Sonora." else "Playlist deleted from Apple Music."
+        return PlaylistDeleteResult(!localOnly, message)
     }
 
     suspend fun removeTrackFromLibraryPlaylist(playlistId: String, track: Track): Boolean {
@@ -774,21 +762,13 @@ class MusicRepository(
 
     /** Finds the first library playlist containing [track] (checking cached playlists first). */
     suspend fun findTrackInLibraryPlaylists(track: Track): Playlist? {
-        if (sessionStore.current == null) return null
-        val targetKey = track.stableKey
-        val library = peekLibrary() ?: runCatching { loadLibrary(force = false) }.getOrNull() ?: return null
-        // Check already-cached playlists first for instant response.
-        for (playlist in library.playlists) {
-            val cached = peekPlaylist(playlist.id, library = true) ?: continue
-            if (cached.tracks.any { it.stableKey == targetKey }) return playlist
-        }
-        // Then inspect uncached playlists (bounded so it stays snappy).
-        for (playlist in library.playlists.take(15)) {
-            if (peekPlaylist(playlist.id, library = true) != null) continue
-            val loaded = runCatching { loadPlaylist(playlist.id, library = true, force = false) }.getOrNull() ?: continue
-            if (loaded.tracks.any { it.stableKey == targetKey }) return playlist
-        }
-        return null
+        check(sessionStore.current != null) { "Sign in to search playlists." }
+        val library = peekLibrary() ?: loadLibrary()
+        return findContainingPlaylist(
+            track, library.playlists,
+            cached = { peekPlaylist(it.id, library = true)?.tracks },
+            load = { loadPlaylist(it.id, library = true).tracks },
+        )
     }
 
     private fun invalidatePlaylistCaches(playlistId: String) {
@@ -839,7 +819,7 @@ class MusicRepository(
             storefront = storefront,
             isLibrary = library,
         )
-        val mappedTracks = tracks.mapNotNull { it.toTrack(storefront) }
+        val mappedTracks = tracks.mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) }
         val detail = ReleaseDetail(
             id = id,
             title = album.title,
@@ -995,7 +975,7 @@ fun isApplePlaceholderText(value: String?): Boolean {
 fun String?.takeIfMeaningful(): String? =
     this?.trim()?.takeIf { it.isNotBlank() && !isApplePlaceholderText(it) }
 
-fun AppleResource.toTrack(storefront: String, addedOrder: Int = -1): Track? {
+fun AppleResource.toTrack(storefront: String, addedOrder: Int = -1, libraryScope: Int? = null): Track? {
     val attr = attributes
     val catalogRes = relationships.catalog.data.firstOrNull()
     val catalogAttr = catalogRes?.attributes
@@ -1045,6 +1025,7 @@ fun AppleResource.toTrack(storefront: String, addedOrder: Int = -1): Track? {
         appleMusicUrl = attr.url.takeIf { it.isNotBlank() } ?: catalogAttr?.url?.takeIf { it.isNotBlank() },
         isLibrary = isLibrary,
         libraryId = id.takeIf { isLibrary },
+        libraryScope = libraryScope.takeIf { isLibrary },
         catalogId = catalogId,
         dateAdded = attr.dateAdded.ifBlank { attr.lastModifiedDate },
         addedOrder = addedOrder,

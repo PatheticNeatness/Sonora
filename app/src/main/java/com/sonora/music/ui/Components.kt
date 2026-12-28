@@ -104,6 +104,7 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
+import com.sonora.music.core.downloadFor
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
@@ -164,56 +165,77 @@ fun computeDownloadState(
     track: Track,
     offline: List<OfflineTrack>,
     active: Map<String, DownloadProgress>,
-): TrackDownloadState {
-    val key = track.stableKey
-    offline.firstOrNull { it.track.stableKey == key }?.let {
-        return it.downloadState
-    }
-    return when (active[key]?.status) {
-        DownloadStatus.QUEUED -> TrackDownloadState.QUEUED
-        DownloadStatus.RUNNING -> TrackDownloadState.DOWNLOADING
-        DownloadStatus.FAILED -> TrackDownloadState.FAILED
-        null -> TrackDownloadState.NONE
-    }
-}
+): TrackDownloadState = downloadState(track, offline.firstOrNull { it.track.matches(track) }, active)
 
 fun computeDownloadState(
     track: Track,
     offlineByKey: Map<String, OfflineTrack>,
     active: Map<String, DownloadProgress>,
+): TrackDownloadState = downloadState(track, offlineByKey.downloadFor(track), active)
+
+internal fun Map<String, DownloadProgress>.progressFor(track: Track): DownloadProgress? =
+    get(track.stableKey)?.takeIf { it.track.matches(track) } ?: values.firstOrNull { it.track.matches(track) }
+
+private fun downloadState(
+    track: Track,
+    saved: OfflineTrack?,
+    active: Map<String, DownloadProgress>,
 ): TrackDownloadState {
-    val key = track.stableKey
-    offlineByKey[key]?.let {
-        return it.downloadState
-    }
-    return when (active[key]?.status) {
+    if (saved?.kind == OfflineKind.FULL) return saved.downloadState
+    return when (active.progressFor(track)?.status) {
         DownloadStatus.QUEUED -> TrackDownloadState.QUEUED
         DownloadStatus.RUNNING -> TrackDownloadState.DOWNLOADING
-        DownloadStatus.FAILED -> TrackDownloadState.FAILED
-        null -> TrackDownloadState.NONE
+        DownloadStatus.FAILED -> saved?.downloadState ?: TrackDownloadState.FAILED
+        null -> saved?.downloadState ?: TrackDownloadState.NONE
     }
+}
+
+internal data class CollectionDownloads(val total: Int, val saved: Int, val full: Int, val inProgress: Int) {
+    val allFull get() = total > 0 && full == total
+}
+
+internal fun collectionDownloads(
+    tracks: List<Track>,
+    offline: Map<String, OfflineTrack>,
+    active: Map<String, DownloadProgress>,
+): CollectionDownloads {
+    var saved = 0
+    var full = 0
+    var pending = 0
+    val activeByLibrary = active.values.associateBy { it.track.libraryId }
+    for (track in tracks) {
+        val entry = offline.downloadFor(track)
+        if (entry != null) saved++
+        if (entry?.kind == OfflineKind.FULL) {
+            full++
+            continue
+        }
+        val progress = active[track.stableKey] ?: track.libraryId?.let { activeByLibrary[it] }
+        if (progress != null && progress.track.matches(track) && progress.status != DownloadStatus.FAILED) pending++
+    }
+    return CollectionDownloads(tracks.size, saved, full, pending)
 }
 
 fun computeDownloadProgress(
     track: Track,
     active: Map<String, DownloadProgress>,
-): Float? = active[track.stableKey]
+): Float? = active.progressFor(track)
     ?.takeIf { it.status == DownloadStatus.RUNNING }
     ?.progress
 
 fun computeDownloadQualityTag(
     track: Track,
     offline: List<OfflineTrack>,
-): String? = formatOfflineQualityTag(offline.firstOrNull { it.track.stableKey == track.stableKey })
+): String? = formatOfflineQualityTag(offline.firstOrNull { it.track.matches(track) })
 
 fun computeDownloadQualityTag(
     track: Track,
     offlineByKey: Map<String, OfflineTrack>,
-): String? = formatOfflineQualityTag(offlineByKey[track.stableKey])
+): String? = formatOfflineQualityTag(offlineByKey.downloadFor(track))
 
 /** Returns a copy of [track] whose artwork URL points at the cached/custom offline cover when available. */
 fun offlineDisplayTrack(track: Track, offlineByKey: Map<String, OfflineTrack>): Track {
-    val artwork = offlineByKey[track.stableKey]?.displayArtworkUrl
+    val artwork = offlineByKey.downloadFor(track)?.displayArtworkUrl
     return if (!artwork.isNullOrBlank() && artwork != track.artworkUrl) {
         track.copy(artworkUrl = artwork)
     } else {
@@ -222,7 +244,7 @@ fun offlineDisplayTrack(track: Track, offlineByKey: Map<String, OfflineTrack>): 
 }
 
 fun offlineDisplayTrack(track: Track, offline: List<OfflineTrack>): Track {
-    val entry = offline.firstOrNull { it.track.stableKey == track.stableKey } ?: return track
+    val entry = offline.firstOrNull { it.track.matches(track) } ?: return track
     val artwork = entry.displayArtworkUrl
     return if (!artwork.isNullOrBlank() && artwork != track.artworkUrl) {
         track.copy(artworkUrl = artwork)

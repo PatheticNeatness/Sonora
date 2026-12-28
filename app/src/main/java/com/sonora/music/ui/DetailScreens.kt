@@ -1,5 +1,6 @@
 package com.sonora.music.ui
 
+import com.sonora.music.core.downloadIndex
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -260,7 +261,7 @@ private fun ReleaseScreen(
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
     val offline by downloads.downloads.collectAsStateWithLifecycle()
-    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
+    val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
     val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
 
@@ -294,21 +295,11 @@ private fun ReleaseScreen(
     }
     val uniqueTracks = remember(sortedTracks) { sortedTracks.distinctBy { it.stableKey } }
     val downloadCounts = remember(uniqueTracks, offlineByKey, active) {
-        var dl = 0
-        var prog = 0
-        for (t in uniqueTracks) {
-            when (computeDownloadState(t, offlineByKey, active)) {
-                TrackDownloadState.OFFLINE_FULL, TrackDownloadState.OFFLINE_PREVIEW,
-                TrackDownloadState.NEEDS_CONNECTION -> dl++
-                TrackDownloadState.QUEUED, TrackDownloadState.DOWNLOADING -> prog++
-                else -> Unit
-            }
-        }
-        dl to prog
+        collectionDownloads(uniqueTracks, offlineByKey, active)
     }
-    val downloadedCount = downloadCounts.first
-    val inProgressCount = downloadCounts.second
-    val allDownloaded = uniqueTracks.isNotEmpty() && downloadedCount >= uniqueTracks.size
+    val downloadedCount = downloadCounts.saved
+    val inProgressCount = downloadCounts.inProgress
+    val allDownloaded = downloadCounts.allFull
 
     val quickCoverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val pl = editablePlaylist ?: return@rememberLauncherForActivityResult
@@ -371,14 +362,12 @@ private fun ReleaseScreen(
         runUiCatching { load(force) }
             .onSuccess { detail = it; syncError = null; error = null }
             .onFailure { failure ->
-                if (!isSilentNetworkFailure(context, failure)) {
-                    if (detail == null) {
-                        error = friendlyLoadMessage(failure, "Could not load this release.", strings)
-                    } else {
-                        syncError = null
-                        error = null
-                        showTransientLoadFailure(context, failure, "Could not load this release.", strings)
-                    }
+                if (detail == null) {
+                    error = friendlyLoadMessage(failure, "Could not load this release.", strings)
+                } else {
+                    syncError = null
+                    error = null
+                    showTransientLoadFailure(context, failure, "Could not load this release.", strings)
                 }
             }
         loading = false
@@ -437,7 +426,8 @@ private fun ReleaseScreen(
             hasCustomCover = hasCustomCover,
             confirmLabel = strings.save,
             onDismiss = { showEditDialog = false },
-            onSubmit = { name, desc, pickedCover, clearCover ->
+            allowLocalEdit = true,
+            onSubmit = { name, desc, pickedCover, clearCover, localOnly ->
                 showEditDialog = false
                 scope.launch {
                     runUiCatching {
@@ -447,11 +437,13 @@ private fun ReleaseScreen(
                             description = desc,
                             coverUri = pickedCover,
                             clearCover = clearCover,
+                            localOnly = localOnly,
                         )
                     }.onSuccess { res ->
                         actionNotice = res.message
                         onPlaylistMutated()
-                        refreshTick++
+                        if (localOnly) detail = repo.peekPlaylist(editablePlaylist.id, library = true) ?: detail
+                        else refreshTick++
                     }.onFailure { err ->
                         actionNotice = err.message ?: strings.somethingWentWrong
                     }
@@ -461,31 +453,20 @@ private fun ReleaseScreen(
     }
 
     if (showDeleteConfirm && editablePlaylist != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text(strings.removePlaylistConfirmTitle(detail?.title ?: editablePlaylist.title)) },
-            text = {
-                Text(strings.removePlaylistConfirmMessage)
-            },
-            confirmButton = {
-                Button(onClick = {
-                    showDeleteConfirm = false
-                    scope.launch {
-                        runUiCatching { repo.deleteLibraryPlaylist(editablePlaylist.id) }
-                            .onSuccess {
-                                onPlaylistMutated()
-                                onBack()
-                            }
-                            .onFailure { err ->
-                                actionNotice = err.message ?: strings.somethingWentWrong
-                            }
+        DeletePlaylistDialog(
+            title = detail?.title ?: editablePlaylist.title,
+            onDismiss = { showDeleteConfirm = false },
+        ) { localOnly ->
+            showDeleteConfirm = false
+            scope.launch {
+                runUiCatching { repo.deleteLibraryPlaylist(editablePlaylist.id, localOnly) }
+                    .onSuccess {
+                        onPlaylistMutated()
+                        onBack()
                     }
-                }) { Text(strings.delete) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text(strings.cancel) }
-            },
-        )
+                    .onFailure { err -> actionNotice = err.message ?: strings.somethingWentWrong }
+            }
+        }
     }
 
     if (showRemoveDownloadsConfirm && detail != null) {
@@ -788,7 +769,7 @@ private fun ReleaseScreen(
                                 detail = release,
                                 canPlay = displayedTracks.isNotEmpty(),
                                 totalUniqueTracks = uniqueTracks.size,
-                                downloadedCount = downloadedCount,
+                                downloadedCount = downloadCounts.full,
                                 inProgressCount = inProgressCount,
                                 canEditCover = editablePlaylist != null,
                                 onEditCover = {
@@ -975,7 +956,7 @@ private fun ReleaseScreen(
                                                     text = strings.removeDownload,
                                                     onClick = {
                                                         trackMenuOpen = false
-                                                        downloads.remove(track.stableKey)
+                                                        downloads.remove(track)
                                                         actionNotice = "${strings.removeDownload}: \"${track.title}\""
                                                     },
                                                 )
@@ -1207,7 +1188,7 @@ fun handleTrackDownload(
     when (state) {
         TrackDownloadState.NONE -> downloads.enqueue(track)
         TrackDownloadState.FAILED -> {
-            val reason = active[track.stableKey]?.message?.trim().orEmpty()
+            val reason = active.progressFor(track)?.message?.trim().orEmpty()
             downloads.retry(track)
             onFeedback?.invoke(strings.retryingDownloadToast(reason))
         }
@@ -1249,7 +1230,7 @@ fun ChartsScreen(
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     val listState = rememberLazyListState()
     val offline by downloads.downloads.collectAsStateWithLifecycle()
-    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
+    val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
     val activeTrackState by remember(playback) {
         playback.state
@@ -1279,14 +1260,12 @@ fun ChartsScreen(
         runUiCatching { repo.loadCharts(type, force = force) }
             .onSuccess { data = it; syncError = null; error = null }
             .onFailure { failure ->
-                if (!isSilentNetworkFailure(context, failure)) {
-                    if (data == null) {
-                        error = friendlyLoadMessage(failure, "Could not load charts.", strings)
-                    } else {
-                        syncError = null
-                        error = null
-                        showTransientLoadFailure(context, failure, "Could not load charts.", strings)
-                    }
+                if (data == null) {
+                    error = friendlyLoadMessage(failure, "Could not load charts.", strings)
+                } else {
+                    syncError = null
+                    error = null
+                    showTransientLoadFailure(context, failure, "Could not load charts.", strings)
                 }
             }
         loading = false
@@ -1364,7 +1343,7 @@ fun ChartsScreen(
                                     downloadProgress = computeDownloadProgress(track, active),
                                     downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active, strings) },
-                                    onRemoveDownload = { downloads.remove(track.stableKey) },
+                                    onRemoveDownload = { downloads.remove(track) },
                                     onArtworkLookup = { artworkLookupTrack = track },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
@@ -1471,7 +1450,7 @@ fun ArtistScreen(
     val context = LocalContext.current
     val strings = LocalStrings.current
     val offline by downloads.downloads.collectAsStateWithLifecycle()
-    val offlineByKey = remember(offline) { offline.associateBy { it.track.stableKey } }
+    val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
     val activeTrackState by remember(playback) {
         playback.state
@@ -1491,13 +1470,11 @@ fun ArtistScreen(
         runUiCatching { repo.loadArtist(artistId) }
             .onSuccess { detail = it; error = null }
             .onFailure { failure ->
-                if (!isSilentNetworkFailure(context, failure)) {
-                    if (detail == null) {
-                        error = friendlyLoadMessage(failure, "Could not load this artist.", strings)
-                    } else {
-                        error = null
-                        showTransientLoadFailure(context, failure, "Could not load this artist.", strings)
-                    }
+                if (detail == null) {
+                    error = friendlyLoadMessage(failure, "Could not load this artist.", strings)
+                } else {
+                    error = null
+                    showTransientLoadFailure(context, failure, "Could not load this artist.", strings)
                 }
             }
         loading = false
@@ -1587,7 +1564,7 @@ fun ArtistScreen(
                                     downloadProgress = computeDownloadProgress(track, active),
                                     downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                                     onDownload = { handleTrackDownload(track, downloads, offline, active, strings) },
-                                    onRemoveDownload = { downloads.remove(track.stableKey) },
+                                    onRemoveDownload = { downloads.remove(track) },
                                     onArtworkLookup = { artworkLookupTrack = track },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )

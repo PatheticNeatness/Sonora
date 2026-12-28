@@ -47,7 +47,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
-import kotlin.random.Random
 
 sealed interface PlaybackOrigin {
     data object None : PlaybackOrigin
@@ -78,17 +77,49 @@ data class PlaybackUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffle: Boolean = false,
+    val shuffleOrder: List<Int> = emptyList(),
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val error: String? = null,
     val licenseConnectionError: Boolean = false,
     val notice: String? = null,
 ) {
-    val hasNext: Boolean
-        get() = queue.isNotEmpty() && (shuffle && queue.size > 1 || index in 0 until queue.lastIndex || repeatMode == Player.REPEAT_MODE_ALL)
+    private val cursor: Int get() = if (shuffle) shuffleOrder.indexOf(index) else index
 
-    val hasPrevious: Boolean
-        get() = queue.isNotEmpty() && (index > 0 || repeatMode == Player.REPEAT_MODE_ALL)
+    private fun adjacent(step: Int): Int? {
+        val position = cursor
+        if (position !in queue.indices) return null
+        val target = position + step
+        val next = when {
+            target in queue.indices -> target
+            repeatMode == Player.REPEAT_MODE_ALL -> Math.floorMod(target, queue.size)
+            else -> return null
+        }
+        return if (shuffle) shuffleOrder[next] else next
+    }
+
+    val nextIndex: Int? get() = adjacent(1)
+    val previousIndex: Int? get() = adjacent(-1)
+    val hasNext: Boolean get() = nextIndex != null
+    val hasPrevious: Boolean get() = canGoBack(positionMs)
+
+    fun canGoBack(position: Long) = previousIndex != null || (nowPlaying != null && position > 3_000L)
+
+    fun upcoming(limit: Int): List<Int> {
+        val start = cursor + 1
+        if (start !in queue.indices) return emptyList()
+        return (start until minOf(start + limit, queue.size)).map { if (shuffle) shuffleOrder[it] else it }
+    }
+
+    fun withShuffle(enabled: Boolean): PlaybackUiState {
+        val order = if (enabled && index in queue.indices) {
+            listOf(index) + queue.indices.filter { it != index }.shuffled()
+        } else emptyList()
+        return copy(shuffle = enabled, shuffleOrder = order)
+    }
 }
+
+internal fun savedPreview(entry: OfflineTrack?, file: (OfflineTrack) -> java.io.File?): java.io.File? =
+    entry?.takeIf { it.kind == OfflineKind.PREVIEW }?.let(file)?.takeIf { it.isFile && it.length() > 0L }
 
 /** Only an online license request may need to look up a library track in the catalog. */
 internal suspend fun OfflineTrack.playbackLicenseId(
@@ -206,7 +237,7 @@ class PlaybackCoordinator(
                 val canFallback = loadedFullOnlineKey != null &&
                     loadedFullOnlineKey == now.track.stableKey &&
                     !now.isPreview &&
-                    !now.track.previewUrl.isNullOrBlank()
+                    (previewFile(now.track) != null || !now.track.previewUrl.isNullOrBlank())
                 if (canFallback) {
                     loadedFullOnlineKey = null
                     loadedFullOnlineLossless = false
@@ -297,6 +328,7 @@ class PlaybackCoordinator(
         val index = startIndex.coerceIn(0, tracks.lastIndex)
         _state.update {
             it.copy(queue = tracks, index = index, origin = origin, error = null, notice = null, positionMs = 0L)
+                .withShuffle(it.shuffle)
         }
         loadIndex(index)
     }
@@ -344,20 +376,7 @@ class PlaybackCoordinator(
     }
 
     fun next() {
-        val current = _state.value
-        if (current.queue.isEmpty()) return
-        val nextIndex = if (current.shuffle && current.queue.size > 1) {
-            var candidate = current.index
-            while (candidate == current.index) candidate = Random.nextInt(current.queue.size)
-            candidate
-        } else if (current.index < current.queue.lastIndex) {
-            current.index + 1
-        } else if (current.repeatMode == Player.REPEAT_MODE_ALL) {
-            0
-        } else {
-            return
-        }
-        loadIndex(nextIndex)
+        _state.value.nextIndex?.let(::loadIndex)
     }
 
     fun previous() {
@@ -367,13 +386,7 @@ class PlaybackCoordinator(
             seekTo(0L)
             return
         }
-        if (current.queue.isEmpty()) return
-        val prevIndex = when {
-            current.index > 0 -> current.index - 1
-            current.repeatMode == Player.REPEAT_MODE_ALL -> current.queue.lastIndex
-            else -> return
-        }
-        loadIndex(prevIndex)
+        current.previousIndex?.let(::loadIndex)
     }
 
     fun seekTo(positionMs: Long) {
@@ -405,7 +418,7 @@ class PlaybackCoordinator(
     }
 
     fun toggleShuffle() {
-        _state.update { it.copy(shuffle = !it.shuffle) }
+        _state.update { it.withShuffle(!it.shuffle) }
     }
 
     fun cycleRepeat() {
@@ -492,7 +505,7 @@ class PlaybackCoordinator(
         val snapshot = _state.value
         if (index !in snapshot.queue.indices) return
         val track = snapshot.queue[index]
-        if (downloads.readyFor(track.stableKey)?.requiresOnlineLicense == true && !isNetworkAvailable()) {
+        if (downloads.readyFor(track)?.requiresOnlineLicense == true && !isNetworkAvailable()) {
             showLicenseConnectionError(track)
             return
         }
@@ -565,7 +578,7 @@ class PlaybackCoordinator(
             throw cancel
         } catch (error: Throwable) {
             if (myGeneration == generation) {
-                if (!track.previewUrl.isNullOrBlank()) {
+                if (previewFile(track) != null || !track.previewUrl.isNullOrBlank()) {
                     fallbackToPreview(track, detail)
                 } else {
                     _state.update {
@@ -614,7 +627,7 @@ class PlaybackCoordinator(
                     isOffline = resolved.isOffline,
                     quality = resolved.quality,
                 ),
-                notice = "Lossless stream failed ($detail) — playing ${resolved.quality?.shortTag() ?: "AAC 256 kbps"}",
+                notice = resolved.notice ?: "Lossless stream failed ($detail) — playing ${resolved.quality?.shortTag() ?: resolved.sourceLabel}",
             )
         }
     }
@@ -679,12 +692,19 @@ class PlaybackCoordinator(
         }
     }
 
+    private fun previewFile(track: Track) = savedPreview(downloads.readyFor(track), downloads::offlineFile)
+
     private suspend fun fallbackToPreview(track: Track, detail: String) {
-        val previewUrl = track.previewUrl ?: return
+        val local = previewFile(track)
+        val uri = local?.let(Uri::fromFile) ?: track.previewUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+        if (uri == null) {
+            _state.update { it.copy(isPlaying = false, isBuffering = false, isLoading = false, error = detail) }
+            return
+        }
         val myGeneration = ++generation
         stopProgressiveJob()
         _state.update { it.copy(isLoading = true, isBuffering = true, loadingProgress = null, error = null) }
-        val item = buildMediaItem(track, Uri.parse(previewUrl))
+        val item = buildMediaItem(track, uri)
         val c = try {
             awaitController()
         } catch (error: Throwable) {
@@ -709,7 +729,10 @@ class PlaybackCoordinator(
         _state.update {
             it.copy(
                 isLoading = false,
-                nowPlaying = NowPlaying(offlineAwareTrack(track), "Preview clip", isPreview = true),
+                nowPlaying = NowPlaying(
+                    offlineAwareTrack(track), if (local != null) "Offline preview" else "Preview clip",
+                    isPreview = true, isOffline = local != null,
+                ),
                 notice = "Full playback failed ($detail) — playing preview clip",
             )
         }
@@ -736,17 +759,9 @@ class PlaybackCoordinator(
             }
             return
         }
-        if (current.shuffle && current.queue.size > 1) {
-            next()
-            return
-        }
-        if (current.index < current.queue.lastIndex) {
-            loadIndex(current.index + 1)
-        } else if (current.repeatMode == Player.REPEAT_MODE_ALL) {
-            loadIndex(0)
-        } else {
-            _state.update { it.copy(isPlaying = false) }
-        }
+        val next = current.nextIndex
+        if (next != null) loadIndex(next)
+        else _state.update { it.copy(isPlaying = false) }
     }
 
     private data class Resolved(
@@ -765,7 +780,7 @@ class PlaybackCoordinator(
         qualityOverride: AudioQuality? = null,
     ): Resolved {
         var savedPreviewFile: java.io.File? = null
-        val offline = if (ignoreOffline) null else downloads.readyFor(track.stableKey)
+        val offline = downloads.readyFor(track)?.takeUnless { ignoreOffline && it.kind == OfflineKind.FULL }
         if (offline != null) {
             downloads.ensureOfflinePlaylist(offline)
             val file = downloads.offlineFile(offline)
@@ -1086,7 +1101,7 @@ class PlaybackCoordinator(
     private fun isNetworkAvailable(): Boolean = NetworkState.isOnline(appContext)
 
     private fun offlineAwareTrack(track: Track): Track {
-        val artwork = downloads.readyFor(track.stableKey)?.displayArtworkUrl
+        val artwork = downloads.readyFor(track)?.displayArtworkUrl
         return if (!artwork.isNullOrBlank() && artwork != track.artworkUrl) {
             track.copy(artworkUrl = artwork)
         } else {
