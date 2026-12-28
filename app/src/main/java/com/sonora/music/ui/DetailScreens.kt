@@ -275,12 +275,7 @@ private fun ReleaseScreen(
     val active by downloads.active.collectAsStateWithLifecycle()
     val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
 
-    val playlistSortOptions = remember {
-        SongSortOption.entries.filterNot {
-            it == SongSortOption.DURATION_ASC || it == SongSortOption.DURATION_DESC
-        }
-    }
-    val sortOption = settings.playlistTrackSort.takeIf { it in playlistSortOptions } ?: SongSortOption.DEFAULT
+    val sortOption = settings.playlistTrackSort.takeIf { it in SongSortOption.entries } ?: SongSortOption.DEFAULT
     var playlistSearchQuery by remember(loadKey) { mutableStateOf("") }
     var playlistSearchRevealed by remember(loadKey) { mutableStateOf(false) }
     val searchRevealThresholdPx = with(LocalDensity.current) { 44.dp.toPx() }
@@ -652,7 +647,7 @@ private fun ReleaseScreen(
                                 Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = strings.sortBy)
                             }
                             DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                                playlistSortOptions.forEach { option ->
+                                SongSortOption.entries.forEach { option ->
                                     val activeSort = sortOption == option
                                     DropdownMenuItem(
                                         text = {

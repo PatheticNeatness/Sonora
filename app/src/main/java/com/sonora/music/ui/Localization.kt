@@ -279,7 +279,6 @@ class SonoraStrings(
     val sortTitle: String,
     val sortArtist: String,
     val sortAlbum: String,
-    val sortDuration: String,
 
     // Audio quality labels
     val qualityStandardLabel: String,
@@ -588,18 +587,6 @@ class SonoraStrings(
         }
         SongSortOption.ARTIST_ASC -> "$sortArtist (A–Z)"
         SongSortOption.ALBUM_ASC -> "$sortAlbum (A–Z)"
-        SongSortOption.DURATION_ASC -> when (languageCode) {
-            "ru" -> "Сначала короткие"
-            "fr" -> "Plus courts d'abord"
-            "ko" -> "짧은 곡부터"
-            else -> "Shortest First"
-        }
-        SongSortOption.DURATION_DESC -> when (languageCode) {
-            "ru" -> "Сначала длинные"
-            "fr" -> "Plus longs d'abord"
-            "ko" -> "긴 곡부터"
-            else -> "Longest First"
-        }
     }
 
     fun playlistSortLabel(option: PlaylistSortOption): String = when (option) {
@@ -1558,7 +1545,6 @@ val EnglishStrings = SonoraStrings(
     sortTitle = "Title",
     sortArtist = "Artist",
     sortAlbum = "Album",
-    sortDuration = "Duration",
 
     qualityStandardLabel = "Standard",
     qualityStandardDetail = "AAC · 128 kbps · balanced data & quality",
@@ -1825,7 +1811,6 @@ val RussianStrings = SonoraStrings(
     sortTitle = "По названию",
     sortArtist = "По исполнителю",
     sortAlbum = "По альбому",
-    sortDuration = "По длительности",
 
     qualityStandardLabel = "Стандартное",
     qualityStandardDetail = "AAC · 128 кбит/с · баланс трафика и качества",
@@ -2092,7 +2077,6 @@ val FrenchStrings = SonoraStrings(
     sortTitle = "Titre",
     sortArtist = "Artiste",
     sortAlbum = "Album",
-    sortDuration = "Durée",
 
     qualityStandardLabel = "Standard",
     qualityStandardDetail = "AAC · 128 kbps · équilibre données et qualité",
@@ -2359,7 +2343,6 @@ val KoreanStrings = SonoraStrings(
     sortTitle = "제목순",
     sortArtist = "아티스트순",
     sortAlbum = "앨범순",
-    sortDuration = "재생 시간순",
 
     qualityStandardLabel = "표준",
     qualityStandardDetail = "AAC · 128 kbps · 데이터와 음질의 균형",

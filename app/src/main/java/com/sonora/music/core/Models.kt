@@ -107,8 +107,6 @@ enum class SongSortOption(val label: String) {
     TITLE_DESC("Title (Z–A)"),
     ARTIST_ASC("Artist (A–Z)"),
     ALBUM_ASC("Album (A–Z)"),
-    DURATION_ASC("Shortest First"),
-    DURATION_DESC("Longest First"),
 }
 
 enum class PlaylistSortOption(val label: String) {
@@ -165,8 +163,6 @@ fun List<Track>.sortedByOption(option: SongSortOption): List<Track> = when (opti
     SongSortOption.TITLE_DESC -> sortedByDescending { it.title.lowercase() }
     SongSortOption.ARTIST_ASC -> sortedWith(compareBy<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
     SongSortOption.ALBUM_ASC -> sortedWith(compareBy<Track> { it.album.lowercase() }.thenBy { it.trackNumber }.thenBy { it.title.lowercase() })
-    SongSortOption.DURATION_ASC -> sortedBy { if (it.durationMs > 0L) it.durationMs else Long.MAX_VALUE }
-    SongSortOption.DURATION_DESC -> sortedByDescending { it.durationMs }
 }
 
 fun List<Playlist>.sortedByOption(option: PlaylistSortOption): List<Playlist> = when (option) {

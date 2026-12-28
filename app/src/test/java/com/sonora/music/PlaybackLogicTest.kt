@@ -549,8 +549,6 @@ class PlaybackLogicTest {
         assertEquals(listOf("1", "3", "2"), tracks.sortedByOption(SongSortOption.TITLE_DESC).map { it.id })
         assertEquals(listOf("3", "1", "2"), tracks.sortedByOption(SongSortOption.ARTIST_ASC).map { it.id })
         assertEquals(listOf("2", "1", "3"), tracks.sortedByOption(SongSortOption.ALBUM_ASC).map { it.id })
-        assertEquals(listOf("2", "3", "1"), tracks.sortedByOption(SongSortOption.DURATION_ASC).map { it.id })
-        assertEquals(listOf("1", "3", "2"), tracks.sortedByOption(SongSortOption.DURATION_DESC).map { it.id })
 
         val playlists = listOf(
             Playlist(id = "a", title = "Workout", trackCount = 10),
