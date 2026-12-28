@@ -341,6 +341,14 @@ class SonoraStrings(
 
     fun checkOfflineLicensesWithCount(count: Int): String = "$checkOfflineLicenses ($count)"
 
+    val removeFromPlaylistFailed: String
+        get() = when (languageCode) {
+            "ru" -> "Не удалось убрать трек из плейлиста."
+            "fr" -> "Impossible de retirer le titre de la playlist."
+            "ko" -> "플레이리스트에서 곡을 제거하지 못했습니다."
+            else -> "Could not remove the song from the playlist."
+        }
+
     val licenseCheckAlreadyRunning: String
         get() = when (languageCode) {
             "ru" -> "Проверка лицензий уже выполняется. Дождитесь окончания."

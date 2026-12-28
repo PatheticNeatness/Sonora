@@ -140,6 +140,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private fun Track.matchesRemovedEntry(removed: Track): Boolean {
+    val libraryId = removed.libraryId?.takeIf { it.isNotBlank() }
+    if (libraryId != null) return this.libraryId == libraryId
+    val catalogId = removed.playableCatalogId?.takeIf { it.isNotBlank() }
+    if (catalogId != null) return playableCatalogId == catalogId
+    return id == removed.id
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistDetailScreen(
@@ -1019,12 +1027,26 @@ private fun ReleaseScreen(
                                                         scope.launch {
                                                             runUiCatching { repo.removeTrackFromLibraryPlaylist(editablePlaylist.id, track) }
                                                                 .onSuccess {
-                                                                    actionNotice = "${strings.removeFromPlaylist}: \"${track.title}\""
+                                                                    val notice = "${strings.removeFromPlaylist}: \"${track.title}\""
+                                                                    actionNotice = notice
+                                                                    Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
+                                                                    val current = detail
+                                                                    if (current != null) {
+                                                                        val remaining = current.tracks.filterNot { it.matchesRemovedEntry(track) }
+                                                                        if (remaining.size != current.tracks.size) {
+                                                                            detail = current.copy(
+                                                                                tracks = remaining,
+                                                                                trackCount = (current.trackCount - (current.tracks.size - remaining.size))
+                                                                                    .coerceAtLeast(remaining.size),
+                                                                            )
+                                                                        }
+                                                                    }
                                                                     onPlaylistMutated()
-                                                                    refreshTick++
                                                                 }
                                                                 .onFailure { err ->
-                                                                    actionNotice = err.message ?: strings.somethingWentWrong
+                                                                    val message = friendlyLoadMessage(err, strings.removeFromPlaylistFailed, strings)
+                                                                    actionNotice = message
+                                                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                                                                 }
                                                         }
                                                     },

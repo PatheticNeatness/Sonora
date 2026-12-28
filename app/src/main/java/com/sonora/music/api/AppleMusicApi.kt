@@ -4,6 +4,7 @@ import android.util.Log
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.SongCreditContributor
+import com.sonora.music.data.remainingPlaylistTrackRefs
 import com.sonora.music.core.SongCreditGroup
 import com.sonora.music.core.Track
 import kotlinx.coroutines.Dispatchers
@@ -738,15 +739,25 @@ class AppleMusicApi(
     }
 
     suspend fun removeTrackFromLibraryPlaylist(playlistId: String, track: Track) {
-        val param = when {
-            !track.libraryId.isNullOrBlank() -> "ids[library-songs]" to track.libraryId
-            !track.playableCatalogId.isNullOrBlank() -> "ids[songs]" to track.playableCatalogId!!
-            else -> "ids[library-songs]" to track.id
+        // Replace the ordered track list with the same resources minus the chosen song.
+        // This is what the Apple Music web player uses for both removal and reordering;
+        // DELETE on the tracks relationship can accept a catalog id and silently do nothing.
+        val resources = libraryPlaylist(playlistId).second
+        val remaining = remainingPlaylistTrackRefs(resources, track)
+            ?: throw AppleApiException(404, "This song is no longer in the playlist.")
+        val refs = buildJsonArray {
+            remaining.forEach { (id, type) ->
+                add(buildJsonObject {
+                    put("id", id)
+                    put("type", type)
+                })
+            }
         }
+        val payload = buildJsonObject { put("data", refs) }.toString()
         request(
-            method = "DELETE",
+            method = "PUT",
             path = "/v1/me/library/playlists/$playlistId/tracks",
-            params = listOf(param),
+            jsonBody = payload,
             requiresSession = true,
         )
     }
@@ -831,6 +842,7 @@ class AppleMusicApi(
                 "GET" -> requestBuilder.get()
                 "POST" -> requestBuilder.post((jsonBody ?: "").toRequestBody(mediaType))
                 "PATCH" -> requestBuilder.patch((jsonBody ?: "{}").toRequestBody(mediaType))
+                "PUT" -> requestBuilder.put((jsonBody ?: "{}").toRequestBody(mediaType))
                 "DELETE" -> if (jsonBody != null) {
                     requestBuilder.delete(jsonBody.toRequestBody(mediaType))
                 } else {

@@ -73,6 +73,22 @@ internal data class LicenseProgress(
     }
 }
 
+internal data class LicenseNotificationContent(val title: String, val text: String)
+
+/** Puts the song currently being repaired in the notification title so it stays visible. */
+internal fun licenseNotificationContent(state: LicenseProgress, strings: SonoraStrings): LicenseNotificationContent {
+    val actionTitle = strings.checkOfflineLicenses
+    val song = state.current?.takeIf { it.isNotBlank() }
+    val progress = "${state.done}/${state.total}"
+    val title = if (state.step == LicenseStep.CHECKING && song != null) song else actionTitle
+    val text = when (state.step) {
+        LicenseStep.WAITING -> "$progress · ${strings.waitingForInternet}"
+        LicenseStep.CHECKING -> "$progress · ${if (song != null) actionTitle else strings.checkingOfflineLicenses}"
+        LicenseStep.QUEUED -> "$progress · ${strings.queued}"
+    }
+    return LicenseNotificationContent(title, text)
+}
+
 /** One durable manual queue for Downloads and every playlist. The periodic pass uses
  * the same LicenseChecks instance, so both jobs can wait for the same request. */
 internal class ManualLicenseChecks(
@@ -92,6 +108,7 @@ internal class ManualLicenseChecks(
     private val _reports = MutableSharedFlow<LicenseReport>(extraBufferCapacity = 1)
     val reports = _reports.asSharedFlow()
     private var lastNotification = 0L
+    private var lastNotificationKey: String? = null
 
     fun restore() = synchronized(lock) {
         val previous = storage.getString("queue", null)?.let {
@@ -149,6 +166,7 @@ internal class ManualLicenseChecks(
         queue = null
         storage.edit().remove("queue").apply()
         _progress.value = null
+        lastNotificationKey = null
         context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION)
     }
 
@@ -181,7 +199,7 @@ internal class ManualLicenseChecks(
                         if (next.done == next.dirs.size) {
                             clear()
                             _reports.tryEmit(LicenseReport(next.done, next.failed))
-                            showNotification(strings().licenseCheckResult(next.done, next.failed), null)
+                            showNotification(strings().checkOfflineLicenses, strings().licenseCheckResult(next.done, next.failed), null)
                         } else {
                             queue = next
                             save(next)
@@ -191,7 +209,10 @@ internal class ManualLicenseChecks(
                     }
                 }, onStart = { entry ->
                     synchronized(lock) {
-                        _progress.value = _progress.value?.copy(current = entry.track.title, step = LicenseStep.CHECKING)
+                        val song = listOf(entry.track.title, entry.track.artist)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" — ")
+                        _progress.value = _progress.value?.copy(current = song, step = LicenseStep.CHECKING)
                         notifyProgress()
                     }
                 })
@@ -215,23 +236,20 @@ internal class ManualLicenseChecks(
     private fun notifyProgress(force: Boolean = false) {
         val state = _progress.value ?: return
         val now = SystemClock.elapsedRealtime()
-        if (!force && now - lastNotification < 500) return
+        val stateKey = "${state.step}|${state.done}|${state.total}|${state.current}"
+        if (!force && stateKey == lastNotificationKey && now - lastNotification < 500) return
         lastNotification = now
-        val text = when (state.step) {
-            LicenseStep.WAITING -> strings().waitingForInternet
-            LicenseStep.CHECKING -> state.current
-            LicenseStep.QUEUED -> strings().queued
-        }
-        showNotification(listOfNotNull("${state.done}/${state.total}", text).joinToString(" · "), state)
+        lastNotificationKey = stateKey
+        val content = licenseNotificationContent(state, strings())
+        showNotification(content.title, content.text, state)
     }
 
     @Suppress("MissingPermission")
-    private fun showNotification(text: String, state: LicenseProgress?) {
+    private fun showNotification(title: String, text: String, state: LicenseProgress?) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (!manager.areNotificationsEnabled()) return
-        val title = strings().checkOfflineLicenses
         val channel = "offline_licenses"
-        manager.createNotificationChannel(NotificationChannel(channel, title, NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(channel, strings().checkOfflineLicenses, NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(context, NOTIFICATION,
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

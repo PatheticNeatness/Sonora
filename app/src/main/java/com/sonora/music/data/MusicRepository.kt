@@ -1003,6 +1003,30 @@ fun isApplePlaceholderText(value: String?): Boolean {
 fun String?.takeIfMeaningful(): String? =
     this?.trim()?.takeIf { it.isNotBlank() && !isApplePlaceholderText(it) }
 
+internal fun remainingPlaylistTrackRefs(resources: List<AppleResource>, track: Track): List<Pair<String, String>>? {
+    val remaining = resources.filterNot { it.matchesRemovedPlaylistTrack(track) }
+    if (remaining.size == resources.size) return null
+    return remaining.mapNotNull { resource ->
+        val id = resource.id.trim()
+        val type = resource.type.trim()
+        if (id.isNotBlank() && type.isNotBlank()) id to type else null
+    }
+}
+
+internal fun AppleResource.matchesRemovedPlaylistTrack(track: Track): Boolean {
+    val libraryId = track.libraryId?.takeIf { it.isNotBlank() }
+    if (libraryId != null) return id == libraryId
+    val catalogId = track.playableCatalogId?.takeIf { it.isNotBlank() }
+    if (catalogId != null) {
+        val resourceCatalogId = attributes.playParams.catalogId
+            .takeIf { it.isNotBlank() && !it.startsWith("i.") }
+            ?: relationships.catalog.data.firstOrNull()?.id
+                ?.takeIf { it.isNotBlank() && !it.startsWith("i.") }
+        if (resourceCatalogId == catalogId) return true
+    }
+    return id == track.id
+}
+
 fun AppleResource.toTrack(storefront: String, addedOrder: Int = -1, libraryScope: Int? = null): Track? {
     val attr = attributes
     val catalogRes = relationships.catalog.data.firstOrNull()

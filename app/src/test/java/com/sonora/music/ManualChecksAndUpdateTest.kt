@@ -8,7 +8,9 @@ import com.sonora.music.download.LicenseProgress
 import com.sonora.music.download.LicenseQueue
 import com.sonora.music.download.LicenseRows
 import com.sonora.music.download.LicenseStep
+import com.sonora.music.download.licenseNotificationContent
 import com.sonora.music.download.pendingLicenses
+import com.sonora.music.ui.RussianStrings
 import com.sonora.music.update.GitHubReleaseAsset
 import com.sonora.music.update.GitHubReleaseDto
 import com.sonora.music.update.UpdateChecker
@@ -52,6 +54,16 @@ class ManualChecksAndUpdateTest {
         assertEquals(LicenseStep.CHECKING, checking.stepFor(saved[1].track))
         assertEquals(LicenseStep.QUEUED, checking.stepFor(saved.last().track))
         assertNull(checking.stepFor(saved.first().track.copy(id = "99")))
+    }
+
+    @Test fun licenseNotificationShowsSongBeingRepaired() {
+        val state = LicenseProgress(LicenseRows(saved, 0), 3, 1, LicenseStep.CHECKING, current = "Sail On — Commodores")
+        val content = licenseNotificationContent(state, RussianStrings)
+        assertEquals("Sail On — Commodores", content.title)
+        assertEquals("1/3 · Исправить лицензии", content.text)
+        val queued = licenseNotificationContent(state.copy(step = LicenseStep.QUEUED, current = null), RussianStrings)
+        assertEquals("Исправить лицензии", queued.title)
+        assertEquals("1/3 · В очереди", queued.text)
     }
 
     private val asset = GitHubReleaseAsset("Sonora-v1.10.2-release.apk", "https://example.com/app.apk", 3,
