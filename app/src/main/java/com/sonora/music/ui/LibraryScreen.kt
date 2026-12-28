@@ -619,6 +619,7 @@ fun LibraryScreen(
                     onAddSongToPlaylist = { addToPlaylistTrack = it },
                     onAboutSong = { aboutSongTrack = it },
                     onArtworkLookup = { artworkLookupTrack = it },
+                    onFixSongLicense = { track -> checkLicenses { listOf(track) } },
                     onRemoveSongDownload = { track ->
                         downloads.remove(track)
                         actionNotice = strings.removedSongDownloadNotice(track.title)
@@ -667,6 +668,7 @@ private fun KeyedLibraryContent(
     onAddSongToPlaylist: (Track) -> Unit,
     onAboutSong: (Track) -> Unit,
     onArtworkLookup: (Track) -> Unit,
+    onFixSongLicense: (Track) -> Unit,
     onRemoveSongDownload: (Track) -> Unit,
     onRestoreHidden: () -> Unit,
     listState: LazyListState,
@@ -898,6 +900,14 @@ private fun KeyedLibraryContent(
                                                 handleTrackDownload(track, downloads, offline, active) {
                                                     Toast.makeText(context, it, Toast.LENGTH_LONG).show()
                                                 }
+                                            },
+                                        )
+                                    }
+                                    if (dlState == TrackDownloadState.NEEDS_CONNECTION) {
+                                        FixLicenseMenuItem(
+                                            onClick = {
+                                                trackMenuOpen = false
+                                                onFixSongLicense(track)
                                             },
                                         )
                                     }

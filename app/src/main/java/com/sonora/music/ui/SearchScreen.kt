@@ -72,6 +72,8 @@ fun SearchScreen(
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
     prefs: AppPrefs,
+    signedIn: Boolean,
+    onSignIn: () -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
     onOpenArtist: (Artist) -> Unit,
@@ -90,6 +92,7 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val strings = LocalStrings.current
     val scope = rememberCoroutineScope()
+    val checkLicenses = rememberLicenseCheck(downloads, signedIn, onSignIn)
 
     fun submit(term: String) {
         val clean = term.trim()
@@ -218,6 +221,7 @@ fun SearchScreen(
                     onOpenAlbum = { focusManager.clearFocus(); onOpenAlbum(it) },
                     onOpenArtist = { focusManager.clearFocus(); onOpenArtist(it) },
                     onArtworkLookup = { artworkLookupTrack = it },
+                    onFixLicense = { track -> checkLicenses { listOf(track) } },
                 )
             }
         }
@@ -246,6 +250,7 @@ private fun SearchResults(
     onOpenAlbum: (Album) -> Unit,
     onOpenArtist: (Artist) -> Unit,
     onArtworkLookup: (com.sonora.music.core.Track) -> Unit,
+    onFixLicense: (com.sonora.music.core.Track) -> Unit,
 ) {
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val strings = LocalStrings.current
@@ -277,6 +282,7 @@ private fun SearchResults(
                     onDownload = { handleTrackDownload(track, downloads, offline, active) },
                     onRemoveDownload = { downloads.remove(track) },
                     onArtworkLookup = { onArtworkLookup(track) },
+                    onFixLicense = { onFixLicense(track) },
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }

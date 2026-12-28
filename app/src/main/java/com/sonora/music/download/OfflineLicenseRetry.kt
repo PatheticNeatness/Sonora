@@ -1,5 +1,6 @@
 package com.sonora.music.download
 
+import androidx.media3.common.C
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Track
 import com.sonora.music.core.downloadFor
@@ -23,6 +24,16 @@ internal fun List<OfflineTrack>.pendingLicenses(tracks: List<Track>?, account: I
         tracks.mapNotNull { index.downloadFor(it) }
     }
     return candidates.filter { it.needsLicenseFor(account) }.distinctBy { it.dirName }
+}
+
+/**
+ * Widevine reports C.TIME_UNSET when a persistent license omits a duration policy (some legacy
+ * Apple AAC tracks do), which means unrestricted rather than expired. A value of 0 means the
+ * keys (or playback period) have actually expired.
+ */
+internal fun offlineLicenseExpired(licenseSeconds: Long, playbackSeconds: Long): Boolean {
+    fun expired(seconds: Long) = seconds != C.TIME_UNSET && seconds <= 0L
+    return expired(licenseSeconds) || expired(playbackSeconds)
 }
 
 internal data class LicenseReport(val requested: Int, val failed: Int)

@@ -96,6 +96,7 @@ fun HomeScreen(
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
+    val checkLicenses = rememberLicenseCheck(downloads, session != null, onSignIn)
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
@@ -384,6 +385,7 @@ fun HomeScreen(
                                 onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                 onRemoveDownload = { downloads.remove(track) },
                                 onArtworkLookup = { artworkLookupTrack = track },
+                                onFixLicense = { checkLicenses { listOf(track) } },
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
                         }
@@ -437,6 +439,7 @@ fun HomeScreen(
                                 onDownload = { handleTrackDownload(track, downloads, offline, active) },
                                 onRemoveDownload = { downloads.remove(track) },
                                 onArtworkLookup = { artworkLookupTrack = track },
+                                onFixLicense = { checkLicenses { listOf(track) } },
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
                         }

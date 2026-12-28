@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -49,6 +50,20 @@ fun ArtworkLookupMenuItem(onClick: () -> Unit) {
     DropdownMenuItem(
         text = { Text(strings.lookForArtwork) },
         leadingIcon = { Icon(Icons.Rounded.ImageSearch, contentDescription = null) },
+        onClick = onClick,
+    )
+}
+
+@Composable
+fun FixLicenseMenuItem(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    val strings = LocalStrings.current
+    DropdownMenuItem(
+        text = { Text(strings.retryOfflineLicense) },
+        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+        enabled = enabled,
         onClick = onClick,
     )
 }

@@ -351,8 +351,7 @@ fun DownloadsScreen(
                             if (rowMenuOpen) {
                                 DropdownMenu(expanded = true, onDismissRequest = { rowMenuOpen = false }) {
                                     if (entry.requiresOnlineLicense) {
-                                        DropdownMenuItem(
-                                            text = { Text(strings.retryOfflineLicense) },
+                                        FixLicenseMenuItem(
                                             enabled = licenseStep == null,
                                             onClick = {
                                                 rowMenuOpen = false

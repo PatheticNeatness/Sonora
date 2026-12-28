@@ -692,6 +692,7 @@ fun TrackRow(
     downloadQualityTag: String? = null,
     onRemoveDownload: (() -> Unit)? = null,
     onArtworkLookup: (() -> Unit)? = null,
+    onFixLicense: (() -> Unit)? = null,
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
     showArtwork: Boolean = true,
@@ -894,6 +895,17 @@ fun TrackRow(
                             expanded = true,
                             onDismissRequest = { overflowOpen = false },
                         ) {
+                            val fixLicense = onFixLicense?.takeIf {
+                                downloadState == TrackDownloadState.NEEDS_CONNECTION
+                            }
+                            if (fixLicense != null) {
+                                FixLicenseMenuItem(
+                                    onClick = {
+                                        overflowOpen = false
+                                        fixLicense()
+                                    },
+                                )
+                            }
                             if (onArtworkLookup != null) {
                                 ArtworkLookupMenuItem(
                                     onClick = {
@@ -904,7 +916,7 @@ fun TrackRow(
                             }
                             RemoveDownloadMenuItem(
                                 text = LocalStrings.current.removeDownload,
-                                showDividerAbove = onArtworkLookup != null,
+                                showDividerAbove = fixLicense != null || onArtworkLookup != null,
                                 onClick = {
                                     overflowOpen = false
                                     onRemoveDownload()

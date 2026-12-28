@@ -747,7 +747,7 @@ class DownloadRepository(
             if (keySetId.isEmpty()) throw IOException("Widevine returned an empty offline key set")
             // Ask Media3 to restore the saved license before publishing the local copy.
             val remaining = helper.getLicenseDurationRemainingSec(keySetId)
-            if (remaining.first <= 0L || remaining.second <= 0L) {
+            if (offlineLicenseExpired(remaining.first, remaining.second)) {
                 throw IOException("Offline license or playback period already expired")
             }
             return Base64.encodeToString(keySetId, Base64.NO_WRAP)

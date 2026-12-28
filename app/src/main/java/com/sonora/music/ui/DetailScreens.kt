@@ -964,6 +964,14 @@ private fun ReleaseScreen(
                                                     },
                                                 )
                                             }
+                                            if (dlState == TrackDownloadState.NEEDS_CONNECTION) {
+                                                FixLicenseMenuItem(
+                                                    onClick = {
+                                                        trackMenuOpen = false
+                                                        checkLicenses { listOf(track) }
+                                                    },
+                                                )
+                                            }
                                             DropdownMenuItem(
                                                 text = { Text(strings.addToPlaylist) },
                                                 leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
@@ -1295,6 +1303,8 @@ fun ChartsScreen(
     repo: MusicRepository,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
+    signedIn: Boolean,
+    onRequireSignIn: () -> Unit,
     focusTrackKey: String? = null,
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
@@ -1319,6 +1329,7 @@ fun ChartsScreen(
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
+    val checkLicenses = rememberLicenseCheck(downloads, signedIn, onRequireSignIn)
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
@@ -1427,6 +1438,7 @@ fun ChartsScreen(
                                     onDownload = { handleTrackDownload(track, downloads, offline, active, strings) },
                                     onRemoveDownload = { downloads.remove(track) },
                                     onArtworkLookup = { artworkLookupTrack = track },
+                                    onFixLicense = { checkLicenses { listOf(track) } },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
                             }
@@ -1519,6 +1531,8 @@ fun ArtistScreen(
     repo: MusicRepository,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
+    signedIn: Boolean,
+    onRequireSignIn: () -> Unit,
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenAlbum: (Album) -> Unit,
@@ -1534,6 +1548,7 @@ fun ArtistScreen(
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
+    val checkLicenses = rememberLicenseCheck(downloads, signedIn, onRequireSignIn)
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
@@ -1642,6 +1657,7 @@ fun ArtistScreen(
                                     onDownload = { handleTrackDownload(track, downloads, offline, active, strings) },
                                     onRemoveDownload = { downloads.remove(track) },
                                     onArtworkLookup = { artworkLookupTrack = track },
+                                    onFixLicense = { checkLicenses { listOf(track) } },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
                             }

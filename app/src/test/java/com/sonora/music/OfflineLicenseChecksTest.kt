@@ -5,8 +5,10 @@ import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Track
 import com.sonora.music.core.downloadIndex
 import com.sonora.music.download.LicenseChecks
+import androidx.media3.common.C
 import com.sonora.music.download.LicenseReport
 import com.sonora.music.download.OfflineLicenseFailure
+import com.sonora.music.download.offlineLicenseExpired
 import com.sonora.music.download.pendingLicenses
 import com.sonora.music.download.planDownloads
 import com.sonora.music.download.requireOfflineLicenses
@@ -95,6 +97,16 @@ class OfflineLicenseChecksTest {
         val plan = planDownloads(tracks, index, emptyMap())
         assertEquals(setOf(first.track.stableKey), plan.queued.keys)
         assertTrue(planDownloads(tracks, index, plan.queued).queued.isEmpty())
+    }
+
+    @Test fun unknownLicenseDurationIsNotTreatedAsExpired() {
+        assertFalse(offlineLicenseExpired(C.TIME_UNSET, C.TIME_UNSET))
+        assertFalse(offlineLicenseExpired(C.TIME_UNSET, 86_400L))
+        assertFalse(offlineLicenseExpired(86_400L, C.TIME_UNSET))
+        assertFalse(offlineLicenseExpired(86_400L, 3_600L))
+        assertTrue(offlineLicenseExpired(0L, 0L))
+        assertTrue(offlineLicenseExpired(0L, 3_600L))
+        assertTrue(offlineLicenseExpired(86_400L, 0L))
     }
 
     @Test fun newProtectedDownloadsRequireEveryLicense() = runTest {

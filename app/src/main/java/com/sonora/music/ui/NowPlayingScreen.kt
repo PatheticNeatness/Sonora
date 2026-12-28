@@ -166,6 +166,7 @@ fun NowPlayingScreen(
     val state by playback.state.collectAsStateWithLifecycle()
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val activeDownloads by downloads.active.collectAsStateWithLifecycle()
+    val checkLicenses = rememberLicenseCheck(downloads, signedIn, onRequireSignIn)
     val now = state.nowPlaying
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -597,6 +598,14 @@ fun NowPlayingScreen(
                                                     showMenu = false
                                                     handleTrackDownload(now.track, downloads, offline, activeDownloads)
                                                     actionFeedback = strings.downloading
+                                                },
+                                            )
+                                        }
+                                        if (dlState == TrackDownloadState.NEEDS_CONNECTION) {
+                                            FixLicenseMenuItem(
+                                                onClick = {
+                                                    showMenu = false
+                                                    checkLicenses { listOf(now.track) }
                                                 },
                                             )
                                         }
