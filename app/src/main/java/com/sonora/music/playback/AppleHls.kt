@@ -551,6 +551,7 @@ class AppleHlsResolver(
         track: Track,
         workDir: File,
         qualityOverride: AudioQuality? = null,
+        excludedGroups: Set<String> = emptySet(),
         onProgress: (Float, Long) -> Unit = { _, _ -> },
     ): OfflinePrepared = withContext(Dispatchers.IO) {
         val requested = qualityOverride ?: prefs.settings.value.downloadQuality
@@ -560,6 +561,7 @@ class AppleHlsResolver(
         } else {
             FullPlaybackUnavailable("No Widevine HLS asset")
         }
+        if (variant.quality.group in excludedGroups) throw FullPlaybackUnavailable("Audio quality already attempted")
         downloadVariant(variant, workDir, onProgress)
     }
 

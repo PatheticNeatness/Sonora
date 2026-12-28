@@ -106,7 +106,7 @@ fun LibraryScreen(
     onOpenAlbum: (Album) -> Unit,
 ) {
     val token = session?.mediaUserToken
-    val checkLicenses = rememberPlaylistLicenseCheck(downloads, session != null, onSignIn)
+    val checkLicenses = rememberLicenseCheck(downloads, session != null, onSignIn)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val strings = LocalStrings.current

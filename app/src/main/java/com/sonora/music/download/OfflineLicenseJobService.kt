@@ -20,26 +20,33 @@ import java.util.concurrent.TimeUnit
 
 class OfflineLicenseJobService : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var running: Job? = null
+    private val running = mutableMapOf<Int, Job>()
 
     override fun onStartJob(params: JobParameters): Boolean {
-        running = scope.launch {
+        running[params.jobId] = scope.launch {
+            val manual = params.jobId == MANUAL_ID
+            var retry = false
             try {
-                (application as SonoraApp).container.downloads.checkMissingLicenses()
+                val downloads = (application as SonoraApp).container.downloads
+                if (manual) retry = downloads.runManualChecks() else downloads.checkMissingLicenses()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
+                retry = manual
                 Log.w(TAG, "Offline license check failed", error)
             } finally {
-                if (isActive) jobFinished(params, false)
+                if (isActive) {
+                    running.remove(params.jobId)
+                    jobFinished(params, retry)
+                }
             }
         }
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        running?.cancel()
-        return false // The next periodic run picks up pending tracks.
+        running.remove(params.jobId)?.cancel()
+        return params.jobId == MANUAL_ID
     }
 
     override fun onDestroy() {
@@ -50,6 +57,22 @@ class OfflineLicenseJobService : JobService() {
     companion object {
         private const val TAG = "SonoraLicenses"
         private const val JOB_ID = 10101
+        private const val MANUAL_ID = 10102
+
+        internal fun scheduleManual(context: Context, replace: Boolean): Boolean {
+            val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
+            return try {
+                if (!replace && scheduler.getPendingJob(MANUAL_ID) != null) return true
+                val job = JobInfo.Builder(MANUAL_ID, ComponentName(context, OfflineLicenseJobService::class.java))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPersisted(true)
+                    .build()
+                scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Could not schedule manual license check", error)
+                false
+            }
+        }
 
         internal fun schedule(context: Context, needed: Boolean) {
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return

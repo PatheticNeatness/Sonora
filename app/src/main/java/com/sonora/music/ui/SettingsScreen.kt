@@ -116,6 +116,7 @@ import com.sonora.music.data.MusicRepository
 import com.sonora.music.fairplay.NativeFairPlay
 import com.sonora.music.transcode.TranscodeCapabilities
 import com.sonora.music.update.UpdateChecker
+import com.sonora.music.update.AppReleaseInfo
 import com.sonora.music.update.UpdateState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -130,6 +131,7 @@ fun SettingsScreen(
     sessionStore: SessionStore,
     repo: MusicRepository,
     updater: UpdateChecker,
+    onUpdate: (AppReleaseInfo) -> Unit,
     nativeFairPlay: NativeFairPlay,
     onBack: () -> Unit = {},
     onSignIn: () -> Unit,
@@ -773,6 +775,13 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                     SettingsSwitchRow(
+                        title = strings.playlistNumbersTitle,
+                        subtitle = strings.playlistNumbersDescription,
+                        checked = settings.showPlaylistNumbers,
+                        onCheckedChange = prefs::setShowPlaylistNumbers,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SettingsSwitchRow(
                         title = strings.showDownloadQualityBadgeTitle,
                         subtitle = strings.showDownloadQualityBadgeSubtitle,
                         checked = settings.showDownloadQualityBadge,
@@ -1132,10 +1141,10 @@ fun SettingsScreen(
                             }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (!state.release.apkUrl.isNullOrBlank()) {
-                                    Button(onClick = { updater.downloadApk(state.release) }) {
+                                    Button(onClick = { onUpdate(state.release) }) {
                                         val sizeHint = state.release.apkSizeBytes.takeIf { it > 0L }
                                             ?.let { " (${formatBytes(it)})" }.orEmpty()
-                                        Text("${strings.download} APK$sizeHint")
+                                        Text("${strings.installUpdate}$sizeHint")
                                     }
                                 }
                                 if (state.release.htmlUrl.isNotBlank()) {
@@ -1160,20 +1169,9 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        is UpdateState.ReadyToInstall -> {
-                            Text(
-                                "${strings.readyToInstallVersion(state.release.version)}.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Button(onClick = {
-                                try {
-                                    context.startActivity(updater.createInstallIntent(context, state.apkFile))
-                                } catch (_: Exception) {
-                                }
-                            }) {
-                                Text(strings.installUpdate)
-                            }
+                        is UpdateState.Installing -> {
+                            Text(strings.installingUpdate)
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
                         is UpdateState.Error -> {
                             Text(

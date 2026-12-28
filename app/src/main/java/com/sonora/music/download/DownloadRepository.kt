@@ -58,6 +58,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -76,6 +78,7 @@ data class DownloadProgress(
     val progress: Float = 0f,
     val message: String? = null,
     val licenseFailed: Boolean = false,
+    val connectionFailed: Boolean = false,
 )
 
 data class ArtworkCandidate(
@@ -121,11 +124,18 @@ class DownloadRepository(
     private val queue = Channel<DownloadJob>(Channel.UNLIMITED)
     private val lock = Any()
     private val licenseChecks = LicenseChecks()
+    private val licenseRequests = Mutex()
 
     private val _indexReady = MutableStateFlow(false)
     val indexReady = _indexReady.asStateFlow()
     private val _downloads = MutableStateFlow(emptyList<OfflineTrack>())
     val downloads: StateFlow<List<OfflineTrack>> = _downloads.asStateFlow()
+    private val manualChecks = ManualLicenseChecks(
+        appContext, licenseChecks, { _downloads.value }, ::currentAccount,
+        { com.sonora.music.ui.stringsFor(prefs.settings.value.language) }, ::replaceCloudCopy,
+    )
+    internal val licenseProgress = manualChecks.progress
+    internal val licenseReports = manualChecks.reports
 
     private val _active = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
     val active: StateFlow<Map<String, DownloadProgress>> = _active.asStateFlow()
@@ -137,6 +147,8 @@ class DownloadRepository(
                 val main = entry.mainFile
                 main != null && File(File(offlineRoot, entry.dirName), main).isFile
             }.sortedByDescending { it.downloadedAt }
+            runCatching { manualChecks.restore() }
+                .onFailure { Log.w(TAG, "Could not restore pending license checks", it) }
             _indexReady.value = true
             runCatching { recoverDownloads(offlineRoot, entries?.mapTo(mutableSetOf()) { it.dirName }) }
                 .onFailure { Log.w(TAG, "Could not clean up interrupted downloads", it) }
@@ -149,7 +161,8 @@ class DownloadRepository(
                             (current ?: DownloadProgress(track.stableKey, track, DownloadStatus.RUNNING)).copy(
                                 status = DownloadStatus.FAILED,
                                 message = error.friendlyMessage(),
-                                licenseFailed = error is OfflineLicenseFailure,
+                                licenseFailed = error is OfflineLicenseFailure && !isTransferFailure(error),
+                                connectionFailed = isTransferFailure(error),
                             )
                         }
                     }
@@ -158,6 +171,7 @@ class DownloadRepository(
         scope.launch {
             indexReady.first { it }
             combine(_downloads, sessionStore.session) { entries, session ->
+                manualChecks.accountChanged()
                 val account = session?.mediaUserToken?.hashCode()
                 account != null && entries.any { it.needsLicenseFor(account) }
             }.distinctUntilChanged().collect { needed ->
@@ -331,32 +345,53 @@ class DownloadRepository(
 
     private fun currentAccount() = sessionStore.current?.mediaUserToken?.hashCode()
 
-    suspend fun retryOfflineLicense(entry: OfflineTrack) = withContext(Dispatchers.IO) {
+    private suspend fun repairDownload(entry: OfflineTrack) {
         val account = currentAccount() ?: throw IOException("Sign in to Apple Music")
-        licenseChecks.run(listOf(entry), account, { retrySaved(it, account) }) { _, result ->
+        licenseChecks.run(listOf(entry), account, { replaceCloudCopy(it, account) }, replaceAudio = true) { _, result ->
             result.getOrThrow()
         }
-        Unit
     }
 
-    /** Once started, finish a playlist check even if its screen is closed. */
-    internal suspend fun checkPlaylistLicenses(tracks: List<Track>): LicenseReport =
-        scope.async { checkMissingLicenses(tracks) }.await()
+    private suspend fun replaceCloudCopy(entry: OfflineTrack, account: Int) {
+        val saved = _downloads.value.firstOrNull { it.dirName == entry.dirName }
+            ?: throw IOException("Download removed")
+        if (!saved.requiresOnlineLicense) return
+        if (!saved.needsLicenseFor(account) || currentAccount() != account) throw IOException("Account changed")
+        // Re-resolve the asset, just like removing and downloading it again, without deleting a usable copy.
+        val fresh = saved.track.copy(enhancedHls = null)
+        stageDownload(offlineRoot, { dir -> download(fresh, dir) }) { replacement ->
+            if (currentAccount() != account) throw IOException("Account changed")
+            commitDownload(replacement.copy(downloadedAt = saved.downloadedAt), saved)
+            _active.update { map ->
+                map.filterValues { it.status != DownloadStatus.FAILED || !it.track.matches(saved.track) }
+            }
+        }
+    }
 
-    /** Null selects all eligible downloads for the scheduled job. An empty playlist selects none. */
-    internal suspend fun checkMissingLicenses(tracks: List<Track>? = null): LicenseReport = withContext(Dispatchers.IO) {
+    /** A null filter selects all downloads. An empty playlist must select none. */
+    internal suspend fun enqueueLicenseCheck(tracks: List<Track>?) = withContext(Dispatchers.IO) {
+        indexReady.first { it }
+        manualChecks.enqueue(tracks)
+    }
+
+    internal suspend fun runManualChecks(): Boolean = withContext(Dispatchers.IO) {
+        indexReady.first { it }
+        manualChecks.drain()
+    }
+
+    internal suspend fun checkMissingLicenses(): LicenseReport = withContext(Dispatchers.IO) {
         indexReady.first { it }
         val account = currentAccount() ?: return@withContext LicenseReport(0, 0)
-        val pending = _downloads.value.pendingLicenses(tracks, account)
+        val pending = _downloads.value.pendingLicenses(null, account)
         // Rotate the starting point if Android stopped a long background pass.
-        val prefs = if (tracks == null) appContext.getSharedPreferences("license_job", Context.MODE_PRIVATE) else null
-        val resume = prefs?.getString("next", null)
+        val prefs = appContext.getSharedPreferences("license_job", Context.MODE_PRIVATE)
+        val resume = prefs.getString("next", null)
         val start = pending.indexOfFirst { it.dirName == resume }.coerceAtLeast(0)
         val ordered = if (start == 0) pending else pending.drop(start) + pending.take(start)
         var completed = 0
         licenseChecks.run(ordered, account, { retrySaved(it, account) }) { _, _ ->
             completed++
-            prefs?.edit()?.putString("next", ordered.getOrNull(completed)?.dirName)?.apply()
+            prefs.edit().putString("next", ordered.getOrNull(completed)?.dirName).apply()
         }
     }
 
@@ -373,7 +408,7 @@ class DownloadRepository(
             acquire = { pssh ->
                 currentCoroutineContext().ensureActive()
                 if (currentAccount() != account) throw IOException("Account changed")
-                acquireOfflineLicense(id, pssh, library)
+                obtainLicense(id, pssh, library)
             },
             persist = { licensed ->
                 synchronized(lock) {
@@ -447,14 +482,7 @@ class DownloadRepository(
             return
         }
         if (previous?.requiresOnlineLicense == true) {
-            updateActive(key) { it?.copy(message = "Acquiring offline license") }
-            try {
-                retryOfflineLicense(previous)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Exception) {
-                throw OfflineLicenseFailure(error)
-            }
+            repairDownload(previous)
         } else {
             stageDownload(offlineRoot, { dir ->
                 if (previewOnly) savePreview(track, key, dir) else download(track, dir)
@@ -465,75 +493,36 @@ class DownloadRepository(
 
     private suspend fun download(track: Track, dir: File): OfflineTrack {
         val key = track.stableKey
-        if (sessionStore.current == null || track.streamableId == null) throw IOException("Full download unavailable")
-        return withContext(Dispatchers.IO) {
-            val requestedQuality = prefs.settings.value.downloadQuality
-            val caps = TranscodeCapabilities.current()
-            val effectiveQuality = requestedQuality.effectiveForDevice(
-                caps.losslessPlayable,
-                hls.nativeFairPlaySignedIn,
-            )
-            val isCatalogTrack = track.playableCatalogId != null
-            val nativeTranscode = isCatalogTrack && hls.nativeFairPlaySignedIn && caps.preferredOutput != null
-            val transcodeLossless = isCatalogTrack && hls.nativeFairPlaySignedIn && effectiveQuality.wantsLossless &&
-                (nativeTranscode || (!caps.nativeAlacDecoder && caps.supportsLosslessTranscode))
-            val primaryAttempt = runCatching {
-                if (transcodeLossless) {
-                    saveTranscoded(track, key, dir, requestedQuality)
-                } else {
-                    saveFull(track, key, dir, effectiveQuality)
-                }
+        val account = currentAccount() ?: throw IOException("Sign in to Apple Music")
+        if (track.streamableId == null) throw IOException("Full download unavailable")
+        val caps = TranscodeCapabilities.current()
+        val requested = prefs.settings.value.downloadQuality.effectiveForDevice(
+            caps.losslessPlayable, hls.nativeFairPlaySignedIn,
+        )
+        val declinedGroups = mutableSetOf<String>()
+        var first = true
+        return bestOfflineCopy(requested) { quality ->
+            if (currentAccount() != account) throw IOException("Account changed")
+            if (!NetworkState.isOnline(appContext)) throw java.net.ConnectException("Offline")
+            if (!first) {
+                if (!dir.deleteRecursively() || !dir.mkdirs()) throw IOException("Could not reset the temporary download")
             }
-            val primaryError = primaryAttempt.exceptionOrNull()
-            if (primaryError is CancellationException || primaryError is OfflineLicenseFailure) throw primaryError
-            var fairPlayDownloadFallback = primaryAttempt.isFailure &&
-                primaryError is com.sonora.music.playback.FairPlayOnlyHlsAsset &&
-                !transcodeLossless &&
-                caps.preferredOutput != null &&
-                nativeTranscode
-            if (primaryAttempt.isFailure &&
-                primaryError is com.sonora.music.playback.FairPlayOnlyHlsAsset &&
-                !transcodeLossless &&
-                caps.preferredOutput != null &&
-                !fairPlayDownloadFallback
-            ) {
-                fairPlayDownloadFallback = runCatching { hls.refreshNativeFairPlaySignedIn() }
-                    .getOrDefault(false)
-            }
-            if (fairPlayDownloadFallback) {
-                dir.deleteRecursively()
-                dir.mkdirs()
-                saveTranscoded(
-                    track = track,
-                    key = key,
-                    dir = dir,
-                    quality = AudioQuality.LOSSLESS,
-                    extraNote = "FairPlay-only track — saved via Native FairPlay",
-                )
-            } else if (primaryAttempt.isFailure && effectiveQuality.wantsLossless) {
-                dir.deleteRecursively()
-                dir.mkdirs()
-                val err = primaryAttempt.exceptionOrNull()
-                val losslessErr = err?.friendlyMessage()
-                val fallbackNote = if (err is com.sonora.music.playback.LosslessLicenseUnavailable) {
-                    val reason = err.message.orEmpty()
-                    if (reason.startsWith("Apple Web API does not issue Widevine keys for ALAC")) {
-                        "Apple Web API does not issue Widevine keys for ALAC — saved AAC 256 kbps"
-                    } else {
-                        "${reason.ifBlank { "Lossless license unavailable" }} — saved AAC 256 kbps"
-                    }
-                } else {
-                    "Lossless unavailable (${losslessErr ?: "fallback"}) — saved AAC 256 kbps"
-                }
-                saveFull(
-                    track = track,
-                    key = key,
-                    dir = dir,
-                    quality = AudioQuality.HIGH,
-                    extraNote = fallbackNote,
-                )
+            first = false
+            updateActive(key) { it?.copy(progress = 0.05f, message = quality.shortLabel) }
+            val catalog = track.playableCatalogId != null
+            val transcode = catalog && hls.nativeFairPlaySignedIn && quality.wantsLossless &&
+                (caps.preferredOutput != null || (!caps.nativeAlacDecoder && caps.supportsLosslessTranscode))
+            if (transcode) {
+                saveTranscoded(track, key, dir, quality)
             } else {
-                primaryAttempt.getOrThrow()
+                try {
+                    saveFull(track, key, dir, quality, declinedGroups)
+                } catch (error: com.sonora.music.playback.FairPlayOnlyHlsAsset) {
+                    if (!catalog || caps.preferredOutput == null ||
+                        !(hls.nativeFairPlaySignedIn || hls.refreshNativeFairPlaySignedIn())
+                    ) throw error
+                    saveTranscoded(track, key, dir, AudioQuality.LOSSLESS, "FairPlay-only track — saved via Native FairPlay")
+                }
             }
         }
     }
@@ -543,7 +532,7 @@ class DownloadRepository(
         key: String,
         dir: File,
         quality: AudioQuality,
-        extraNote: String? = null,
+        declinedGroups: MutableSet<String>,
     ): OfflineTrack {
         // Uploaded library files are only available as a progressive MP3/M4A asset, not HLS.
         val progressive = hls.progressiveAsset(track)
@@ -569,9 +558,7 @@ class DownloadRepository(
                 mainFile = file.name,
                 mainPssh = null,
                 bytes = bytes,
-                note = listOfNotNull(extraNote, "Library upload — saved original audio")
-                    .joinToString(" · ")
-                    .takeIf { it.isNotBlank() },
+                note = "Library upload — saved original audio",
                 quality = progressive.quality.takeIf { it.hasAnyInfo },
                 hasLyrics = hasLyrics,
                 artworkUri = artworkUri,
@@ -579,7 +566,9 @@ class DownloadRepository(
             )
             return entry
         }
-        val prepared = hls.downloadForOffline(track, dir, qualityOverride = quality) { fraction, _ ->
+        val prepared = hls.downloadForOffline(
+            track, dir, qualityOverride = quality, excludedGroups = declinedGroups,
+        ) { fraction, _ ->
             updateActive(key) {
                 it?.copy(
                     progress = (fraction * 0.82f).coerceIn(0.05f, 0.82f),
@@ -592,11 +581,14 @@ class DownloadRepository(
         val isLibrary = prepared.licenseIsLibrary
 
         updateActive(key) { it?.copy(progress = 0.86f, message = "Acquiring offline license") }
-        val (mainKeySetId, introKeySetId) = licenseChecks.exclusive {
+        val (mainKeySetId, introKeySetId) = try {
             val intro = if (prepared.introFile != null) prepared.introPssh.orEmpty() else null
             requireOfflineLicenses(prepared.mainPssh, intro) { pssh ->
-                acquireOfflineLicense(adamId, pssh, isLibrary)
+                obtainLicense(adamId, pssh, isLibrary)
             }
+        } catch (error: OfflineLicenseFailure) {
+            declinedGroups += prepared.quality.group
+            throw error
         }
 
         updateActive(key) { it?.copy(progress = 0.95f, message = "Downloading lyrics & info") }
@@ -606,10 +598,6 @@ class DownloadRepository(
 
         val artworkUri = cacheOfflineArtwork(track, dir)
         val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        val combinedNote = listOfNotNull(
-            extraNote,
-            prepared.fallbackNote,
-        ).joinToString(" · ").takeIf { it.isNotBlank() }
         val entry = OfflineTrack(
             track = track,
             kind = OfflineKind.FULL,
@@ -621,7 +609,7 @@ class DownloadRepository(
             mainKeySetId = mainKeySetId,
             introKeySetId = introKeySetId,
             bytes = bytes,
-            note = combinedNote,
+            note = prepared.fallbackNote,
             quality = prepared.quality.takeIf { it.hasAnyInfo },
             hasLyrics = hasLyrics,
             licenseAdamId = prepared.licenseAdamId.takeIf { it.isNotBlank() },
@@ -740,6 +728,9 @@ class DownloadRepository(
         return entry
     }
 
+    private suspend fun obtainLicense(adamId: String, pssh: String, isLibrary: Boolean): String =
+        retryConnection { licenseRequests.withLock { acquireOfflineLicense(adamId, pssh, isLibrary) } }
+
     private suspend fun acquireOfflineLicense(adamId: String, pssh: String, isLibrary: Boolean): String {
         val psshBytes = AppleHlsResolver.widevineInitData(pssh)
             ?: throw IOException("Invalid PSSH in playlist")
@@ -754,6 +745,11 @@ class DownloadRepository(
         try {
             val keySetId = helper.downloadLicense(format)
             if (keySetId.isEmpty()) throw IOException("Widevine returned an empty offline key set")
+            // Ask Media3 to restore the saved license before publishing the local copy.
+            val remaining = helper.getLicenseDurationRemainingSec(keySetId)
+            if (remaining.first <= 0L || remaining.second <= 0L) {
+                throw IOException("Offline license or playback period already expired")
+            }
             return Base64.encodeToString(keySetId, Base64.NO_WRAP)
         } finally {
             try {

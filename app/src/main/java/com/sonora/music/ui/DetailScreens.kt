@@ -82,7 +82,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -234,7 +236,7 @@ private fun ReleaseScreen(
     val strings = LocalStrings.current
     val settings by prefs.settings.collectAsStateWithLifecycle()
     val isAlbum = origin is PlaybackOrigin.AlbumOrigin
-    val checkLicenses = rememberPlaylistLicenseCheck(downloads, signedIn, onRequireSignIn)
+    val checkLicenses = rememberLicenseCheck(downloads, signedIn, onRequireSignIn)
     val kindLabel = if (isAlbum) "album" else "playlist"
     var detail by remember(loadKey) { mutableStateOf<ReleaseDetail?>(null) }
     var loading by remember(loadKey) { mutableStateOf(true) }
@@ -788,25 +790,39 @@ private fun ReleaseScreen(
                                     enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                                     exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
                                 ) {
-                                    OutlinedTextField(
+                                    val style = MaterialTheme.typography.bodyMedium
+                                    BasicTextField(
                                         value = playlistSearchQuery,
                                         onValueChange = { playlistSearchQuery = it },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                                        placeholder = { Text(strings.playlistSearchPlaceholder) },
-                                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                        trailingIcon = {
-                                            if (playlistSearchQuery.isNotBlank()) {
-                                                IconButton(onClick = { playlistSearchQuery = "" }) {
-                                                    Icon(Icons.Rounded.Close, contentDescription = strings.clearSearch)
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+                                        textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                                        decorationBox = { input ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Search, null, modifier = Modifier.size(20.dp))
+                                                Box(Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    if (playlistSearchQuery.isEmpty()) {
+                                                        Text(strings.playlistSearchPlaceholder, style = style,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                    input()
+                                                }
+                                                if (playlistSearchQuery.isNotEmpty()) {
+                                                    IconButton(onClick = { playlistSearchQuery = "" }) {
+                                                        Icon(Icons.Rounded.Close, contentDescription = strings.clearSearch)
+                                                    }
                                                 }
                                             }
                                         },
-                                        singleLine = true,
-                                        shape = CircleShape,
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                                     )
                                 }
                             }
@@ -885,7 +901,7 @@ private fun ReleaseScreen(
                             ) {
                                 TrackRow(
                                     track = offlineDisplayTrack(track, offlineByKey),
-                                    trailingNumber = index + 1,
+                                    trailingNumber = if (isAlbum || settings.showPlaylistNumbers) index + 1 else null,
                                     showArtwork = true,
                                     isCurrent = isCurrent,
                                     isPlaying = isCurrent && isTrackPlaying,
@@ -1256,8 +1272,11 @@ fun handleTrackDownload(
         TrackDownloadState.NONE -> downloads.enqueue(track)
         TrackDownloadState.FAILED -> {
             val failure = active.progressFor(track)
-            val reason = if (failure?.licenseFailed == true) strings.offlineLicenseDownloadFailed
-                else failure?.message?.trim().orEmpty()
+            val reason = when {
+                failure?.connectionFailed == true -> strings.noInternet
+                failure?.licenseFailed == true -> strings.offlineLicenseDownloadFailed
+                else -> failure?.message?.trim().orEmpty()
+            }
             downloads.retry(track)
             onFeedback?.invoke(strings.retryingDownloadToast(reason))
         }

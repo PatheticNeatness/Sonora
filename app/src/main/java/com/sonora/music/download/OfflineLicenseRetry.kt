@@ -34,7 +34,8 @@ internal data class LicenseReport(val requested: Int, val failed: Int)
  */
 internal class LicenseChecks {
     private class Attempt(var users: Int = 0, var result: Result<Unit>? = null)
-    private val attempts = mutableMapOf<Pair<Int, String>, Attempt>()
+    private data class Key(val account: Int, val directory: String, val replaceAudio: Boolean)
+    private val attempts = mutableMapOf<Key, Attempt>()
     private val device = Mutex()
 
     suspend fun <T> exclusive(block: suspend () -> T): T = device.withLock { block() }
@@ -43,10 +44,13 @@ internal class LicenseChecks {
         entries: List<OfflineTrack>,
         account: Int,
         check: suspend (OfflineTrack) -> Unit,
+        replaceAudio: Boolean = false,
+        onStart: (OfflineTrack) -> Unit = {},
         onResult: (OfflineTrack, Result<Unit>) -> Unit = { _, _ -> },
     ): LicenseReport {
         val work = entries.distinctBy { it.dirName }.map { entry ->
-            val key = account to entry.dirName
+            // Background retries cannot satisfy an explicit request for a new copy.
+            val key = Key(account, entry.dirName, replaceAudio)
             val attempt = synchronized(attempts) { attempts.getOrPut(key) { Attempt() }.also { it.users++ } }
             Triple(entry, key, attempt)
         }
@@ -55,6 +59,7 @@ internal class LicenseChecks {
             for ((entry, _, attempt) in work) {
                 currentCoroutineContext().ensureActive()
                 val result = exclusive {
+                    onStart(entry)
                     attempt.result ?: try {
                         Result.success(check(entry))
                     } catch (cancel: CancellationException) {

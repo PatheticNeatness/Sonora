@@ -42,6 +42,7 @@ data class AppSettings(
     val librarySongSort: SongSortOption = SongSortOption.DEFAULT,
     val playlistTrackSort: SongSortOption = SongSortOption.DEFAULT,
     val playlistStart: PlaylistStart = PlaylistStart.PLAYING,
+    val showPlaylistNumbers: Boolean = true,
     val libraryPlaylistSort: PlaylistSortOption = PlaylistSortOption.RECENTLY_ADDED,
     val libraryAlbumSort: AlbumSortOption = AlbumSortOption.RECENTLY_ADDED,
     val pinnedPlaylistIds: List<String> = emptyList(),
@@ -85,6 +86,7 @@ class AppPrefs(context: Context) {
             librarySongSort = readEnum(KEY_LIBRARY_SONG_SORT, SongSortOption.DEFAULT),
             playlistTrackSort = readEnum(KEY_PLAYLIST_TRACK_SORT, SongSortOption.DEFAULT),
             playlistStart = readEnum(KEY_PLAYLIST_START, PlaylistStart.PLAYING),
+            showPlaylistNumbers = prefs.getBoolean(KEY_PLAYLIST_NUMBERS, true),
             libraryPlaylistSort = readEnum(KEY_LIBRARY_PLAYLIST_SORT, PlaylistSortOption.RECENTLY_ADDED),
             libraryAlbumSort = readEnum(KEY_LIBRARY_ALBUM_SORT, AlbumSortOption.RECENTLY_ADDED),
             pinnedPlaylistIds = readPinnedPlaylistIds(),
@@ -180,6 +182,11 @@ class AppPrefs(context: Context) {
     fun setLibrarySongSort(option: SongSortOption) {
         prefs.edit().putString(KEY_LIBRARY_SONG_SORT, option.name).apply()
         _settings.value = _settings.value.copy(librarySongSort = option)
+    }
+
+    fun setShowPlaylistNumbers(show: Boolean) {
+        prefs.edit().putBoolean(KEY_PLAYLIST_NUMBERS, show).apply()
+        _settings.value = _settings.value.copy(showPlaylistNumbers = show)
     }
 
     fun setPlaylistStart(mode: PlaylistStart) {
@@ -285,6 +292,7 @@ class AppPrefs(context: Context) {
         const val KEY_LIBRARY_SONG_SORT = "library_song_sort"
         const val KEY_PLAYLIST_TRACK_SORT = "playlist_track_sort"
         const val KEY_PLAYLIST_START = "playlist_start"
+        const val KEY_PLAYLIST_NUMBERS = "show_playlist_numbers"
         const val KEY_LIBRARY_PLAYLIST_SORT = "library_playlist_sort"
         const val KEY_LIBRARY_ALBUM_SORT = "library_album_sort"
         const val KEY_PINNED_PLAYLISTS = "pinned_playlists"

@@ -5,10 +5,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -21,6 +28,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -88,6 +97,10 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import com.sonora.music.SonoraApp
@@ -100,6 +113,7 @@ import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
 import com.sonora.music.update.UpdateState
+import com.sonora.music.update.AppReleaseInfo
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -347,13 +361,63 @@ fun SonoraRoot() {
     val activeLocale = remember(configuration) { configuration.locales[0] ?: Locale.getDefault() }
     val strings = remember(settings.language, activeLocale) { stringsFor(settings.language, activeLocale) }
 
+    val updater = container.updater
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, strings) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            container.downloads.licenseReports.collect { report ->
+                val summary = strings.licenseCheckResult(report.requested, report.failed)
+                Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    var pendingTag by rememberSaveable { mutableStateOf<String?>(null) }
+    val installPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val requested = pendingTag
+        pendingTag = null
+        val release = (updater.state.value as? UpdateState.Available)?.release
+        if (release != null && release.tagName == requested && context.packageManager.canRequestPackageInstalls()) {
+            updater.installUpdate(release)
+        }
+    }
+    val startUpdate: (AppReleaseInfo) -> Unit = { release ->
+        if (context.packageManager.canRequestPackageInstalls()) {
+            updater.installUpdate(release)
+        } else if (pendingTag == null) {
+            pendingTag = release.tagName
+            try {
+                installPermission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+            } catch (_: Exception) {
+                pendingTag = null
+                updater.installLaunchFailed()
+            }
+        }
+    }
+    LaunchedEffect(updateState, lifecycle) {
+        val installing = updateState as? UpdateState.Installing
+        if (installing?.confirmation != null) {
+            lifecycle.withResumed {
+                updater.takeConfirmation(installing)?.let { intent ->
+                    try {
+                        context.startActivity(intent)
+                    } catch (_: Exception) {
+                        updater.installLaunchFailed()
+                    }
+                }
+            }
+        } else if (updateState is UpdateState.Error && !showSettings) {
+            Toast.makeText(context, (updateState as UpdateState.Error).message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     SonoraTheme(settings) {
         val indexReady by container.downloads.indexReady.collectAsStateWithLifecycle()
         if (!indexReady) {
             AppLoading(modifier = Modifier.fillMaxSize())
             return@SonoraTheme
         }
-        CompositionLocalProvider(LocalStrings provides strings) {
+        val licenses by container.downloads.licenseProgress.collectAsStateWithLifecycle()
+        CompositionLocalProvider(LocalStrings provides strings, LocalLicenseProgress provides licenses) {
         val nowPlayingOpen = showNowPlaying && hasNowPlaying
         LaunchedEffect(nowPlayingOpen) {
             if (!nowPlayingOpen) {
@@ -441,9 +505,17 @@ fun SonoraRoot() {
                 }
 
                 val detailCovered = showSettings || nowPlayingOpen || showLogin
-                when (val current = route) {
-                    Route.Tabs -> Unit
-                    is Route.PlaylistRoute -> ScreenLayer(covered = detailCovered) {
+                AnimatedContent(
+                    targetState = route as? Route.PlaylistRoute,
+                    modifier = Modifier.fillMaxSize(),
+                    transitionSpec = {
+                        if (safeTab != 2) EnterTransition.None togetherWith ExitTransition.None
+                        else (slideInHorizontally(tween(210)) { it / 12 } + fadeIn(tween(170))) togetherWith
+                            (slideOutHorizontally(tween(170)) { it / 14 } + fadeOut(tween(145)))
+                    },
+                    label = "Library playlist",
+                ) { current ->
+                    if (current != null) ScreenLayer(covered = detailCovered, interactive = current == route) {
                         PlaylistDetailScreen(
                             playlist = current.playlist,
                             repo = container.repo,
@@ -458,6 +530,9 @@ fun SonoraRoot() {
                             onOpenNowPlaying = openNowPlaying,
                         )
                     }
+                }
+                when (val current = route) {
+                    Route.Tabs, is Route.PlaylistRoute -> Unit
                     is Route.AlbumRoute -> ScreenLayer(covered = detailCovered) {
                         AlbumDetailScreen(
                             album = current.album,
@@ -530,6 +605,7 @@ fun SonoraRoot() {
                         sessionStore = container.sessionStore,
                         repo = container.repo,
                         updater = container.updater,
+                        onUpdate = startUpdate,
                         nativeFairPlay = container.nativeFairPlay,
                         onBack = { showSettings = false },
                         onSignIn = { showLogin = true },
@@ -604,12 +680,12 @@ fun SonoraRoot() {
             }
 
             when (val u = updateState) {
-                is UpdateState.Available -> if (dismissedUpdateTag != u.release.tagName) {
+                is UpdateState.Available -> if (!showSettings && dismissedUpdateTag != u.release.tagName) {
                     AlertDialog(
                         onDismissRequest = { dismissedUpdateTag = u.release.tagName },
                         title = { Text(strings.updateAvailableTitle(u.release.version)) },
                         text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (u.release.notes.isNotBlank()) {
                                     Text(
                                         text = u.release.notes,
@@ -625,10 +701,10 @@ fun SonoraRoot() {
                         },
                         confirmButton = {
                             if (!u.release.apkUrl.isNullOrBlank()) {
-                                Button(onClick = { container.updater.downloadApk(u.release) }) {
+                                Button(onClick = { startUpdate(u.release) }) {
                                     val sizeHint = u.release.apkSizeBytes.takeIf { it > 0L }
                                         ?.let { " (${formatBytes(it)})" }.orEmpty()
-                                    Text("${strings.download}$sizeHint")
+                                    Text("${strings.installUpdate}$sizeHint")
                                 }
                             } else if (u.release.htmlUrl.isNotBlank()) {
                                 Button(onClick = {
@@ -649,7 +725,7 @@ fun SonoraRoot() {
                         },
                     )
                 }
-                is UpdateState.Downloading -> if (dismissedUpdateTag != u.release.tagName) {
+                is UpdateState.Downloading -> if (!showSettings && dismissedUpdateTag != u.release.tagName) {
                     AlertDialog(
                         onDismissRequest = { dismissedUpdateTag = u.release.tagName },
                         title = { Text(strings.downloadingVersionTitle(u.release.version)) },
@@ -673,25 +749,14 @@ fun SonoraRoot() {
                         },
                     )
                 }
-                is UpdateState.ReadyToInstall -> if (dismissedUpdateTag != u.release.tagName) {
+                is UpdateState.Installing -> if (!showSettings && dismissedUpdateTag != u.release.tagName) {
                     AlertDialog(
                         onDismissRequest = { dismissedUpdateTag = u.release.tagName },
-                        title = { Text(strings.readyToInstallVersion(u.release.version)) },
-                        text = { Text(strings.readyToInstallMessage) },
+                        title = { Text(strings.installingUpdate) },
+                        text = { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) },
                         confirmButton = {
-                            Button(onClick = {
-                                dismissedUpdateTag = u.release.tagName
-                                try {
-                                    context.startActivity(container.updater.createInstallIntent(context, u.apkFile))
-                                } catch (_: Exception) {
-                                }
-                            }) {
-                                Text(strings.installUpdate)
-                            }
-                        },
-                        dismissButton = {
                             TextButton(onClick = { dismissedUpdateTag = u.release.tagName }) {
-                                Text(strings.later)
+                                Text(strings.hide)
                             }
                         },
                     )

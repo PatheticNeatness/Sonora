@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -39,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,17 +63,27 @@ import com.sonora.music.core.formatBytes
 import com.sonora.music.download.DownloadProgress
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.download.DownloadStatus
+import com.sonora.music.download.LicenseProgress
+import com.sonora.music.download.LicenseStep
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
 import kotlinx.coroutines.launch
 
-/** Both playlist menus use the complete playlist, independent of the visible search results. */
+internal val LocalLicenseProgress = compositionLocalOf<LicenseProgress?> { null }
+
+internal fun LicenseStep.label(strings: SonoraStrings) = when (this) {
+    LicenseStep.WAITING -> strings.waitingForInternet
+    LicenseStep.QUEUED -> strings.queued
+    LicenseStep.CHECKING -> strings.checkingOfflineLicenses
+}
+
+/** Downloads uses a null filter. Both playlist menus use the complete playlist. */
 @Composable
-internal fun rememberPlaylistLicenseCheck(
+internal fun rememberLicenseCheck(
     downloads: DownloadRepository,
     signedIn: Boolean,
     onSignIn: () -> Unit,
-): (suspend () -> List<Track>) -> Unit {
+): (suspend () -> List<Track>?) -> Unit {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -81,14 +93,18 @@ internal fun rememberPlaylistLicenseCheck(
         when {
             !signedIn -> onSignIn()
             checking -> notify(strings.checkingOfflineLicenses)
-            !NetworkState.isOnline(context) -> notify(strings.noInternet)
             else -> {
                 checking = true
-                notify(strings.checkingOfflineLicenses)
                 scope.launch {
                     try {
-                        runUiCatching { downloads.checkPlaylistLicenses(loadTracks()) }
-                            .onSuccess { notify(strings.licenseCheckResult(it.requested, it.failed)) }
+                        runUiCatching { downloads.enqueueLicenseCheck(loadTracks()) }
+                            .onSuccess { count ->
+                                notify(when {
+                                    count == 0 -> strings.licenseCheckResult(0, 0)
+                                    !NetworkState.isOnline(context) -> strings.waitingForInternet
+                                    else -> strings.checkingOfflineLicenses
+                                })
+                            }
                             .onFailure { notify(friendlyLoadMessage(it, strings.somethingWentWrong, strings)) }
                     } finally {
                         checking = false
@@ -110,6 +126,8 @@ fun DownloadsScreen(
     onSignIn: () -> Unit,
 ) {
     val saved by downloads.downloads.collectAsStateWithLifecycle()
+    val checkLicenses = rememberLicenseCheck(downloads, session != null, onSignIn)
+    val licenseProgress = LocalLicenseProgress.current
     val activeMap by downloads.active.collectAsStateWithLifecycle()
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
@@ -125,31 +143,6 @@ fun DownloadsScreen(
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val context = LocalContext.current
     val strings = LocalStrings.current
-    val scope = rememberCoroutineScope()
-    var licensingDir by remember { mutableStateOf<String?>(null) }
-
-    fun requestOfflineLicense(entry: OfflineTrack) {
-        if (licensingDir != null) return
-        if (session == null) return onSignIn()
-        if (!NetworkState.isOnline(context)) {
-            Toast.makeText(context, strings.noInternet, Toast.LENGTH_SHORT).show()
-            return
-        }
-        licensingDir = entry.dirName
-        scope.launch {
-            try {
-                val error = runUiCatching { downloads.retryOfflineLicense(entry) }.exceptionOrNull()
-                val message = when {
-                    error == null -> strings.offlineAudio
-                    NetworkState.isNetworkFailure(error) -> strings.noInternet
-                    else -> strings.offlineLicenseUnavailable
-                }
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-            } finally {
-                licensingDir = null
-            }
-        }
-    }
 
     artworkLookupTrack?.let { lookupTrack ->
         OfflineArtworkLookupDialog(
@@ -199,7 +192,8 @@ fun DownloadsScreen(
                         Text(strings.tabDownloads, fontWeight = FontWeight.SemiBold)
                         if (saved.isNotEmpty()) {
                             Text(
-                                strings.savedCountSummary(saved.size, formatBytes(totalBytes)),
+                                if (licenseProgress == null) strings.savedCountSummary(saved.size, formatBytes(totalBytes))
+                                else "${licenseProgress.done}/${licenseProgress.total} · ${licenseProgress.step.label(strings)}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -213,9 +207,16 @@ fun DownloadsScreen(
                                 Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.checkOfflineLicenses) },
+                                    leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        checkLicenses { null }
+                                    },
+                                )
                                 RemoveDownloadMenuItem(
                                     text = strings.removeAllDownloads,
-                                    showDividerAbove = false,
                                     onClick = {
                                         showMenu = false
                                         showRemoveAllConfirm = true
@@ -268,6 +269,7 @@ fun DownloadsScreen(
                 item { SectionHeader(title = strings.savedOnDevice) }
                 itemsIndexed(saved, key = { index, entry -> "saved-${entry.track.stableKey}-$index" }) { index, entry ->
                     val isCurrent = activeTrackKey == entry.track.stableKey
+                    val licenseStep = if (entry.requiresOnlineLicense) licenseProgress?.stepFor(entry.track) else null
                     var rowMenuOpen by remember { mutableStateOf(false) }
                     Row(
                         modifier = Modifier
@@ -303,7 +305,8 @@ fun DownloadsScreen(
                             )
                             val qualityTag = entry.quality?.shortTag()?.takeIf { it.isNotBlank() }
                             val lyricsTag = if (entry.hasLyrics) strings.lyricsLabel else null
-                            val fullLabel = if (entry.requiresOnlineLicense) strings.needsOnlineLicense else strings.offlineAudio
+                            val fullLabel = licenseStep?.label(strings)
+                                ?: if (entry.requiresOnlineLicense) strings.needsOnlineLicense else strings.offlineAudio
                             Text(
                                 text = if (entry.kind == OfflineKind.FULL) {
                                     listOfNotNull(fullLabel, qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
@@ -330,7 +333,7 @@ fun DownloadsScreen(
                         if (isCurrent) {
                             TrackPlayingIndicator(isPlaying = isTrackPlaying)
                         }
-                        if (licensingDir == entry.dirName) {
+                        if (licenseStep == LicenseStep.CHECKING) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         }
                         if (entry.kind == OfflineKind.PREVIEW) {
@@ -350,10 +353,10 @@ fun DownloadsScreen(
                                     if (entry.requiresOnlineLicense) {
                                         DropdownMenuItem(
                                             text = { Text(strings.retryOfflineLicense) },
-                                            enabled = licensingDir == null,
+                                            enabled = licenseStep == null,
                                             onClick = {
                                                 rowMenuOpen = false
-                                                requestOfflineLicense(entry)
+                                                checkLicenses { listOf(entry.track) }
                                             },
                                         )
                                     }
@@ -426,7 +429,11 @@ private fun DownloadActiveCard(
                 }
                 DownloadStatus.FAILED -> {
                     Text(
-                        if (item.licenseFailed) strings.offlineLicenseDownloadFailed else item.message ?: strings.downloadFailed,
+                        when {
+                            item.connectionFailed -> strings.noInternet
+                            item.licenseFailed -> strings.offlineLicenseDownloadFailed
+                            else -> item.message ?: strings.downloadFailed
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )

@@ -290,20 +290,52 @@ class SonoraStrings(
     val qualityHiResLabel: String,
     val qualityHiResDetail: String,
 ) {
+    val installingUpdate: String
+        get() = when (languageCode) {
+            "ru" -> "Устанавливаем обновление…"
+            "fr" -> "Installation de la mise à jour…"
+            "ko" -> "업데이트 설치 중…"
+            else -> "Installing update…"
+        }
+
+    val waitingForInternet: String
+        get() = when (languageCode) {
+            "ru" -> "Ожидаем подключения к интернету"
+            "fr" -> "En attente de connexion Internet"
+            "ko" -> "인터넷 연결 대기 중"
+            else -> "Waiting for internet"
+        }
+
+    val playlistNumbersTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Номера треков в плейлистах"
+            "fr" -> "Numéros des titres dans les playlists"
+            "ko" -> "플레이리스트 곡 번호"
+            else -> "Playlist track numbers"
+        }
+
+    val playlistNumbersDescription: String
+        get() = when (languageCode) {
+            "ru" -> "Показывать порядковый номер перед каждым треком"
+            "fr" -> "Afficher la position de chaque titre"
+            "ko" -> "각 곡 앞에 순서 표시"
+            else -> "Show each song’s position before its title"
+        }
+
     val checkOfflineLicenses: String
         get() = when (languageCode) {
-            "ru" -> "Проверить офлайн-лицензии"
-            "fr" -> "Vérifier les licences hors ligne"
-            "ko" -> "오프라인 라이선스 확인"
-            else -> "Check offline licenses"
+            "ru" -> "Исправить лицензии"
+            "fr" -> "Réparer les licences"
+            "ko" -> "라이선스 복구"
+            else -> "Fix licenses"
         }
 
     val checkingOfflineLicenses: String
         get() = when (languageCode) {
-            "ru" -> "Проверяем офлайн-лицензии…"
-            "fr" -> "Vérification des licences hors ligne…"
-            "ko" -> "오프라인 라이선스 확인 중…"
-            else -> "Checking offline licenses…"
+            "ru" -> "Загружаем заново…"
+            "fr" -> "Nouveau téléchargement…"
+            "ko" -> "다시 다운로드 중…"
+            else -> "Downloading again…"
         }
 
     fun licenseCheckResult(requested: Int, failed: Int): String {
@@ -322,18 +354,18 @@ class SonoraStrings(
 
     val offlineLicenseDownloadFailed: String
         get() = when (languageCode) {
-            "ru" -> "Загрузка не удалась. Не удалось получить офлайн-лицензию."
-            "fr" -> "Échec du téléchargement. Licence hors ligne indisponible."
-            "ko" -> "오프라인 라이선스를 받지 못해 다운로드에 실패했습니다."
-            else -> "Download failed. Couldn’t get an offline license."
+            "ru" -> "Ни для одного из доступных вариантов не удалось получить офлайн-лицензию."
+            "fr" -> "Aucune qualité disponible n’a obtenu de licence hors ligne."
+            "ko" -> "사용 가능한 모든 음질에서 오프라인 라이선스를 받지 못했습니다."
+            else -> "None of the available versions could be licensed for offline playback."
         }
 
     val retryOfflineLicense: String
         get() = when (languageCode) {
-            "ru" -> "Повторить запрос офлайн-лицензии"
-            "fr" -> "Redemander la licence hors ligne"
-            "ko" -> "오프라인 라이선스 다시 요청"
-            else -> "Retry offline license"
+            "ru" -> "Исправить лицензию"
+            "fr" -> "Réparer la licence"
+            "ko" -> "라이선스 복구"
+            else -> "Fix license"
         }
 
     val offlineLicenseUnavailable: String
@@ -639,10 +671,10 @@ class SonoraStrings(
 
     val playlistSearchPlaceholder: String
         get() = when (languageCode) {
-            "ru" -> "Найти трек, альбом или исполнителя"
-            "fr" -> "Rechercher un titre, album ou artiste"
-            "ko" -> "노래, 앨범 또는 아티스트 찾기"
-            else -> "Find song, album, or artist"
+            "ru" -> "Поиск в плейлисте"
+            "fr" -> "Rechercher dans la playlist"
+            "ko" -> "플레이리스트 검색"
+            else -> "Search playlist"
         }
 
     val noMatchingSongsTitle: String

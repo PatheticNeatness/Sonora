@@ -2,10 +2,6 @@ package com.sonora.music.update
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.core.content.FileProvider
 import com.sonora.music.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +26,7 @@ data class GitHubReleaseAsset(
     val name: String = "",
     @SerialName("browser_download_url") val browserDownloadUrl: String = "",
     val size: Long = 0L,
+    val digest: String? = null,
 )
 
 @Serializable
@@ -54,6 +51,7 @@ data class AppReleaseInfo(
     val apkName: String?,
     val apkSizeBytes: Long,
     val publishedAt: String,
+    val digest: String? = null,
 )
 
 sealed interface UpdateState {
@@ -62,13 +60,12 @@ sealed interface UpdateState {
     data class UpToDate(val currentVersion: String) : UpdateState
     data class Available(val release: AppReleaseInfo) : UpdateState
     data class Downloading(val release: AppReleaseInfo, val progress: Float) : UpdateState
-    data class ReadyToInstall(val release: AppReleaseInfo, val apkFile: File) : UpdateState
+    data class Installing(val release: AppReleaseInfo, val sessionId: Int, val confirmation: Intent? = null) : UpdateState
     data class Error(val message: String) : UpdateState
 }
 
 /**
- * Checks GitHub Releases for newer versions of Sonora and optionally downloads the release APK
- * into app cache for sideload installation via FileProvider.
+ * Checking never starts installation. Only an explicit Update action can submit a session.
  */
 class UpdateChecker(
     context: Context,
@@ -97,14 +94,17 @@ class UpdateChecker(
         get() = if (isConfigured) "https://github.com/$githubRepo/releases" else null
 
     fun checkForUpdates(manual: Boolean = false) {
-        if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
+        val previous = _state.value
+        if (previous is UpdateState.Checking || previous is UpdateState.Downloading ||
+            previous is UpdateState.Installing || (!manual && previous !is UpdateState.Idle)
+        ) return
         if (!isConfigured) {
             if (manual) {
                 _state.value = UpdateState.Error("GitHub repository is not configured for this build.")
             }
             return
         }
-        _state.value = UpdateState.Checking
+        if (!_state.compareAndSet(previous, UpdateState.Checking)) return
         scope.launch {
             runCatching { fetchLatestRelease() }
                 .onSuccess { release ->
@@ -128,18 +128,14 @@ class UpdateChecker(
         }
     }
 
-    fun downloadApk(release: AppReleaseInfo) {
+    fun installUpdate(release: AppReleaseInfo) {
         val url = release.apkUrl ?: return
-        if (_state.value is UpdateState.Downloading) return
-        _state.value = UpdateState.Downloading(release, 0f)
+        if (!_state.compareAndSet(UpdateState.Available(release), UpdateState.Downloading(release, 0f))) return
         scope.launch {
             runCatching {
                 val dir = File(appContext.cacheDir, "updates").apply { mkdirs() }
                 dir.listFiles()?.forEach { it.delete() }
-                val safeName = (release.apkName ?: "Sonora-${release.tagName}.apk")
-                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                val target = File(dir, safeName)
-                val temp = File(dir, "$safeName.part")
+                val temp = File(dir, "sonora-update.apk")
                 val request = Request.Builder()
                     .url(url)
                     .header("User-Agent", "Sonora/$currentVersion")
@@ -170,13 +166,14 @@ class UpdateChecker(
                         }
                     }
                 }
-                if (!temp.renameTo(target)) {
-                    temp.copyTo(target, overwrite = true)
+                try {
+                    verifyUpdateFile(temp, release)
+                    submitUpdate(appContext, temp, release.version) { id ->
+                        _state.value = UpdateState.Installing(release, id)
+                    }
+                } finally {
                     temp.delete()
                 }
-                target
-            }.onSuccess { apkFile ->
-                _state.value = UpdateState.ReadyToInstall(release, apkFile)
             }.onFailure { error ->
                 _state.value = UpdateState.Error(
                     error.message?.takeIf { it.isNotBlank() } ?: "Could not download update APK.",
@@ -185,18 +182,19 @@ class UpdateChecker(
         }
     }
 
-    fun createInstallIntent(context: Context, apkFile: File): Intent {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-            return Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-        val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", apkFile)
-        return Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+    internal fun installStatus(id: Int, status: Int, confirmation: Intent?) {
+        val current = _state.value as? UpdateState.Installing ?: return
+        if (id != current.sessionId) return
+        _state.compareAndSet(current, current.afterStatus(status, confirmation))
+    }
+
+    fun takeConfirmation(state: UpdateState.Installing): Intent? {
+        val intent = state.confirmation ?: return null
+        return if (_state.compareAndSet(state, state.copy(confirmation = null))) intent else null
+    }
+
+    fun installLaunchFailed() {
+        _state.value = UpdateState.Error("Could not open Android’s installer. Try again in Settings.")
     }
 
     private suspend fun fetchLatestRelease(): AppReleaseInfo? = withContext(Dispatchers.IO) {
@@ -212,7 +210,7 @@ class UpdateChecker(
             }
             val body = response.body?.string().orEmpty()
             val dto = json.decodeFromString<GitHubReleaseDto>(body)
-            if (dto.draft) return@withContext null
+            if (dto.draft || dto.prerelease) return@withContext null
             toReleaseInfo(dto)
         }
     }
@@ -231,13 +229,15 @@ class UpdateChecker(
                 apkName = apkAsset?.name?.takeIf { it.isNotBlank() },
                 apkSizeBytes = apkAsset?.size ?: 0L,
                 publishedAt = dto.publishedAt,
+                digest = apkAsset?.digest,
             )
         }
 
         fun selectApkAsset(assets: List<GitHubReleaseAsset>): GitHubReleaseAsset? {
             val apks = assets.filter { it.name.endsWith(".apk", ignoreCase = true) && it.browserDownloadUrl.isNotBlank() }
             if (apks.isEmpty()) return null
-            return apks.firstOrNull { !it.name.contains("debug", ignoreCase = true) } ?: apks.first()
+            return apks.firstOrNull { it.name.endsWith("-release.apk", ignoreCase = true) }
+                ?: apks.firstOrNull { !it.name.contains("debug", ignoreCase = true) }
         }
 
         fun normalizeVersion(raw: String): String =

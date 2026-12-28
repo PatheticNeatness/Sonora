@@ -705,6 +705,9 @@ fun TrackRow(
     val isDownloading = downloadState == TrackDownloadState.DOWNLOADING
     val isQueued = downloadState == TrackDownloadState.QUEUED
     val isOffline = downloadState.isSaved
+    val licenseStep = if (downloadState == TrackDownloadState.NEEDS_CONNECTION) {
+        LocalLicenseProgress.current?.stepFor(track)
+    } else null
     val rawProgress = downloadProgress?.coerceIn(0f, 1f)
     val subtitleText = remember(track.artist, track.album) {
         when {
@@ -811,7 +814,7 @@ fun TrackRow(
                         SavedTrackIcon(downloadState, subtitleColor, Modifier.size(13.dp))
                     }
                     Text(
-                        text = subtitleText,
+                        text = licenseStep?.let { "${it.label(LocalStrings.current)} · $subtitleText" } ?: subtitleText,
                         style = MaterialTheme.typography.bodySmall,
                         color = subtitleColor,
                         maxLines = 1,
@@ -840,7 +843,9 @@ fun TrackRow(
                     }
                 }
             }
-            if (isCurrent) {
+            if (licenseStep == com.sonora.music.download.LicenseStep.CHECKING) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else if (isCurrent) {
                 TrackPlayingIndicator(isPlaying = isPlaying)
             } else if (isQueued) {
                 Text(
