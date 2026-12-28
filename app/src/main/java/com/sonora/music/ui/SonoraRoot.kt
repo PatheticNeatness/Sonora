@@ -14,6 +14,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
@@ -78,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -455,6 +457,19 @@ fun SonoraRoot() {
                 LocalShowDownloadQuality provides settings.showDownloadQualityBadge,
             ) {
                 val tabsCovered = route != Route.Tabs || showSettings || nowPlayingOpen || showLogin
+                val playlistOpen = route is Route.PlaylistRoute
+                // Match the bottom-tab cross transition when a playlist opens or closes:
+                // the tabs slide/fade slightly left while the playlist enters from the right.
+                val tabsShift by animateFloatAsState(
+                    targetValue = if (playlistOpen) 1f else 0f,
+                    animationSpec = tween(if (playlistOpen) 160 else 190),
+                    label = "Tabs playlist shift",
+                )
+                val tabsAlpha by animateFloatAsState(
+                    targetValue = if (playlistOpen) 0f else 1f,
+                    animationSpec = tween(if (playlistOpen) 130 else 170),
+                    label = "Tabs playlist fade",
+                )
                 ScreenLayer(covered = tabsCovered) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
@@ -462,7 +477,13 @@ fun SonoraRoot() {
                     ) {
                         AnimatedContent(
                             targetState = safeTab,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    // Outgoing tabs use /20, incoming tabs use /18, like tab switches.
+                                    translationX = -size.width * tabsShift / if (playlistOpen) 20f else 18f
+                                    alpha = tabsAlpha
+                                },
                             transitionSpec = {
                                 if (targetState == initialState) {
                                     EnterTransition.None togetherWith ExitTransition.None
@@ -535,14 +556,17 @@ fun SonoraRoot() {
                     targetState = route as? Route.PlaylistRoute,
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
-                        if (safeTab != 2 || (targetState == null && route != Route.Tabs)) {
-                            EnterTransition.None togetherWith ExitTransition.None
-                        } else {
-                            (slideInHorizontally(tween(210)) { it / 12 } + fadeIn(tween(170))) togetherWith
-                                (slideOutHorizontally(tween(170)) { it / 14 } + fadeOut(tween(145)))
+                        val enterFromRight = slideInHorizontally(tween(190)) { it / 18 } + fadeIn(tween(170))
+                        val exitToRight = slideOutHorizontally(tween(160)) { it / 20 } + fadeOut(tween(130))
+                        val exitToLeft = slideOutHorizontally(tween(160)) { -it / 20 } + fadeOut(tween(130))
+                        when {
+                            targetState != null && initialState == null -> enterFromRight togetherWith ExitTransition.None
+                            targetState != null -> enterFromRight togetherWith exitToLeft
+                            initialState != null && route == Route.Tabs -> EnterTransition.None togetherWith exitToRight
+                            else -> EnterTransition.None togetherWith ExitTransition.None
                         }
                     },
-                    label = "Library playlist",
+                    label = "Playlist detail",
                 ) { current ->
                     if (current != null) ScreenLayer(covered = detailCovered, interactive = current == route) {
                         PlaylistDetailScreen(
