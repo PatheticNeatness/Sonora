@@ -89,6 +89,8 @@ class UpdateChecker(
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
     private var installWatchJob: Job? = null
+    @Volatile
+    private var lastCheckedAtMs: Long = 0L
 
     val isConfigured: Boolean
         get() = githubRepo.isNotBlank() && githubRepo.contains("/")
@@ -96,11 +98,16 @@ class UpdateChecker(
     val releasesPageUrl: String?
         get() = if (isConfigured) "https://github.com/$githubRepo/releases" else null
 
-    fun checkForUpdates(manual: Boolean = false) {
+    fun checkForUpdates(
+        manual: Boolean = false,
+        minIntervalMs: Long = AUTO_CHECK_MIN_INTERVAL_MS,
+    ) {
         val previous = _state.value
+        val now = System.currentTimeMillis()
         if (previous is UpdateState.Checking || previous is UpdateState.Downloading ||
-            previous is UpdateState.Installing || (!manual && previous !is UpdateState.Idle)
+            previous is UpdateState.Installing
         ) return
+        if (!manual && !shouldRunAutoUpdateCheck(previous, lastCheckedAtMs, now, minIntervalMs)) return
         if (!isConfigured) {
             if (manual) {
                 _state.value = UpdateState.Error("GitHub repository is not configured for this build.")
@@ -111,6 +118,7 @@ class UpdateChecker(
         scope.launch {
             runCatching { fetchLatestRelease() }
                 .onSuccess { release ->
+                    lastCheckedAtMs = System.currentTimeMillis()
                     if (release == null) {
                         _state.value = UpdateState.UpToDate(currentVersion)
                     } else if (isNewerVersion(release.version, currentVersion)) {
@@ -125,7 +133,7 @@ class UpdateChecker(
                             error.message?.takeIf { it.isNotBlank() } ?: "Could not check GitHub for updates.",
                         )
                     } else {
-                        _state.value = UpdateState.Idle
+                        _state.value = if (previous is UpdateState.UpToDate) previous else UpdateState.Idle
                     }
                 }
         }
@@ -171,7 +179,7 @@ class UpdateChecker(
                 }
                 try {
                     verifyUpdateFile(temp, release)
-                    submitUpdate(appContext, temp, release.version) { id ->
+                    submitUpdate(appContext, temp, release.version, release.htmlUrl) { id ->
                         _state.value = UpdateState.Installing(release, id)
                         watchInstallSession(release, id)
                     }
@@ -257,6 +265,21 @@ class UpdateChecker(
     }
 
     companion object {
+        const val AUTO_CHECK_MIN_INTERVAL_MS = 5 * 60 * 1000L
+
+        internal fun shouldRunAutoUpdateCheck(
+            state: UpdateState,
+            lastCheckedAtMs: Long,
+            nowMs: Long,
+            minIntervalMs: Long = AUTO_CHECK_MIN_INTERVAL_MS,
+        ): Boolean {
+            val eligibleState = state is UpdateState.Idle ||
+                state is UpdateState.UpToDate ||
+                state is UpdateState.Error
+            if (!eligibleState) return false
+            return lastCheckedAtMs <= 0L || (nowMs - lastCheckedAtMs) >= minIntervalMs
+        }
+
         fun toReleaseInfo(dto: GitHubReleaseDto): AppReleaseInfo {
             val version = normalizeVersion(dto.tagName.ifBlank { dto.name })
             val apkAsset = selectApkAsset(dto.assets)

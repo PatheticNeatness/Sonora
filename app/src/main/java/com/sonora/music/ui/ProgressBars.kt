@@ -9,33 +9,33 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.sonora.music.core.PlayerProgressBarStyle
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val WAVEFORM_PROFILE = floatArrayOf(
@@ -46,10 +46,8 @@ private val WAVEFORM_PROFILE = floatArrayOf(
 )
 
 /**
- * Shared visual renderer for every player progress bar style. Used by the fullscreen player
- * (under its touch slider for non-slider styles) and by the Settings live previews.
+ * Convenience overload for static previews (e.g. Settings).
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ProgressBarVisual(
     style: PlayerProgressBarStyle,
@@ -59,25 +57,49 @@ fun ProgressBarVisual(
     trackColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val safeFraction = fraction.coerceIn(0f, 1f)
+    ProgressBarVisual(
+        style = style,
+        progress = { fraction },
+        isPlaying = isPlaying,
+        activeColor = activeColor,
+        trackColor = trackColor,
+        modifier = modifier,
+    )
+}
+
+/**
+ * Shared visual renderer for every player progress bar style. Reads [progress] and animation
+ * phases inside the draw phase so playback progress glides smoothly at 60–120 FPS without
+ * per-frame recompositions.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ProgressBarVisual(
+    style: PlayerProgressBarStyle,
+    progress: () -> Float,
+    isPlaying: Boolean,
+    activeColor: Color,
+    trackColor: Color,
+    modifier: Modifier = Modifier,
+) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         when (style) {
             PlayerProgressBarStyle.WAVY -> {
-                val waveAmplitude by animateFloatAsState(
+                val waveAmplitude = animateFloatAsState(
                     targetValue = if (isPlaying) 1f else 0f,
                     animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
                     label = "progressWaveAmplitude",
                 )
                 LinearWavyProgressIndicator(
-                    progress = { safeFraction },
+                    progress = { progress().coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth(),
                     color = activeColor,
                     trackColor = trackColor,
-                    amplitude = { waveAmplitude },
+                    amplitude = { waveAmplitude.value },
                 )
             }
             PlayerProgressBarStyle.LINEAR -> LinearProgressIndicator(
-                progress = { safeFraction },
+                progress = { progress().coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
                 color = activeColor,
                 trackColor = trackColor,
@@ -85,6 +107,7 @@ fun ProgressBarVisual(
             PlayerProgressBarStyle.BOLD -> Canvas(
                 modifier = Modifier.fillMaxWidth().height(24.dp),
             ) {
+                val safeFraction = progress().coerceIn(0f, 1f)
                 val stroke = 9.dp.toPx()
                 val thumbRadius = 8.5.dp.toPx()
                 val pad = thumbRadius + 2.dp.toPx()
@@ -110,62 +133,59 @@ fun ProgressBarVisual(
                 }
                 drawCircle(color = activeColor, radius = thumbRadius, center = Offset(activeX, y))
             }
-            PlayerProgressBarStyle.SEGMENTED -> Row(
+            PlayerProgressBarStyle.SEGMENTED -> Canvas(
                 modifier = Modifier.fillMaxWidth().height(24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                val safeFraction = progress().coerceIn(0f, 1f)
                 val segments = 20
-                val activeCount = (safeFraction * segments).roundToInt().coerceIn(0, segments)
-                repeat(segments) { index ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(6.dp)
-                            .clip(CircleShape)
-                            .background(if (index < activeCount) activeColor else trackColor),
+                val gap = 2.5.dp.toPx()
+                val segHeight = 6.dp.toPx()
+                val top = (size.height - segHeight) / 2f
+                val segWidth = ((size.width - gap * (segments - 1)) / segments).coerceAtLeast(1f)
+                val corner = CornerRadius(segHeight / 2f, segHeight / 2f)
+                val cursor = safeFraction * segments
+                for (index in 0 until segments) {
+                    val fill = (cursor - index).coerceIn(0f, 1f)
+                    val x = index * (segWidth + gap)
+                    drawRoundRect(
+                        color = lerp(trackColor, activeColor, fill),
+                        topLeft = Offset(x, top),
+                        size = Size(segWidth, segHeight),
+                        cornerRadius = corner,
                     )
                 }
             }
             PlayerProgressBarStyle.DOTTED -> Canvas(
                 modifier = Modifier.fillMaxWidth().height(24.dp),
             ) {
+                val safeFraction = progress().coerceIn(0f, 1f)
                 val dots = 22
                 val smallRadius = 2.2.dp.toPx()
                 val bigRadius = 3.4.dp.toPx()
                 val pad = bigRadius + 1.dp.toPx()
                 val y = size.height / 2f
                 val spacing = (size.width - pad * 2f) / (dots - 1).coerceAtLeast(1)
-                val activeCount = (safeFraction * dots).roundToInt().coerceIn(0, dots)
+                val cursor = safeFraction * dots
                 for (index in 0 until dots) {
-                    val active = index < activeCount
+                    val fill = (cursor - index).coerceIn(0f, 1f)
                     drawCircle(
-                        color = if (active) activeColor else trackColor,
-                        radius = if (active) bigRadius else smallRadius,
+                        color = lerp(trackColor, activeColor, fill),
+                        radius = smallRadius + (bigRadius - smallRadius) * fill,
                         center = Offset(pad + spacing * index, y),
                     )
                 }
             }
             PlayerProgressBarStyle.WAVEFORM -> {
-                val livePulse by animateFloatAsState(
+                val livePulse = animateFloatAsState(
                     targetValue = if (isPlaying) 1f else 0f,
                     animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
                     label = "waveformLivePulse",
                 )
-                val phase = if (isPlaying) {
-                    val transition = rememberInfiniteTransition(label = "waveformPhase")
-                    val p by transition.animateFloat(
-                        initialValue = 0f,
-                        targetValue = (2.0 * PI).toFloat(),
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 1400, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart,
-                        ),
-                        label = "waveformPhaseVal",
-                    )
-                    p
-                } else 0f
+                val phaseState = rememberPhaseState(isPlaying, durationMillis = 1400, label = "waveformPhase")
                 Canvas(modifier = Modifier.fillMaxWidth().height(28.dp)) {
+                    val safeFraction = progress().coerceIn(0f, 1f)
+                    val phase = phaseState.value
+                    val pulse = livePulse.value
                     val count = WAVEFORM_PROFILE.size
                     val pad = 4.dp.toPx()
                     val usableWidth = (size.width - pad * 2f).coerceAtLeast(1f)
@@ -178,17 +198,18 @@ fun ProgressBarVisual(
 
                     for (i in 0 until count) {
                         val cx = pad + step * (i + 0.5f)
-                        val played = cx <= activeX
+                        val barLeft = cx - barWidth / 2f
+                        val barFill = ((activeX - barLeft) / barWidth).coerceIn(0f, 1f)
                         val distToHead = abs(cx - activeX) / usableWidth
                         val headBoost = if (distToHead < 0.09f) {
-                            (1f - distToHead / 0.09f) * 0.18f * livePulse *
+                            (1f - distToHead / 0.09f) * 0.16f * pulse *
                                 (0.5f + 0.5f * sin(phase + i * 0.7f))
                         } else 0f
                         val amp = (WAVEFORM_PROFILE[i] + headBoost).coerceIn(0.18f, 1f)
                         val barHeight = (maxHalf * 2f * amp).coerceAtLeast(barWidth)
                         drawRoundRect(
-                            color = if (played) activeColor else trackColor,
-                            topLeft = Offset(cx - barWidth / 2f, centerY - barHeight / 2f),
+                            color = lerp(trackColor, activeColor, barFill),
+                            topLeft = Offset(barLeft, centerY - barHeight / 2f),
                             size = Size(barWidth, barHeight),
                             cornerRadius = radius,
                         )
@@ -203,73 +224,85 @@ fun ProgressBarVisual(
                     )
                 }
             }
-            PlayerProgressBarStyle.CAPSULE -> Canvas(
-                modifier = Modifier.fillMaxWidth().height(24.dp),
-            ) {
-                val trackHeight = 11.dp.toPx()
-                val top = (size.height - trackHeight) / 2f
-                val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
-                drawRoundRect(
-                    color = trackColor,
-                    topLeft = Offset(0f, top),
-                    size = Size(size.width, trackHeight),
-                    cornerRadius = corner,
-                )
-                val fillWidth = (size.width * safeFraction).coerceIn(trackHeight, size.width)
-                if (safeFraction > 0.002f) {
+            PlayerProgressBarStyle.CAPSULE -> {
+                val trackClip = remember { Path() }
+                Canvas(
+                    modifier = Modifier.fillMaxWidth().height(24.dp),
+                ) {
+                    val safeFraction = progress().coerceIn(0f, 1f)
+                    val trackHeight = 11.dp.toPx()
+                    val top = (size.height - trackHeight) / 2f
+                    val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
                     drawRoundRect(
-                        color = activeColor,
+                        color = trackColor,
                         topLeft = Offset(0f, top),
-                        size = Size(fillWidth, trackHeight),
+                        size = Size(size.width, trackHeight),
                         cornerRadius = corner,
                     )
-                    // Subtle glossy sheen along top edge
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.22f),
-                        topLeft = Offset(2.dp.toPx(), top + 1.5.dp.toPx()),
-                        size = Size((fillWidth - 4.dp.toPx()).coerceAtLeast(0f), trackHeight * 0.32f),
-                        cornerRadius = corner,
-                    )
-                    // Crisp inner cap indicator near playhead
-                    val notchWidth = 2.4.dp.toPx()
-                    val notchHeight = trackHeight * 0.56f
-                    val notchX = (fillWidth - trackHeight * 0.45f).coerceIn(notchWidth, size.width - notchWidth * 2f)
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.88f),
-                        topLeft = Offset(notchX, top + (trackHeight - notchHeight) / 2f),
-                        size = Size(notchWidth, notchHeight),
-                        cornerRadius = CornerRadius(notchWidth / 2f, notchWidth / 2f),
-                    )
+                    val fillWidth = size.width * safeFraction
+                    if (fillWidth > 0.5f) {
+                        trackClip.reset()
+                        trackClip.addRoundRect(
+                            RoundRect(
+                                rect = Rect(0f, top, size.width, top + trackHeight),
+                                cornerRadius = corner,
+                            ),
+                        )
+                        clipPath(trackClip) {
+                            drawRoundRect(
+                                color = activeColor,
+                                topLeft = Offset(0f, top),
+                                size = Size(fillWidth.coerceAtLeast(trackHeight * 0.5f), trackHeight),
+                                cornerRadius = corner,
+                            )
+                            // Subtle glossy sheen along top edge
+                            val sheenWidth = (fillWidth - 4.dp.toPx()).coerceAtLeast(0f)
+                            if (sheenWidth > 1f) {
+                                drawRoundRect(
+                                    color = Color.White.copy(alpha = 0.22f),
+                                    topLeft = Offset(2.dp.toPx(), top + 1.5.dp.toPx()),
+                                    size = Size(sheenWidth, trackHeight * 0.32f),
+                                    cornerRadius = corner,
+                                )
+                            }
+                            // Crisp inner cap indicator near playhead
+                            if (fillWidth >= trackHeight * 0.7f) {
+                                val notchWidth = 2.4.dp.toPx()
+                                val notchHeight = trackHeight * 0.56f
+                                val notchX = (fillWidth - trackHeight * 0.45f)
+                                    .coerceIn(notchWidth, size.width - notchWidth * 2f)
+                                drawRoundRect(
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    topLeft = Offset(notchX, top + (trackHeight - notchHeight) / 2f),
+                                    size = Size(notchWidth, notchHeight),
+                                    cornerRadius = CornerRadius(notchWidth / 2f, notchWidth / 2f),
+                                )
+                            }
+                        }
+                    }
                 }
             }
             PlayerProgressBarStyle.HARMONIC -> {
-                val waveAmp by animateFloatAsState(
+                val waveAmp = animateFloatAsState(
                     targetValue = if (isPlaying) 1f else 0.15f,
                     animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
                     label = "harmonicWaveAmp",
                 )
-                val phase = if (isPlaying) {
-                    val transition = rememberInfiniteTransition(label = "harmonicPhase")
-                    val p by transition.animateFloat(
-                        initialValue = 0f,
-                        targetValue = (2.0 * PI).toFloat(),
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 1600, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart,
-                        ),
-                        label = "harmonicPhaseVal",
-                    )
-                    p
-                } else 0f
+                val phaseState = rememberPhaseState(isPlaying, durationMillis = 1600, label = "harmonicPhase")
+                val primaryPath = remember { Path() }
+                val overtonePath = remember { Path() }
                 Canvas(modifier = Modifier.fillMaxWidth().height(28.dp)) {
+                    val safeFraction = progress().coerceIn(0f, 1f)
+                    val phase = phaseState.value
+                    val amp = waveAmp.value
                     val pad = 8.dp.toPx()
                     val startX = pad
                     val endX = size.width - pad
                     val usable = (endX - startX).coerceAtLeast(1f)
                     val activeX = startX + usable * safeFraction
                     val midY = size.height / 2f
-                    val primaryAmp = 5.5.dp.toPx() * waveAmp
-                    val overtoneAmp = 3.8.dp.toPx() * waveAmp
+                    val primaryAmp = 5.5.dp.toPx() * amp
+                    val overtoneAmp = 3.6.dp.toPx() * amp
 
                     // Unplayed track
                     drawLine(
@@ -280,18 +313,18 @@ fun ProgressBarVisual(
                         cap = StrokeCap.Round,
                     )
 
-                    if (activeX > startX + 1f) {
-                        val steps = 48
-                        val dx = (activeX - startX) / steps
-                        val overtonePath = Path()
-                        val primaryPath = Path()
+                    val activeSpan = activeX - startX
+                    if (activeSpan > 1f) {
+                        val steps = 72
+                        val dx = activeSpan / steps
+                        primaryPath.reset()
+                        overtonePath.reset()
                         for (i in 0..steps) {
                             val x = startX + dx * i
                             val norm = (x - startX) / usable
-                            val taper = sin(PI * (i.toFloat() / steps).coerceIn(0f, 1f)).toFloat()
-                                .coerceAtLeast(0.25f)
-                            val y1 = midY + sin(norm * 26.0 - phase).toFloat() * primaryAmp * taper
-                            val y2 = midY + sin(norm * 46.0 + phase * 1.4).toFloat() * overtoneAmp * taper
+                            val edgeTaper = sin(PI * (i.toFloat() / steps).coerceIn(0f, 1f)).toFloat()
+                            val y1 = midY + sin(norm * 26.0 - phase).toFloat() * primaryAmp * edgeTaper
+                            val y2 = midY + sin(norm * 46.0 + phase * 1.4).toFloat() * overtoneAmp * edgeTaper
                             if (i == 0) {
                                 primaryPath.moveTo(x, y1)
                                 overtonePath.moveTo(x, y2)
@@ -325,25 +358,16 @@ fun ProgressBarVisual(
                 }
             }
             PlayerProgressBarStyle.SPECTRUM -> {
-                val activeMotion by animateFloatAsState(
+                val activeMotion = animateFloatAsState(
                     targetValue = if (isPlaying) 1f else 0f,
                     animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
                     label = "spectrumMotion",
                 )
-                val phase = if (isPlaying) {
-                    val transition = rememberInfiniteTransition(label = "spectrumPhase")
-                    val p by transition.animateFloat(
-                        initialValue = 0f,
-                        targetValue = (2.0 * PI).toFloat(),
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 1200, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart,
-                        ),
-                        label = "spectrumPhaseVal",
-                    )
-                    p
-                } else 0f
+                val phaseState = rememberPhaseState(isPlaying, durationMillis = 1200, label = "spectrumPhase")
                 Canvas(modifier = Modifier.fillMaxWidth().height(26.dp)) {
+                    val safeFraction = progress().coerceIn(0f, 1f)
+                    val phase = phaseState.value
+                    val motion = activeMotion.value
                     val bars = 26
                     val pad = 3.dp.toPx()
                     val usable = (size.width - pad * 2f).coerceAtLeast(1f)
@@ -352,21 +376,19 @@ fun ProgressBarVisual(
                     val baseline = size.height - 2.dp.toPx()
                     val maxH = size.height - 4.dp.toPx()
                     val minH = 3.5.dp.toPx()
-                    val activeCount = (safeFraction * bars).roundToInt().coerceIn(0, bars)
+                    val cursor = safeFraction * bars
                     val corner = CornerRadius(barW / 2f, barW / 2f)
 
                     for (i in 0 until bars) {
-                        val played = i < activeCount
+                        val barFill = (cursor - i).coerceIn(0f, 1f)
                         val baseProfile = 0.38f + 0.42f * abs(sin(i * 0.85 + 0.6)).toFloat()
-                        val dance = 0.20f * sin(phase * 2.0 + i * 1.15).toFloat() * activeMotion
-                        val h = if (played) {
-                            (maxH * (baseProfile + dance).coerceIn(0.24f, 1f)).coerceAtLeast(minH)
-                        } else {
-                            (minH + 2.dp.toPx() * (i % 3 == 0).let { if (it) 1f else 0.4f })
-                        }
+                        val dance = 0.20f * sin(phase * 2.0 + i * 1.15).toFloat() * motion
+                        val activeH = (maxH * (baseProfile + dance).coerceIn(0.24f, 1f)).coerceAtLeast(minH)
+                        val idleH = minH + 2.dp.toPx() * if (i % 3 == 0) 1f else 0.4f
+                        val h = idleH + (activeH - idleH) * barFill
                         val x = pad + step * (i + 0.5f) - barW / 2f
                         drawRoundRect(
-                            color = if (played) activeColor else trackColor,
+                            color = lerp(trackColor, activeColor, barFill),
                             topLeft = Offset(x, baseline - h),
                             size = Size(barW, h),
                             cornerRadius = corner,
@@ -377,4 +399,23 @@ fun ProgressBarVisual(
             PlayerProgressBarStyle.SLIDER -> Unit
         }
     }
+}
+
+@Composable
+private fun rememberPhaseState(
+    isPlaying: Boolean,
+    durationMillis: Int,
+    label: String,
+): State<Float> {
+    if (!isPlaying) return remember { mutableFloatStateOf(0f) }
+    val transition = rememberInfiniteTransition(label = label)
+    return transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = durationMillis, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "${label}Val",
+    )
 }

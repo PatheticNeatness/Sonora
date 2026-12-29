@@ -93,4 +93,17 @@ class ManualChecksAndUpdateTest {
         assertTrue(state.afterStatus(PackageInstaller.STATUS_FAILURE_INVALID, null) is UpdateState.Error)
         assertEquals(UpdateState.Idle, state.afterStatus(PackageInstaller.STATUS_SUCCESS, null))
     }
+
+    @Test fun autoUpdateCheckRunsOnOpenAndReChecksAfterIntervalWithoutInterruptingActiveOffer() {
+        val t0 = 1_000_000L
+        val interval = UpdateChecker.AUTO_CHECK_MIN_INTERVAL_MS
+
+        assertTrue(UpdateChecker.shouldRunAutoUpdateCheck(UpdateState.Idle, 0L, t0, interval))
+        assertFalse(UpdateChecker.shouldRunAutoUpdateCheck(UpdateState.UpToDate("1.12.1"), t0, t0 + 60_000L, interval))
+        assertTrue(UpdateChecker.shouldRunAutoUpdateCheck(UpdateState.UpToDate("1.12.1"), t0, t0 + interval, interval))
+        assertTrue(UpdateChecker.shouldRunAutoUpdateCheck(UpdateState.Error("offline"), t0, t0 + interval, interval))
+        assertFalse(UpdateChecker.shouldRunAutoUpdateCheck(UpdateState.Available(release), t0, t0 + interval * 5, interval))
+        assertFalse(UpdateChecker.shouldRunAutoUpdateCheck(UpdateState.Downloading(release, 0.5f), 0L, t0, interval))
+        assertFalse(UpdateChecker.shouldRunAutoUpdateCheck(UpdateState.Installing(release, 1), 0L, t0, interval))
+    }
 }

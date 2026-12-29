@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.PackageInfoCompat
@@ -33,7 +35,13 @@ internal fun verifyUpdateFile(file: File, release: AppReleaseInfo) {
 }
 
 @Suppress("DEPRECATION")
-internal fun submitUpdate(context: Context, apk: File, version: String, onSession: (Int) -> Unit) {
+internal fun submitUpdate(
+    context: Context,
+    apk: File,
+    version: String,
+    originUrl: String? = null,
+    onSession: (Int) -> Unit,
+) {
     val manager = context.packageManager
     val archive = manager.getPackageArchiveInfo(apk.path, 0) ?: throw IOException("Invalid APK.")
     if (archive.packageName != context.packageName || archive.versionName != version ||
@@ -43,9 +51,18 @@ internal fun submitUpdate(context: Context, apk: File, version: String, onSessio
     val installer = manager.packageInstaller
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
         setAppPackageName(context.packageName)
+        setAppLabel("Sonora")
         setSize(apk.length())
-        if (Build.VERSION.SDK_INT >= 31) {
+        setInstallReason(PackageManager.INSTALL_REASON_USER)
+        originUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let { url ->
+            setOriginatingUri(Uri.parse(url))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            setInstallScenario(PackageManager.INSTALL_SCENARIO_FAST)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            setRequestUpdateOwnership(true)
         }
     }
     val id = installer.createSession(params)

@@ -297,12 +297,6 @@ fun SonoraRoot() {
     var downloadsFocusTrackKey by remember { mutableStateOf<String?>(null) }
     var libraryRevision by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        if (container.prefs.settings.value.checkUpdatesOnStartup) {
-            container.updater.checkForUpdates(manual = false)
-        }
-    }
-
     // The floating bottom chrome hides once scrolling passes a small drag threshold and slides
     // back smoothly after scrolling settles — without cancelling/launching coroutines on every 1px frame.
     val scope = rememberCoroutineScope()
@@ -376,6 +370,12 @@ fun SonoraRoot() {
 
     val updater = container.updater
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, settings.checkUpdatesOnStartup) {
+        if (!settings.checkUpdatesOnStartup) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            updater.checkForUpdates(manual = false)
+        }
+    }
     LaunchedEffect(lifecycle, strings) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             container.downloads.licenseReports.collect { report ->

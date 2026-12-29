@@ -116,6 +116,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -1014,14 +1015,52 @@ private fun SeekProgressBar(
     sliderValue: Float,
     durationMs: Long,
     isPlaying: Boolean,
+    isBuffering: Boolean,
+    dragging: Boolean,
     onDragChange: (Float) -> Unit,
     onDragFinished: () -> Unit,
     useArtworkBg: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val range = 0f..durationMs.toFloat().coerceAtLeast(1f)
+    val safeDuration = durationMs.toFloat().coerceAtLeast(1f)
+    val range = 0f..safeDuration
     val enabled = durationMs > 0L
-    val fraction = (sliderValue / durationMs.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val smoothFraction = remember { mutableFloatStateOf((sliderValue / safeDuration).coerceIn(0f, 1f)) }
+
+    if (dragging) {
+        smoothFraction.floatValue = (sliderValue / safeDuration).coerceIn(0f, 1f)
+    }
+
+    LaunchedEffect(isPlaying, isBuffering, dragging, durationMs, sliderValue) {
+        if (dragging) return@LaunchedEffect
+        if (durationMs <= 0L) {
+            smoothFraction.floatValue = 0f
+            return@LaunchedEffect
+        }
+        val anchorMs = sliderValue.toDouble().coerceIn(0.0, durationMs.toDouble())
+        if (!isPlaying || isBuffering) {
+            smoothFraction.floatValue = (anchorMs / durationMs.toDouble()).toFloat().coerceIn(0f, 1f)
+            return@LaunchedEffect
+        }
+        val currentDisplayedMs = smoothFraction.floatValue.toDouble() * durationMs.toDouble()
+        val drift = anchorMs - currentDisplayedMs
+        // Snap immediately on track change or explicit seek; otherwise smoothly absorb tiny poll jitter.
+        val startMs = if (kotlin.math.abs(drift) > 900.0) anchorMs else currentDisplayedMs
+        val initialError = anchorMs - startMs
+        val maxProjectedMs = minOf(durationMs.toDouble(), anchorMs + 700.0)
+        var startFrameMs = -1L
+        while (true) {
+            withFrameMillis { frameMs ->
+                if (startFrameMs < 0L) startFrameMs = frameMs
+                val elapsedMs = (frameMs - startFrameMs).coerceAtLeast(0L).toDouble()
+                val correctionFactor = (elapsedMs / 220.0).coerceIn(0.0, 1.0)
+                val projected = (startMs + initialError * correctionFactor + elapsedMs)
+                    .coerceIn(0.0, maxProjectedMs)
+                smoothFraction.floatValue = (projected / durationMs.toDouble()).toFloat().coerceIn(0f, 1f)
+            }
+        }
+    }
+
     val activeColor = if (useArtworkBg) Color.White else MaterialTheme.colorScheme.primary
     val trackColor = if (useArtworkBg) {
         Color.White.copy(alpha = 0.28f)
@@ -1040,7 +1079,7 @@ private fun SeekProgressBar(
 
     if (style == PlayerProgressBarStyle.SLIDER) {
         Slider(
-            value = sliderValue,
+            value = if (dragging) sliderValue else (smoothFraction.floatValue * safeDuration).coerceIn(0f, safeDuration),
             onValueChange = onDragChange,
             onValueChangeFinished = onDragFinished,
             valueRange = range,
@@ -1057,8 +1096,8 @@ private fun SeekProgressBar(
     ) {
         ProgressBarVisual(
             style = style,
-            fraction = fraction,
-            isPlaying = isPlaying,
+            progress = { smoothFraction.floatValue },
+            isPlaying = isPlaying && !isBuffering,
             activeColor = activeColor,
             trackColor = trackColor,
             modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -1126,6 +1165,8 @@ private fun PlayerTransportSection(
             sliderValue = sliderValue,
             durationMs = durationMs,
             isPlaying = isPlaying,
+            isBuffering = isBuffering,
+            dragging = dragging,
             onDragChange = onDragChange,
             onDragFinished = onDragFinished,
             useArtworkBg = useArtworkBg,
