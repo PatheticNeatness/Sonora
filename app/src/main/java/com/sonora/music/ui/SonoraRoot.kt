@@ -13,11 +13,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
@@ -32,7 +30,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -52,7 +49,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
@@ -86,7 +82,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -94,7 +89,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -353,61 +347,13 @@ fun SonoraRoot() {
     var showSettings by remember { mutableStateOf(false) }
     var showLogin by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
-    val playerProgress = remember { Animatable(0f) }
-    val playerAnimJob = remember { mutableStateOf<Job?>(null) }
-    var rootHeightPx by remember { mutableFloatStateOf(1f) }
+    var nowPlayingPresentation by remember { mutableIntStateOf(0) }
     val focusManager = LocalFocusManager.current
     val openNowPlaying: () -> Unit = {
         if (container.playback.state.value.nowPlaying != null) {
             focusManager.clearFocus()
+            nowPlayingPresentation++
             showNowPlaying = true
-            playerAnimJob.value?.cancel()
-            playerAnimJob.value = scope.launch {
-                playerProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.94f, stiffness = 480f),
-                )
-            }
-        }
-    }
-    val closeNowPlaying: (Float) -> Unit = { initialVelocity ->
-        showNowPlaying = false
-        playerAnimJob.value?.cancel()
-        playerAnimJob.value = scope.launch {
-            playerProgress.animateTo(
-                targetValue = 0f,
-                initialVelocity = initialVelocity.coerceIn(-14f, 0f),
-                animationSpec = spring(dampingRatio = 0.96f, stiffness = 580f),
-            )
-        }
-    }
-    val onPlayerDragDelta: (Float) -> Unit = { deltaFraction ->
-        playerAnimJob.value?.cancel()
-        scope.launch {
-            playerProgress.snapTo((playerProgress.value + deltaFraction).coerceIn(0f, 1f))
-        }
-    }
-    val onPlayerDragEnd: (Float) -> Unit = { velocityFractionPerSec ->
-        val shouldClose = playerProgress.value < 0.82f || velocityFractionPerSec < -1.0f
-        if (shouldClose) {
-            closeNowPlaying(velocityFractionPerSec)
-        } else {
-            showNowPlaying = true
-            playerAnimJob.value?.cancel()
-            playerAnimJob.value = scope.launch {
-                playerProgress.animateTo(
-                    targetValue = 1f,
-                    initialVelocity = velocityFractionPerSec.coerceIn(0f, 14f),
-                    animationSpec = spring(dampingRatio = 0.94f, stiffness = 520f),
-                )
-            }
-        }
-    }
-    LaunchedEffect(hasNowPlaying) {
-        if (!hasNowPlaying) {
-            showNowPlaying = false
-            playerAnimJob.value?.cancel()
-            playerProgress.snapTo(0f)
         }
     }
     var dismissedUpdateTag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -567,9 +513,7 @@ fun SonoraRoot() {
             }
         }
         BackHandler(enabled = showLogin) { showLogin = false }
-        BackHandler(enabled = nowPlayingOpen && !showLogin) {
-            closeNowPlaying(0f)
-        }
+        BackHandler(enabled = nowPlayingOpen && !showLogin) { showNowPlaying = false }
         BackHandler(enabled = showSettings && !nowPlayingOpen && !showLogin) { showSettings = false }
         BackHandler(enabled = route != Route.Tabs && !showSettings && !nowPlayingOpen && !showLogin) { route = Route.Tabs }
 
@@ -793,8 +737,7 @@ fun SonoraRoot() {
 
             FloatingBottomChrome(
                 chromeVisible = chromeVisible,
-                hiddenByOverlay = showSettings || showLogin,
-                playerExpansion = { playerProgress.value },
+                hiddenByOverlay = showSettings || nowPlayingOpen || showLogin,
                 playback = container.playback,
                 tabs = tabs,
                 selectedTab = safeTab,
@@ -840,90 +783,61 @@ fun SonoraRoot() {
                 }
             }
 
-            val showPlayerOverlay = hasNowPlaying && (showNowPlaying || playerProgress.value > 0.004f)
-            if (showPlayerOverlay) {
-                val playerSheetShape = remember { RoundedCornerShape(28.dp) }
-                val density = LocalDensity.current
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onSizeChanged { rootHeightPx = it.height.coerceAtLeast(1).toFloat() },
-                ) {
-                    // Subtle backdrop dim that fades directly with player expansion
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = (playerProgress.value * 0.42f).coerceIn(0f, 0.42f) }
-                            .background(Color.Black),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val p = playerProgress.value.coerceIn(0f, 1f)
-                                val collapse = 1f - p
-                                transformOrigin = TransformOrigin(0.5f, 0.86f)
-                                scaleX = 1f - 0.07f * collapse
-                                scaleY = 1f - 0.16f * collapse
-                                translationY = collapse * (rootHeightPx * 0.28f)
-                                // Stay 100% solid through most of the collapse, then melt smoothly into the MiniPlayer.
-                                alpha = (p / 0.28f).coerceIn(0f, 1f)
-                                clip = collapse > 0.005f
-                                shape = playerSheetShape
-                                shadowElevation = if (collapse > 0.005f) with(density) { 18.dp.toPx() } * p else 0f
-                            },
-                    ) {
-                        ScreenLayer(covered = !nowPlayingOpen, interactive = nowPlayingOpen) {
-                            NowPlayingScreen(
-                                playback = container.playback,
-                                repo = container.repo,
-                                downloads = container.downloads,
-                                lyricsRepo = container.lyrics,
-                                signedIn = session != null,
-                                artworkBackground = settings.nowPlayingArtworkBackground,
-                                animateBackground = settings.nowPlayingAnimateBackground,
-                                progressBarStyle = settings.nowPlayingProgressBarStyle,
-                                isExpanded = nowPlayingOpen,
-                                expansionProgress = { playerProgress.value },
-                                onDragDelta = onPlayerDragDelta,
-                                onDragEnd = onPlayerDragEnd,
-                                onRequireSignIn = { showLogin = true },
-                                onLocateInOrigin = { origin, track ->
-                                    closeNowPlaying(0f)
-                                    when (origin) {
-                                        is PlaybackOrigin.PlaylistOrigin -> {
-                                            route = Route.PlaylistRoute(origin.playlist, focusTrackKey = track.stableKey)
-                                        }
-                                        is PlaybackOrigin.AlbumOrigin -> {
-                                            route = Route.AlbumRoute(origin.album, focusTrackKey = track.stableKey)
-                                        }
-                                        is PlaybackOrigin.ChartsOrigin -> {
-                                            route = Route.ChartsRoute(origin.type, focusTrackKey = track.stableKey)
-                                        }
-                                        PlaybackOrigin.LibrarySongsOrigin -> {
-                                            route = Route.Tabs
-                                            tab = 2
-                                            libraryFocusRequest = 1 to track.stableKey
-                                        }
-                                        PlaybackOrigin.DownloadsOrigin -> {
-                                            route = Route.Tabs
-                                            tab = 3
-                                            downloadsFocusTrackKey = track.stableKey
-                                        }
-                                        PlaybackOrigin.None -> Unit
+            AnimatedVisibility(
+                visible = nowPlayingOpen,
+                modifier = Modifier.fillMaxSize(),
+                enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn(),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(),
+            ) {
+                // Once Now Playing starts its exit transition, stop swallowing touches and
+                // hide its semantics so a rapid minimize never traps input behind the layer.
+                ScreenLayer(covered = !nowPlayingOpen, interactive = nowPlayingOpen) {
+                    key(nowPlayingPresentation) {
+                        NowPlayingScreen(
+                            playback = container.playback,
+                            repo = container.repo,
+                            downloads = container.downloads,
+                            lyricsRepo = container.lyrics,
+                            signedIn = session != null,
+                            artworkBackground = settings.nowPlayingArtworkBackground,
+                            animateBackground = settings.nowPlayingAnimateBackground,
+                            progressBarStyle = settings.nowPlayingProgressBarStyle,
+                            onRequireSignIn = { showLogin = true },
+                            onLocateInOrigin = { origin, track ->
+                                showNowPlaying = false
+                                when (origin) {
+                                    is PlaybackOrigin.PlaylistOrigin -> {
+                                        route = Route.PlaylistRoute(origin.playlist, focusTrackKey = track.stableKey)
                                     }
-                                },
-                                onLocateInPlaylist = { playlist, track ->
-                                    closeNowPlaying(0f)
-                                    route = Route.PlaylistRoute(playlist, focusTrackKey = track.stableKey)
-                                },
-                                onOpenArtist = { artist ->
-                                    closeNowPlaying(0f)
-                                    route = Route.ArtistRoute(artist.id, artist.name)
-                                },
-                                onBack = { closeNowPlaying(0f) },
-                            )
-                        }
+                                    is PlaybackOrigin.AlbumOrigin -> {
+                                        route = Route.AlbumRoute(origin.album, focusTrackKey = track.stableKey)
+                                    }
+                                    is PlaybackOrigin.ChartsOrigin -> {
+                                        route = Route.ChartsRoute(origin.type, focusTrackKey = track.stableKey)
+                                    }
+                                    PlaybackOrigin.LibrarySongsOrigin -> {
+                                        route = Route.Tabs
+                                        tab = 2
+                                        libraryFocusRequest = 1 to track.stableKey
+                                    }
+                                    PlaybackOrigin.DownloadsOrigin -> {
+                                        route = Route.Tabs
+                                        tab = 3
+                                        downloadsFocusTrackKey = track.stableKey
+                                    }
+                                    PlaybackOrigin.None -> Unit
+                                }
+                            },
+                            onLocateInPlaylist = { playlist, track ->
+                                showNowPlaying = false
+                                route = Route.PlaylistRoute(playlist, focusTrackKey = track.stableKey)
+                            },
+                            onOpenArtist = { artist ->
+                                showNowPlaying = false
+                                route = Route.ArtistRoute(artist.id, artist.name)
+                            },
+                            onBack = { showNowPlaying = false },
+                        )
                     }
                 }
             }
@@ -1048,7 +962,6 @@ fun SonoraRoot() {
 private fun FloatingBottomChrome(
     chromeVisible: State<Boolean>,
     hiddenByOverlay: Boolean,
-    playerExpansion: () -> Float,
     playback: PlaybackCoordinator,
     tabs: List<TabSpec>,
     selectedTab: Int,
@@ -1070,19 +983,13 @@ private fun FloatingBottomChrome(
 ) {
     val density = LocalDensity.current
     val chromeEnterEasing = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f) }
-    val chromeExitEasing = remember { CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f) }
-    val tuckOffsetPx = with(density) { 18.dp.toPx() }
     AnimatedVisibility(
         visible = chromeVisible.value && !hiddenByOverlay,
-        modifier = modifier.graphicsLayer {
-            val p = playerExpansion().coerceIn(0f, 1f)
-            alpha = ((1f - p) / 0.55f).coerceIn(0f, 1f)
-            translationY = p * tuckOffsetPx
-        },
-        enter = slideInVertically(tween(240, easing = chromeEnterEasing)) { it } +
-            fadeIn(tween(190, easing = FastOutSlowInEasing)),
-        exit = slideOutVertically(tween(170, easing = chromeExitEasing)) { it } +
-            fadeOut(tween(130, easing = FastOutSlowInEasing)),
+        modifier = modifier,
+        enter = slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+            fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+        exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+            fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
     ) {
         val playbackState by playback.state.collectAsStateWithLifecycle()
         var renderedPlaybackState by remember { mutableStateOf(playbackState) }
