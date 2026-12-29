@@ -183,12 +183,15 @@ fun NowPlayingScreen(
     artworkBackground: Boolean = true,
     animateBackground: Boolean = true,
     progressBarStyle: PlayerProgressBarStyle = PlayerProgressBarStyle.SLIDER,
+    isExpanded: Boolean = true,
+    expansionProgress: () -> Float = { 1f },
+    onDragDelta: (Float) -> Unit = {},
+    onDragEnd: (Float) -> Unit = {},
     onRequireSignIn: () -> Unit,
     onLocateInOrigin: (PlaybackOrigin, Track) -> Unit,
     onLocateInPlaylist: (Playlist, Track) -> Unit,
     onOpenArtist: (Artist) -> Unit = {},
     onBack: () -> Unit,
-    onSwipeDismissed: () -> Unit = onBack,
 ) {
     val state by playback.state.collectAsStateWithLifecycle()
     val offline by downloads.downloads.collectAsStateWithLifecycle()
@@ -196,58 +199,12 @@ fun NowPlayingScreen(
     val checkLicenses = rememberLicenseCheck(downloads, signedIn, onRequireSignIn)
     val now = state.nowPlaying
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val dismissThresholdPx = with(density) { 104.dp.toPx() }
-    val dismissFlingVelocityPx = with(density) { 640.dp.toPx() }
-    val minimumVisiblePx = with(density) { 96.dp.toPx() }
-    var dismissDragOffset by remember { mutableFloatStateOf(0f) }
     var playerHeightPx by remember { mutableFloatStateOf(1f) }
-    val dragShape = remember { RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) }
-    val currentOnSwipeDismissed by rememberUpdatedState(onSwipeDismissed)
-    val dismissState = remember {
-        object {
-            var settleJob: Job? = null
-            var dismissed = false
-        }
-    }
-    fun cancelDismissSettle() {
-        dismissState.settleJob?.cancel()
-        dismissState.settleJob = null
-    }
-    fun triggerDismissSettle(velocityY: Float = 0f) {
-        if (dismissState.dismissed) return
-        cancelDismissSettle()
-        if (dismissDragOffset >= dismissThresholdPx || velocityY >= dismissFlingVelocityPx) {
-            dismissState.dismissed = true
-            val startOffset = dismissDragOffset
-            val targetOffset = playerHeightPx.coerceAtLeast(startOffset + with(density) { 240.dp.toPx() })
-            val remainingFraction = ((targetOffset - startOffset) / targetOffset.coerceAtLeast(1f)).coerceIn(0f, 1f)
-            val durationMs = (remainingFraction * 220f).toInt().coerceIn(100, 220)
-            dismissState.settleJob = scope.launch {
-                animate(
-                    initialValue = startOffset,
-                    targetValue = targetOffset,
-                    animationSpec = tween(durationMillis = durationMs, easing = FastOutLinearInEasing),
-                ) { value, _ ->
-                    dismissDragOffset = value
-                }
-                currentOnSwipeDismissed()
-            }
-            return
-        }
-        dismissState.settleJob = scope.launch {
-            animate(
-                initialValue = dismissDragOffset,
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium,
-                ),
-            ) { value, _ ->
-                dismissDragOffset = value
-            }
-        }
-    }
+    val dragRangePx = (playerHeightPx * 0.55f).coerceAtLeast(280f)
+    val currentExpansion by rememberUpdatedState(expansionProgress)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    var userDraggingPlayer by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showAboutSong by remember { mutableStateOf(false) }
@@ -306,17 +263,15 @@ fun NowPlayingScreen(
 
     BackHandler(enabled = showLyrics) { showLyrics = false }
 
-    // Swipe down at the top of the player to minimize it back into the mini player.
-    val dismissNestedScroll = remember(showLyrics) {
+    // Swipe down at the top of the player to smoothly collapse it back into the mini player.
+    val dismissNestedScroll = remember(showLyrics, dragRangePx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (showLyrics || dismissDragOffset <= 0f) return Offset.Zero
+                if (showLyrics || !isExpanded || currentExpansion() >= 0.999f) return Offset.Zero
                 if (available.y < 0f) {
-                    cancelDismissSettle()
-                    val next = (dismissDragOffset + available.y).coerceAtLeast(0f)
-                    val consumed = next - dismissDragOffset
-                    dismissDragOffset = next
-                    return Offset(0f, consumed)
+                    userDraggingPlayer = true
+                    currentOnDragDelta(-available.y / dragRangePx)
+                    return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
@@ -326,27 +281,26 @@ fun NowPlayingScreen(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                if (showLyrics || available.y <= 0f) return Offset.Zero
-                cancelDismissSettle()
-                val maxOffset = (playerHeightPx - minimumVisiblePx).coerceAtLeast(1f)
-                val next = (dismissDragOffset + available.y).coerceAtMost(maxOffset)
-                val consumedDy = next - dismissDragOffset
-                dismissDragOffset = next
-                return Offset(0f, consumedDy)
+                if (showLyrics || !isExpanded || available.y <= 0f) return Offset.Zero
+                userDraggingPlayer = true
+                currentOnDragDelta(-available.y / dragRangePx)
+                return Offset(0f, available.y)
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (showLyrics || dismissDragOffset <= 0f) return Velocity.Zero
-                triggerDismissSettle(available.y)
+                if (showLyrics || (!userDraggingPlayer && currentExpansion() >= 0.999f)) return Velocity.Zero
+                userDraggingPlayer = false
+                currentOnDragEnd(-available.y / dragRangePx)
                 return available
             }
         }
     }
 
-    LaunchedEffect(showLyrics) {
-        if (showLyrics) {
-            cancelDismissSettle()
-            dismissDragOffset = 0f
+    LaunchedEffect(isExpanded) {
+        if (!isExpanded) {
+            userDraggingPlayer = false
+        } else {
+            showLyrics = false
         }
     }
 
@@ -377,19 +331,19 @@ fun NowPlayingScreen(
         lyricsLoading = false
     }
 
-    // Keep system bar icons light while the rich dark artwork backdrop is displayed.
+    // Keep system bar icons light while the rich dark artwork backdrop is expanded.
     val view = LocalView.current
-    DisposableEffect(useArtworkBg, view) {
+    DisposableEffect(useArtworkBg, isExpanded, view) {
         val window = (view.context as? android.app.Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         val prevLightStatus = controller?.isAppearanceLightStatusBars
         val prevLightNav = controller?.isAppearanceLightNavigationBars
-        if (useArtworkBg && controller != null) {
+        if (useArtworkBg && isExpanded && controller != null) {
             controller.isAppearanceLightStatusBars = false
             controller.isAppearanceLightNavigationBars = false
         }
         onDispose {
-            if (useArtworkBg && controller != null) {
+            if (useArtworkBg && isExpanded && controller != null) {
                 prevLightStatus?.let { controller.isAppearanceLightStatusBars = it }
                 prevLightNav?.let { controller.isAppearanceLightNavigationBars = it }
             }
@@ -682,31 +636,19 @@ fun NowPlayingScreen(
                         if (pressed) {
                             safetyJob?.cancel()
                             safetyJob = null
-                        } else if (wasPressed && dismissDragOffset > 0f &&
-                            dismissState.settleJob?.isActive != true && !dismissState.dismissed
-                        ) {
+                        } else if (wasPressed && userDraggingPlayer) {
                             // Safety net if a drag was canceled before onPreFling fired.
                             safetyJob = scope.launch {
-                                delay(140)
-                                if (dismissDragOffset > 0f &&
-                                    dismissState.settleJob?.isActive != true && !dismissState.dismissed
-                                ) {
-                                    triggerDismissSettle(0f)
+                                delay(90)
+                                if (userDraggingPlayer) {
+                                    userDraggingPlayer = false
+                                    currentOnDragEnd(0f)
                                 }
                             }
                         }
                         wasPressed = pressed
                     }
                 }
-            }
-            .graphicsLayer {
-                val dragProgress = (dismissDragOffset / playerHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                translationY = dismissDragOffset
-                val scale = 1f - 0.025f * dragProgress
-                scaleX = scale
-                scaleY = scale
-                clip = dismissDragOffset > 0f
-                shape = dragShape
             },
     ) {
         if (useArtworkBg) {
@@ -722,19 +664,19 @@ fun NowPlayingScreen(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {
                     val headerDragState = rememberDraggableState { delta ->
-                        if (showLyrics || dismissState.dismissed) return@rememberDraggableState
-                        cancelDismissSettle()
-                        val maxOffset = (playerHeightPx - minimumVisiblePx).coerceAtLeast(1f)
-                        dismissDragOffset = (dismissDragOffset + delta).coerceIn(0f, maxOffset)
+                        if (showLyrics || !isExpanded) return@rememberDraggableState
+                        userDraggingPlayer = true
+                        currentOnDragDelta(-delta / dragRangePx)
                     }
                     TopAppBar(
                         modifier = Modifier.draggable(
                             state = headerDragState,
                             orientation = Orientation.Vertical,
-                            enabled = !showLyrics && !dismissState.dismissed,
+                            enabled = !showLyrics && isExpanded,
                             onDragStopped = { velocity ->
-                                if (dismissDragOffset > 0f || velocity >= dismissFlingVelocityPx) {
-                                    triggerDismissSettle(velocity)
+                                if (userDraggingPlayer || currentExpansion() < 0.999f) {
+                                    userDraggingPlayer = false
+                                    currentOnDragEnd(-velocity / dragRangePx)
                                 }
                             },
                         ),

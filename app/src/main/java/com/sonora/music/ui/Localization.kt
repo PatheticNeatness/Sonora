@@ -2966,6 +2966,13 @@ class SonoraStrings(
             "ko" -> "활동 시작"
             else -> "Formed"
         }
+
+    fun albumsLayoutToggleLabel(currentlyGrid: Boolean): String = when (languageCode) {
+        "ru" -> if (currentlyGrid) "Показать альбомы списком" else "Показать альбомы сеткой"
+        "fr" -> if (currentlyGrid) "Afficher les albums en liste" else "Afficher les albums en grille"
+        "ko" -> if (currentlyGrid) "앨범을 목록으로 보기" else "앨범을 그리드로 보기"
+        else -> if (currentlyGrid) "Show albums as list" else "Show albums as grid"
+    }
 }
 
 val EnglishStrings = SonoraStrings(

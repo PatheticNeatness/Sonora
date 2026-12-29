@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -65,6 +67,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -114,6 +117,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1755,6 +1759,7 @@ fun ArtistScreen(
     var refreshTick by remember(artistId) { mutableIntStateOf(0) }
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     var showAllTopTracks by remember(artistId) { mutableStateOf(false) }
+    var albumsGrid by remember(artistId) { mutableStateOf(false) }
     var bioExpanded by remember(artistId) { mutableStateOf(false) }
     var showAllSongs by remember(artistId) { mutableStateOf(false) }
     var allSongs by remember(artistId) { mutableStateOf<List<Track>>(emptyList()) }
@@ -2216,18 +2221,62 @@ fun ArtistScreen(
 
                                 if (info.albums.isNotEmpty()) {
                                     item(key = "artist-albums-header") {
-                                        SectionHeader(
-                                            title = strings.albums,
-                                            modifier = Modifier.padding(top = 18.dp, bottom = 12.dp),
-                                        )
-                                    }
-                                    item(key = "artist-albums-row") {
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 20.dp, end = 8.dp, top = 18.dp, bottom = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            itemsIndexed(info.albums, key = { index, album -> "album-${album.id}-$index" }) { _, album ->
-                                                AlbumCard(album = album, onClick = { onOpenAlbum(album) })
+                                            Text(
+                                                text = strings.albums,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            IconButton(onClick = { albumsGrid = !albumsGrid }) {
+                                                Icon(
+                                                    imageVector = if (albumsGrid) {
+                                                        Icons.AutoMirrored.Rounded.ViewList
+                                                    } else {
+                                                        Icons.Rounded.GridView
+                                                    },
+                                                    contentDescription = strings.albumsLayoutToggleLabel(albumsGrid),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (albumsGrid) {
+                                        val albumRows = info.albums.chunked(2)
+                                        itemsIndexed(
+                                            items = albumRows,
+                                            key = { rowIndex, row -> "artist-album-grid-$rowIndex-${row.firstOrNull()?.id}" },
+                                        ) { _, row ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                row.forEach { album ->
+                                                    ArtistAlbumGridCard(
+                                                        album = album,
+                                                        onClick = { onOpenAlbum(album) },
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                }
+                                                if (row.size < 2) Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    } else {
+                                        item(key = "artist-albums-row") {
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                itemsIndexed(info.albums, key = { index, album -> "album-${album.id}-$index" }) { _, album ->
+                                                    AlbumCard(album = album, onClick = { onOpenAlbum(album) })
+                                                }
                                             }
                                         }
                                     }
@@ -2318,6 +2367,54 @@ fun ArtistScreen(
             playback = playback,
             onDismiss = { artworkLookupTrack = null },
         )
+    }
+}
+
+@Composable
+private fun ArtistAlbumGridCard(
+    album: Album,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val subtitle = remember(album.releaseDate, album.trackCount, album.artist, strings.languageCode) {
+        val year = album.releaseDate.take(4).takeIf { it.length == 4 && it.all(Char::isDigit) }
+        val count = album.trackCount.takeIf { it > 0 }?.let { strings.trackCountText(it) }
+        listOfNotNull(year, count).joinToString(" · ").ifBlank { album.artist }
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+    ) {
+        Artwork(
+            url = album.artworkUrl,
+            contentDescription = album.title,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f),
+            shape = RoundedCornerShape(20.dp),
+            icon = Icons.Rounded.Album,
+            iconSize = 36.dp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = album.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (subtitle.isNotBlank()) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

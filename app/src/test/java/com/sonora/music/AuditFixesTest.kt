@@ -1095,6 +1095,8 @@ class AuditFixesTest {
             assertTrue(s.loadMoreSongs.isNotBlank())
             assertTrue(s.artistOriginLabel.isNotBlank())
             assertTrue(s.artistFormedLabel.isNotBlank())
+            assertTrue(s.albumsLayoutToggleLabel(true).isNotBlank())
+            assertTrue(s.albumsLayoutToggleLabel(false).isNotBlank())
         }
 
         assertEquals(
