@@ -17,8 +17,10 @@ A native Android client for Apple Music, built with Kotlin, Jetpack Compose, Med
 
 ### Audio Quality & On-Device Sound Enhancement
 - **Flexible quality controls** — independent Streaming and Download quality presets from High Efficiency (HE-AAC 64 kbps) and Standard/High Quality (AAC 128/256 kbps) up to Lossless and Hi-Res Lossless where supported by the device and active session. The Now Playing Audio Quality dialog displays both source quality and Android `AudioTrack` output details.
-- **Adaptive sound enhancer** — one-tap on-device restoration for 16-bit mono/stereo playback combining adaptive high-frequency harmonic reconstruction (strongest on older or rolled-off tracks, subtle on bright modern masters), noise-floor gating, gentle stereo stage widening above 240 Hz, and subtle mastering polish.
-- **Equalizer & tone shaping** — optional presets (**Clarity**, **Vocals**, **Bass boost**, **Old recordings** with independent rumble cut, treble lift, and quiet hiss reduction), signed bass/clarity sliders, effect strength blending, automatic headroom, stereo-linked peak limiting, 30 ms live crossfades, and a level-matched **Compare with original** A/B toggle. High-resolution PCM uses Media3's floating-point output and bypasses 16-bit effects automatically.
+- **Adaptive sound enhancer** — choose **Full sound** for bass, vocal presence and a wider stereo image, **Detail restoration** for subtle upper harmonics on dull recordings, or **Combined** for both. Adjust intensity and fine tuning independently of the equalizer. **Off** is the default. The former adaptive switch maps to Combined when enabled.
+- **Equalizer** — Clarity, Vocals, Bass boost and Old recordings presets with independent strength, bass and clarity controls. Old recordings also includes rumble cut, treble lift and a quiet hiss gate.
+- **Listening tip** — try Full sound at 55% with EQ off. Leave **Preserve volume** on for a close comparison, or turn it off for up to 1.5 dB of extra loudness when peaks allow. Enable adaptive noise reduction for steady hiss. **Compare with original** temporarily plays the unprocessed signal at a similar level and resets when you leave settings.
+- Effects run locally on decoded mono and stereo PCM (16/24/32-bit integer or float), with 30 ms transitions and a shared stereo peak limiter. High-resolution playback keeps Media3’s float output path. Multichannel and encoded passthrough bypass processing. Harmonic synthesis approximates missing treble and cannot recover lost source data or isolate individual instruments.
 
 ### Offline Downloads
 - **Background downloads** — download individual tracks, albums, playlists, or your entire library in the background alongside synced lyrics and cached high-resolution artwork.
@@ -50,7 +52,26 @@ $env:ANDROID_HOME = 'C:\devtools\android-sdk'
 .\gradlew.bat :app:assembleRelease
 ```
 
-APK outputs are also copied to the project root as `Sonora-v<versionName>-debug.apk` and `Sonora-v<versionName>-release.apk`. Release signing uses a custom keystore when configured via `sonora.keystorePath` / `SONORA_KEYSTORE_PATH` (plus password and key alias properties/env vars), falling back to the debug key for local sideload builds.
+The APKs in the project root are named `Sonora-v<versionName>-debug.apk` and `Sonora-v<versionName>-release.apk`. Debug builds and tests work without release credentials. Release builds require a dedicated keystore and fail if its configuration is missing.
+
+### Release signing
+
+Keep keystores outside the checkout. Supply credentials through environment variables or your user-level `~/.gradle/gradle.properties`. Never add signing credentials to the repository.
+
+| Environment variable | Gradle property |
+| --- | --- |
+| `SONORA_KEYSTORE_PATH` | `sonora.keystorePath` |
+| `SONORA_KEYSTORE_PASSWORD` | `sonora.keystorePassword` |
+| `SONORA_KEY_ALIAS` | `sonora.keyAlias` |
+| `SONORA_KEY_PASSWORD` | `sonora.keyPassword` |
+| `SONORA_PREVIOUS_KEYSTORE_PATH` | `sonora.previousKeystorePath` |
+| `SONORA_PREVIOUS_KEYSTORE_PASSWORD` | `sonora.previousKeystorePassword` |
+
+For **official GitHub APKs**, set all six values. The previous keystore contains the single original signing key and uses the same password for the key and store. Run `./gradlew :app:assembleRelease` and distribute the versioned **project-root APK**. Gradle uses Android SDK `apksigner` to create proof of rotation from the previous certificate to the release certificate. Android 9 and newer use the release key. Android 8 uses the previous signature for compatibility. Keep both keys for future releases.
+
+For a separate distribution without existing installations, omit both previous-key settings to sign with the release key alone. The intermediate APK under `app/build/outputs` also has only the release signature. It lacks the migration history needed by existing users.
+
+Verify the project-root APK before publishing with `apksigner verify --verbose --print-certs` and inspect its signer history with `apksigner lineage --in <apk> --print-certs -v`.
 
 ## Project Structure
 

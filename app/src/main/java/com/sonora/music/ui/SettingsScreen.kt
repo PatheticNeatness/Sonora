@@ -150,6 +150,8 @@ import com.sonora.music.core.ExpressiveSeedPalette
 import com.sonora.music.core.MAX_MINI_PLAYER_BUTTONS
 import com.sonora.music.core.MiniPlayerButton
 import com.sonora.music.core.PlayerProgressBarStyle
+import com.sonora.music.core.AdaptiveSound
+import com.sonora.music.core.EnhancementMode
 import com.sonora.music.core.SoundEnhancementPreset
 import com.sonora.music.core.SoundEnhancementSettings
 import com.sonora.music.core.ThemeMode
@@ -891,10 +893,10 @@ fun SettingsScreen(
                         item {
                             val audioSummary = buildList {
                                 add(effectiveStreaming.shortLabel)
-                                if (settings.soundEnhancement.detailRestoration) {
-                                    add(strings.detailRestorationShort)
+                                if (settings.soundEnhancement.adaptive.active) {
+                                    add(strings.modeLabel(settings.soundEnhancement.adaptive.mode))
                                 }
-                                if (settings.soundEnhancement.enabled) {
+                                if (settings.soundEnhancement.eqActive) {
                                     add(strings.soundPresetLabel(settings.soundEnhancement.preset))
                                 }
                             }.joinToString(" · ")
@@ -3355,6 +3357,55 @@ private fun SettingsGroupCard(content: @Composable () -> Unit) {
 }
 
 @Composable
+private fun AdaptiveSoundControls(sound: AdaptiveSound, update: (AdaptiveSound) -> Unit) {
+    val strings = LocalStrings.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Text(strings.detailRestorationTitle, style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        EnhancementMode.entries.forEach { mode ->
+            FilterChip(
+                selected = mode == sound.mode,
+                onClick = { update(sound.copy(mode = mode)) },
+                label = { Text(strings.modeLabel(mode)) },
+                leadingIcon = if (mode == sound.mode) {
+                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                } else null,
+            )
+        }
+    }
+    Text(
+        strings.modeDescription(sound.mode),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (sound.mode == EnhancementMode.OFF) return
+    SoundBoostSlider(strings.intensity, sound.intensity, { update(sound.copy(intensity = it)) }, steps = 19)
+    SettingsSwitchRow(strings.preserveVolume, strings.preserveVolumeHint, sound.preserveVolume) {
+        update(sound.copy(preserveVolume = it))
+    }
+    SettingsSwitchRow(strings.reduceNoise, strings.reduceNoiseHint, sound.reduceNoise) {
+        update(sound.copy(reduceNoise = it))
+    }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) strings.hide else strings.advancedSound)
+    }
+    if (expanded) {
+        if (sound.mode.full) {
+            SoundBoostSlider(strings.fullness, sound.fullness, { update(sound.copy(fullness = it)) })
+            SoundBoostSlider(strings.stereoWidth, sound.width, { update(sound.copy(width = it)) })
+            SoundBoostSlider(strings.vocalPresence, sound.presence, { update(sound.copy(presence = it)) })
+        }
+        SoundBoostSlider(strings.detailLevel, sound.detail, { update(sound.copy(detail = it)) })
+        if (sound.reduceNoise) {
+            SoundBoostSlider(strings.noiseLevel, sound.noiseReduction, { update(sound.copy(noiseReduction = it)) })
+        }
+        TextButton(onClick = {
+            update(AdaptiveSound(mode = sound.mode, preserveVolume = sound.preserveVolume, reduceNoise = sound.reduceNoise))
+        }) { Text(strings.resetSound) }
+    }
+}
+
+@Composable
 private fun SoundEnhancementBlock(
     settings: SoundEnhancementSettings,
     onChange: (SoundEnhancementSettings) -> Unit,
@@ -3364,12 +3415,9 @@ private fun SoundEnhancementBlock(
         if (settings.compareDry) onChange(settings.copy(compareDry = false))
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SettingsSwitchRow(
-            title = strings.detailRestorationTitle,
-            subtitle = strings.detailRestorationSubtitle,
-            checked = settings.detailRestoration,
-            onCheckedChange = { onChange(settings.copy(detailRestoration = it, compareDry = false)) },
-        )
+        AdaptiveSoundControls(settings.adaptive) {
+            onChange(settings.copy(adaptive = it, compareDry = false))
+        }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         SettingsSwitchRow(
             title = strings.soundEqualizerTitle,

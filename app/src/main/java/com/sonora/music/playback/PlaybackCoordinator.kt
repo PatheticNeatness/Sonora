@@ -177,6 +177,7 @@ class PlaybackCoordinator(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlaybackUiState())
     internal data class AudioOutput(val encoding: Int, val rate: Int, val channels: Int, val offload: Boolean)
+    internal val supportsEffects = MutableStateFlow(false)
     internal val audioOutput = MutableStateFlow<AudioOutput?>(null)
     internal val audioSettings get() = prefs.settings
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()

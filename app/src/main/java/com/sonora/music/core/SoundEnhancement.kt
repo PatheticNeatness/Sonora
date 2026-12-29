@@ -1,5 +1,44 @@
 package com.sonora.music.core
 
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class EnhancementMode(val full: Boolean, val restore: Boolean) {
+    OFF(false, false),
+    FULL(true, false),
+    DETAIL(false, true),
+    COMBINED(true, true),
+    ;
+
+    companion object {
+        fun fromLegacy(enabled: Boolean) = if (enabled) COMBINED else OFF
+    }
+}
+
+@Serializable
+data class AdaptiveSound(
+    val mode: EnhancementMode = EnhancementMode.OFF,
+    val intensity: Int = 55,
+    val preserveVolume: Boolean = true,
+    val reduceNoise: Boolean = false,
+    val fullness: Int = 50,
+    val width: Int = 50,
+    val detail: Int = 50,
+    val presence: Int = 50,
+    val noiseReduction: Int = 50,
+) {
+    val active: Boolean get() = mode != EnhancementMode.OFF && intensity > 0
+
+    fun normalized() = copy(
+        intensity = intensity.coerceIn(0, 100),
+        fullness = fullness.coerceIn(0, 100),
+        width = width.coerceIn(0, 100),
+        detail = detail.coerceIn(0, 100),
+        presence = presence.coerceIn(0, 100),
+        noiseReduction = noiseReduction.coerceIn(0, 100),
+    )
+}
+
 enum class SoundEnhancementPreset {
     CLARITY,
     VOCALS,
@@ -10,8 +49,7 @@ enum class SoundEnhancementPreset {
 /** On-device tone shaping and cleanup. Disabled by default so untouched playback stays bit-exact. */
 data class SoundEnhancementSettings(
     val enabled: Boolean = false,
-    /** Adaptive high-frequency harmonic restoration and gentle stereo widening (DSEE / Sound Enhancer style). */
-    val detailRestoration: Boolean = false,
+    val adaptive: AdaptiveSound = AdaptiveSound(),
     val preset: SoundEnhancementPreset = SoundEnhancementPreset.CLARITY,
     /** Low-shelf adjustment, -100..100. */
     val bassBoostPercent: Int = 0,
@@ -24,6 +62,6 @@ data class SoundEnhancementSettings(
     // Momentary comparison is deliberately never restored across launches.
     val compareDry: Boolean = false,
 ) {
-    val hasActiveProcessing: Boolean
-        get() = detailRestoration || (enabled && strengthPercent > 0)
+    val eqActive: Boolean get() = enabled && strengthPercent > 0
+    val hasActiveProcessing: Boolean get() = adaptive.active || eqActive
 }

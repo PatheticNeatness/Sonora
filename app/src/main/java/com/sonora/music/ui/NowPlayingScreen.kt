@@ -376,6 +376,7 @@ fun NowPlayingScreen(
     if (showQualityDialog && now != null) {
         val q = now.quality
         val output by playback.audioOutput.collectAsStateWithLifecycle()
+        val supportsEffects by playback.supportsEffects.collectAsStateWithLifecycle()
         val preferences by playback.audioSettings.collectAsStateWithLifecycle()
         val effects = preferences.soundEnhancement
         val context = LocalContext.current
@@ -456,17 +457,16 @@ fun NowPlayingScreen(
                         output?.let { sink ->
                             val format = formatAudioTrackEncoding(sink.encoding, strings.unknownOutput)
                             QualityDetailRow("AudioTrack", "$format · ${AudioQualityInfo.formatSampleRate(sink.rate)}")
-                            val eqOn = effects.enabled && effects.strengthPercent > 0
-                            val active = !sink.offload && sink.encoding == androidx.media3.common.C.ENCODING_PCM_16BIT &&
-                                sink.channels in 1..2 && effects.hasActiveProcessing
+                            val active = !sink.offload && supportsEffects && effects.hasActiveProcessing
+                            val mode = strings.modeLabel(effects.adaptive.mode)
                             QualityDetailRow(
                                 strings.soundEnhancementTitle,
                                 when {
                                     !active -> strings.effectBypass
                                     effects.compareDry -> strings.compareDry
-                                    effects.detailRestoration && eqOn ->
-                                        "${strings.detailRestorationShort} + ${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
-                                    effects.detailRestoration -> strings.detailRestorationShort
+                                    effects.adaptive.active && effects.eqActive ->
+                                        "$mode + ${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
+                                    effects.adaptive.active -> "$mode · ${effects.adaptive.intensity}%"
                                     else -> "${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
                                 },
                             )

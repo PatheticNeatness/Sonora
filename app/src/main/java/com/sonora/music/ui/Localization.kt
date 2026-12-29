@@ -12,6 +12,7 @@ import com.sonora.music.core.PlayerProgressBarStyle
 import com.sonora.music.core.PlaylistSortOption
 import com.sonora.music.core.SongDownloadFilter
 import com.sonora.music.core.SongSortOption
+import com.sonora.music.core.EnhancementMode
 import com.sonora.music.core.SoundEnhancementPreset
 import com.sonora.music.core.ThemeMode
 import java.util.Locale
@@ -414,21 +415,69 @@ class SonoraStrings(
             else -> "Adaptive sound enhancer"
         }
 
-    val detailRestorationSubtitle: String
-        get() = when (languageCode) {
-            "ru" -> "Восстанавливает высокие детали и мягко расширяет сцену (в духе DSEE / Sound Enhancer) — заметнее на старых и сжатых треках"
-            "fr" -> "Restaure les détails aigus et ouvre la scène stéréo (façon DSEE / Sound Enhancer) — idéal sur les anciens titres et au quotidien"
-            "ko" -> "손실된 고음 디테일을 복원하고 스테레오 공간을 넓힙니다(DSEE / Sound Enhancer 스타일) — 오래된 곡과 일반 곡 모두에 효과적"
-            else -> "Restores upper-frequency detail and gently widens stereo stage (DSEE / Sound Enhancer style) — strongest on older and compressed tracks"
-        }
+    private fun audioText(en: String, ru: String, fr: String, ko: String) = when (languageCode) {
+        "ru" -> ru
+        "fr" -> fr
+        "ko" -> ko
+        else -> en
+    }
 
-    val detailRestorationShort: String
-        get() = when (languageCode) {
-            "ru" -> "Адаптивное улучшение"
-            "fr" -> "Amélioration adaptative"
-            "ko" -> "어댑티브 향상"
-            else -> "Adaptive enhancer"
-        }
+    fun modeLabel(mode: EnhancementMode) = when (mode) {
+        EnhancementMode.OFF -> audioText("Off", "Выкл.", "Désactivé", "끄기")
+        EnhancementMode.FULL -> audioText("Full sound", "Объёмное звучание", "Son ample", "풍부한 사운드")
+        EnhancementMode.DETAIL -> audioText("Detail restoration", "Восстановление деталей", "Restauration des détails", "디테일 복원")
+        EnhancementMode.COMBINED -> audioText("Combined", "Комбинированный режим", "Combiné", "결합 모드")
+    }
+
+    fun modeDescription(mode: EnhancementMode) = when (mode) {
+        EnhancementMode.OFF -> audioText(
+            "Choose a sound profile. You can use the equalizer separately.",
+            "Выберите режим звучания. Эквалайзер можно использовать отдельно.",
+            "Choisissez un mode sonore. L’égaliseur fonctionne indépendamment.",
+            "사운드 모드를 선택하세요. 이퀄라이저는 별도로 사용할 수 있습니다.",
+        )
+        EnhancementMode.FULL -> audioText(
+            "Adds body to bass, brings vocals forward and spreads instruments across the stereo field.",
+            "Делает бас плотнее, подчёркивает вокал и расширяет стереосцену.",
+            "Renforce les basses, met les voix en avant et élargit la scène stéréo.",
+            "저음을 풍부하게 하고 보컬을 강조하며 스테레오 공간을 넓힙니다.",
+        )
+        EnhancementMode.DETAIL -> audioText(
+            "Adds subtle harmonics to tracks with muted highs. Keeps the original stereo width.",
+            "Добавляет обертоны, если в записи мало высоких частот. Сохраняет исходную ширину стерео.",
+            "Ajoute de légères harmoniques aux aigus atténués et conserve la largeur stéréo d’origine.",
+            "고음이 약한 곡에 은은한 배음을 더하고 원래 스테레오 폭을 유지합니다.",
+        )
+        EnhancementMode.COMBINED -> audioText(
+            "Restores treble detail first, then adds bass, vocal clarity and stereo width.",
+            "Сначала добавляет детали на высоких частотах, затем усиливает бас, выделяет вокал и расширяет стереосцену.",
+            "Ravive les aigus, puis renforce les basses, la clarté des voix et la largeur stéréo.",
+            "고음 디테일을 복원한 뒤 저음, 보컬 선명도, 스테레오 폭을 강화합니다.",
+        )
+    }
+
+    val intensity get() = audioText("Intensity", "Интенсивность", "Intensité", "강도")
+    val preserveVolume get() = audioText("Preserve volume", "Сохранять громкость", "Maintenir le volume", "음량 유지")
+    val preserveVolumeHint get() = audioText(
+        "Keeps perceived volume close to the original. Turn off to allow a little extra loudness.",
+        "Сохраняет громкость близкой к оригиналу. Выключите, чтобы звук мог стать чуть громче.",
+        "Garde un volume proche de l’original. Désactivez pour permettre un léger gain de volume.",
+        "체감 음량을 원음에 가깝게 유지합니다. 끄면 음량이 조금 커질 수 있습니다.",
+    )
+    val reduceNoise get() = audioText("Adaptive noise reduction", "Адаптивное шумоподавление", "Réduction adaptative du bruit", "적응형 노이즈 감소")
+    val reduceNoiseHint get() = audioText(
+        "Softens steady, quiet hiss. Leave off for clean recordings.",
+        "Снижает тихое фоновое шипение. Для чистых записей лучше оставить выключенным.",
+        "Atténue le souffle faible et constant. Laissez désactivé pour les enregistrements propres.",
+        "작고 일정한 잡음을 줄입니다. 깨끗한 녹음에서는 꺼 두세요.",
+    )
+    val advancedSound get() = audioText("Fine tuning", "Тонкая настройка", "Réglages fins", "세부 조정")
+    val resetSound get() = audioText("Reset sliders", "Сбросить ползунки", "Réinitialiser les curseurs", "슬라이더 초기화")
+    val fullness get() = audioText("Bass fullness", "Плотность баса", "Profondeur des basses", "저음의 풍부함")
+    val stereoWidth get() = audioText("Stereo width", "Ширина стерео", "Largeur stéréo", "스테레오 폭")
+    val detailLevel get() = audioText("Treble detail", "Детализация ВЧ", "Détail des aigus", "고음 디테일")
+    val vocalPresence get() = audioText("Vocal clarity", "Чёткость вокала", "Clarté des voix", "보컬 선명도")
+    val noiseLevel get() = audioText("Hiss reduction", "Подавление шипения", "Atténuation du souffle", "잡음 감소량")
 
     fun soundPresetLabel(preset: SoundEnhancementPreset): String = when (preset) {
         SoundEnhancementPreset.CLARITY -> when (languageCode) {
@@ -507,13 +556,12 @@ class SonoraStrings(
         else -> "Fine-tune on top of “${soundPresetLabel(preset)}”"
     }
 
-    val soundEnhancementNote: String
-        get() = when (languageCode) {
-            "ru" -> "Эквалайзер работает с 16-битным моно и стерео. Для Hi-Res PCM используется вывод Float без эффектов. Запас по уровню может снизить громкость."
-            "fr" -> "Égaliseur en mono et stéréo 16 bits. Le PCM haute résolution utilise la sortie flottante sans effets. La marge de sécurité peut baisser le volume."
-            "ko" -> "16비트 모노 및 스테레오에서 EQ가 적용됩니다. 고해상도 PCM은 효과 없이 부동 소수점으로 출력됩니다. 음량이 낮아질 수 있습니다."
-            else -> "EQ works on 16-bit mono and stereo. High-resolution PCM uses float output and bypasses effects. Automatic headroom may lower volume."
-        }
+    val soundEnhancementNote get() = audioText(
+        "Effects work on mono and stereo PCM, including Hi-Res. A shared limiter protects loud peaks.",
+        "Эффекты работают с моно и стерео PCM, включая Hi-Res. Общий лимитер сглаживает громкие пики.",
+        "Les effets traitent le PCM mono et stéréo, y compris Hi-Res. Un limiteur commun contrôle les crêtes.",
+        "고해상도를 포함한 모노 및 스테레오 PCM에 효과를 적용합니다. 공용 리미터가 큰 피크를 제어합니다.",
+    )
 
     val cloudRemovalWarning: String
         get() = when (languageCode) {

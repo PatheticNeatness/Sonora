@@ -124,12 +124,13 @@ class PlaybackService : MediaSessionService() {
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParameters: Boolean,
             ): AudioSink? {
-                return DefaultAudioSink.Builder(context)
-                    // High-resolution PCM follows Media3's float path, bypassing PCM16 effects.
+                val sink = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(true)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
-                    .setAudioProcessors(arrayOf(enhancementProcessor))
                     .build()
+                return EnhancementAudioSink(sink, enhancementProcessor) { supported ->
+                    container.playback.supportsEffects.value = supported
+                }
             }
         }
         val exoPlayer = ExoPlayer.Builder(this)

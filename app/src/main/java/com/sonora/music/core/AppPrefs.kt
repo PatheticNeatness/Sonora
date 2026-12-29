@@ -150,6 +150,7 @@ data class AppPrefsBackup(
     val showPlaylistNumbers: Boolean = false,
     val soundEnabled: Boolean = false,
     val soundDetailRestoration: Boolean = false,
+    val soundAdaptive: AdaptiveSound? = null,
     val soundPreset: String = SoundEnhancementPreset.CLARITY.name,
     val soundBassBoostPercent: Int = 0,
     val soundClarityPercent: Int = 0,
@@ -163,7 +164,10 @@ data class AppPrefsBackup(
     val recentlyAddedGrid: Boolean = false,
     val recentSearches: List<String> = emptyList(),
     val playlistPositions: Map<String, String> = emptyMap(),
-)
+) {
+    fun restoredAdaptiveSound() = soundAdaptive?.normalized()
+        ?: AdaptiveSound(mode = EnhancementMode.fromLegacy(soundDetailRestoration))
+}
 
 class AppPrefs(context: Context) {
     private val appContext: Context = context.applicationContext
@@ -233,7 +237,7 @@ class AppPrefs(context: Context) {
             showPlaylistNumbers = prefs.getBoolean(KEY_PLAYLIST_NUMBERS, false),
             soundEnhancement = SoundEnhancementSettings(
                 enabled = prefs.getBoolean(KEY_SOUND_ENHANCED, false),
-                detailRestoration = prefs.getBoolean(KEY_SOUND_DETAIL_RESTORATION, false),
+                adaptive = readAdaptiveSound(),
                 strengthPercent = prefs.getInt(KEY_STRENGTH, 100).coerceIn(0, 100),
                 rumbleCut = prefs.getBoolean(KEY_RUMBLE, true),
                 airLift = prefs.getBoolean(KEY_AIR, true),
@@ -429,10 +433,41 @@ class AppPrefs(context: Context) {
         _settings.value = _settings.value.copy(showPlaylistNumbers = show)
     }
 
+    private fun readAdaptiveSound(): AdaptiveSound {
+        val defaults = AdaptiveSound()
+        return AdaptiveSound(
+            mode = readEnum(
+                KEY_ADAPTIVE_MODE,
+                EnhancementMode.fromLegacy(prefs.getBoolean(KEY_SOUND_DETAIL_RESTORATION, false)),
+            ),
+            intensity = prefs.getInt(KEY_INTENSITY, defaults.intensity),
+            preserveVolume = prefs.getBoolean(KEY_PRESERVE_VOLUME, defaults.preserveVolume),
+            reduceNoise = prefs.getBoolean(KEY_REDUCE_NOISE, defaults.reduceNoise),
+            fullness = prefs.getInt(KEY_FULLNESS, defaults.fullness),
+            width = prefs.getInt(KEY_WIDTH, defaults.width),
+            detail = prefs.getInt(KEY_DETAIL, defaults.detail),
+            presence = prefs.getInt(KEY_PRESENCE, defaults.presence),
+            noiseReduction = prefs.getInt(KEY_NOISE_REDUCTION, defaults.noiseReduction),
+        ).normalized()
+    }
+
+    private fun SharedPreferences.Editor.putAdaptiveSound(sound: AdaptiveSound) = apply {
+        putBoolean(KEY_SOUND_DETAIL_RESTORATION, sound.active)
+        putString(KEY_ADAPTIVE_MODE, sound.mode.name)
+        putInt(KEY_INTENSITY, sound.intensity)
+        putBoolean(KEY_PRESERVE_VOLUME, sound.preserveVolume)
+        putBoolean(KEY_REDUCE_NOISE, sound.reduceNoise)
+        putInt(KEY_FULLNESS, sound.fullness)
+        putInt(KEY_WIDTH, sound.width)
+        putInt(KEY_DETAIL, sound.detail)
+        putInt(KEY_PRESENCE, sound.presence)
+        putInt(KEY_NOISE_REDUCTION, sound.noiseReduction)
+    }
+
     fun setSound(settings: SoundEnhancementSettings) {
         prefs.edit()
             .putBoolean(KEY_SOUND_ENHANCED, settings.enabled)
-            .putBoolean(KEY_SOUND_DETAIL_RESTORATION, settings.detailRestoration)
+            .putAdaptiveSound(settings.adaptive)
             .putString(KEY_SOUND_PRESET, settings.preset.name)
             .putInt(KEY_SOUND_BASS, settings.bassBoostPercent)
             .putInt(KEY_SOUND_CLARITY, settings.clarityPercent)
@@ -584,7 +619,8 @@ class AppPrefs(context: Context) {
             playlistStart = current.playlistStart.name,
             showPlaylistNumbers = current.showPlaylistNumbers,
             soundEnabled = sound.enabled,
-            soundDetailRestoration = sound.detailRestoration,
+            soundDetailRestoration = sound.adaptive.active,
+            soundAdaptive = sound.adaptive,
             soundPreset = sound.preset.name,
             soundBassBoostPercent = sound.bassBoostPercent,
             soundClarityPercent = sound.clarityPercent,
@@ -661,7 +697,7 @@ class AppPrefs(context: Context) {
             .putString(KEY_PLAYLIST_START, backup.playlistStart)
             .putBoolean(KEY_PLAYLIST_NUMBERS, backup.showPlaylistNumbers)
             .putBoolean(KEY_SOUND_ENHANCED, backup.soundEnabled)
-            .putBoolean(KEY_SOUND_DETAIL_RESTORATION, backup.soundDetailRestoration)
+            .putAdaptiveSound(backup.restoredAdaptiveSound())
             .putString(KEY_SOUND_PRESET, backup.soundPreset)
             .putInt(KEY_SOUND_BASS, backup.soundBassBoostPercent.coerceIn(-100, 100))
             .putInt(KEY_SOUND_CLARITY, backup.soundClarityPercent.coerceIn(-100, 100))
@@ -756,6 +792,15 @@ class AppPrefs(context: Context) {
         const val KEY_HISS = "sound_hiss_reduction"
         const val KEY_SOUND_ENHANCED = "sound_enhanced"
         const val KEY_SOUND_DETAIL_RESTORATION = "sound_detail_restoration"
+        const val KEY_ADAPTIVE_MODE = "adaptive_mode"
+        const val KEY_INTENSITY = "adaptive_intensity"
+        const val KEY_PRESERVE_VOLUME = "adaptive_preserve_volume"
+        const val KEY_REDUCE_NOISE = "adaptive_reduce_noise"
+        const val KEY_FULLNESS = "adaptive_fullness"
+        const val KEY_WIDTH = "adaptive_width"
+        const val KEY_DETAIL = "adaptive_detail"
+        const val KEY_PRESENCE = "adaptive_presence"
+        const val KEY_NOISE_REDUCTION = "adaptive_noise_reduction"
         const val KEY_SOUND_PRESET = "sound_preset"
         const val KEY_SOUND_BASS = "sound_bass_boost"
         const val KEY_SOUND_CLARITY = "sound_clarity_boost"

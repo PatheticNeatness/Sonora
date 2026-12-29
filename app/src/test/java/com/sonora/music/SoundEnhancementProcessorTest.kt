@@ -3,7 +3,9 @@ package com.sonora.music
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
+import com.sonora.music.core.AdaptiveSound
 import com.sonora.music.core.AppSettings
+import com.sonora.music.core.EnhancementMode
 import com.sonora.music.core.SoundEnhancementPreset
 import com.sonora.music.core.SoundEnhancementSettings
 import com.sonora.music.playback.SoundEnhancementProcessor
@@ -29,7 +31,7 @@ class SoundEnhancementProcessorTest {
     ): ShortArray {
         if (configureAndFlush) {
             assertEquals(format, processor.configure(format))
-            processor.flush()
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         }
         val input = ByteBuffer.allocateDirect(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
         for (sample in samples) input.putShort(sample)
@@ -48,7 +50,7 @@ class SoundEnhancementProcessorTest {
         val defaults = AppSettings()
         assertFalse(defaults.showPlaylistNumbers)
         assertFalse(defaults.soundEnhancement.enabled)
-        assertFalse(defaults.soundEnhancement.detailRestoration)
+        assertEquals(EnhancementMode.OFF, defaults.soundEnhancement.adaptive.mode)
         assertFalse(defaults.soundEnhancement.hasActiveProcessing)
         assertEquals(SoundEnhancementPreset.CLARITY, defaults.soundEnhancement.preset)
         assertEquals(0, defaults.soundEnhancement.bassBoostPercent)
@@ -142,7 +144,10 @@ class SoundEnhancementProcessorTest {
         val constant = ShortArray(4000) { 9000 }
         val changed = process(processor, constant, false)
         assertEquals(constant.first(), changed.first())
-        assertTrue(changed.last() < 8500)
+        // Clarity has unity gain at DC. It used to attenuate the entire signal.
+        assertEquals(9000.0, changed.last().toDouble(), 4.0)
+        val presence = sineAt(3200.0, 0.1)
+        assertTrue(rms(process(processor, presence, false), 4800) > rms(presence, 4800) * 1.35)
     }
 
     @Test fun hissControlAttenuatesQuietHighsAndPreservesLoudOnes() {
@@ -160,10 +165,10 @@ class SoundEnhancementProcessorTest {
 
     @Test fun unsupportedPcmPassesThroughUnmodified() {
         val processor = SoundEnhancementProcessor(SoundEnhancementSettings(enabled = true))
-        for (input in listOf(AudioProcessor.AudioFormat(96000, 2, C.ENCODING_PCM_FLOAT),
+        for (input in listOf(AudioProcessor.AudioFormat(96000, 2, C.ENCODING_PCM_8BIT),
             AudioProcessor.AudioFormat(44100, 6, C.ENCODING_PCM_16BIT))) {
             processor.configure(input)
-            processor.flush()
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
             val samples = ShortArray(120) { (it * 81).toShort() }
             assertTrue(samples.contentEquals(process(processor, samples, false)))
         }
@@ -192,7 +197,7 @@ class SoundEnhancementProcessorTest {
         for (rate in listOf(44100, 48000, 96000, 192000)) {
             val processor = SoundEnhancementProcessor()
             processor.configure(AudioProcessor.AudioFormat(rate, 1, C.ENCODING_PCM_16BIT))
-            processor.flush()
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
             val chord = ShortArray(rate / 10) { i ->
                 val t = 2 * PI * i / rate
                 (10800 * (sin(60 * t) + sin(3200 * t) + sin(9000 * t))).toInt().toShort()
@@ -213,7 +218,7 @@ class SoundEnhancementProcessorTest {
             SoundEnhancementSettings(enabled = true, preset = SoundEnhancementPreset.CLARITY),
         )
         assertEquals(format, processor.configure(format))
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
 
         val samples = sineAt(1000.0, amplitude = 0.25)
         val input = ByteBuffer.allocateDirect(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
@@ -229,7 +234,7 @@ class SoundEnhancementProcessorTest {
 
     @Test fun detailRestorationSynthesizesUpperHarmonicsAndGatesNoiseFloor() {
         val processor = SoundEnhancementProcessor(
-            SoundEnhancementSettings(enabled = false, detailRestoration = true),
+            SoundEnhancementSettings(enabled = false, adaptive = AdaptiveSound(mode = EnhancementMode.DETAIL)),
         )
         val dullTone = sineAt(4000.0, amplitude = 0.25)
         // Warm up adaptive spectral envelopes before measuring steady-state harmonics.
@@ -239,7 +244,7 @@ class SoundEnhancementProcessorTest {
         assertTrue("expected synthesized 8 kHz harmonic for dull track, h2=$h2", h2 > 0.002 && h2 < 0.05)
 
         val quietProcessor = SoundEnhancementProcessor(
-            SoundEnhancementSettings(enabled = false, detailRestoration = true),
+            SoundEnhancementSettings(enabled = false, adaptive = AdaptiveSound(mode = EnhancementMode.DETAIL)),
         )
         val noiseFloor = sineAt(4000.0, amplitude = 0.001)
         process(quietProcessor, noiseFloor)
@@ -250,7 +255,7 @@ class SoundEnhancementProcessorTest {
 
     @Test fun detailRestorationAdaptsMoreStronglyToDullTracksThanBrightTracks() {
         val dullProcessor = SoundEnhancementProcessor(
-            SoundEnhancementSettings(enabled = false, detailRestoration = true),
+            SoundEnhancementSettings(enabled = false, adaptive = AdaptiveSound(mode = EnhancementMode.DETAIL)),
         )
         val dull = sineAt(4000.0, amplitude = 0.2)
         repeat(6) { process(dullProcessor, dull, configureAndFlush = it == 0) }
@@ -258,7 +263,7 @@ class SoundEnhancementProcessorTest {
         val dullH2 = dftAmplitude(dullOut, frequencyHz = 8000.0, rate = 48_000)
 
         val brightProcessor = SoundEnhancementProcessor(
-            SoundEnhancementSettings(enabled = false, detailRestoration = true),
+            SoundEnhancementSettings(enabled = false, adaptive = AdaptiveSound(mode = EnhancementMode.DETAIL)),
         )
         val frames = 4800
         val bright = ShortArray(frames * 2)
@@ -279,33 +284,42 @@ class SoundEnhancementProcessorTest {
         )
     }
 
-    @Test fun detailRestorationWidensStereoMidHighsWithoutColoringMonoOrBass() {
-        val processor = SoundEnhancementProcessor(
-            SoundEnhancementSettings(enabled = false, detailRestoration = true),
-        )
-        // Mono signal (L == R) must stay strictly identical across L and R.
-        val monoOut = process(processor, sineAt(1500.0, amplitude = 0.3))
-        for (i in 0 until monoOut.size step 2) {
-            assertEquals("mono input must remain bit-centered", monoOut[i], monoOut[i + 1])
-        }
+    @Test fun fullSoundWidensStereoMidHighsWithoutColoringMonoOrBass() {
+        val settings = SoundEnhancementSettings(adaptive = AdaptiveSound(mode = EnhancementMode.FULL))
+        val monoOut = process(SoundEnhancementProcessor(settings), sineAt(1500.0, amplitude = 0.3))
+        for (i in monoOut.indices step 2) assertEquals(monoOut[i], monoOut[i + 1])
 
-        // Compare Side/Mid gain at 1500 Hz (above 240 Hz widening crossover) vs 80 Hz (centered bass).
-        fun stereoSideRatio(freqHz: Double): Double {
-            val pMid = SoundEnhancementProcessor(SoundEnhancementSettings(enabled = false, detailRestoration = true))
-            val pSide = SoundEnhancementProcessor(SoundEnhancementSettings(enabled = false, detailRestoration = true))
-            val midIn = sineAt(freqHz, amplitude = 0.25)
-            val sideIn = ShortArray(midIn.size) { idx -> if (idx % 2 == 0) midIn[idx] else (-midIn[idx]).toShort() }
-            val midOut = process(pMid, midIn)
-            val sideOut = process(pSide, sideIn)
-            return rms(sideOut, sideOut.size / 2) / rms(midOut, midOut.size / 2)
+        // Measure the side-to-mid ratio of a centered tone with a quieter
+        // quadrature side component. Pure anti-phase signals must not be widened.
+        fun stereoSideRatio(freq: Double, mode: EnhancementMode): Double {
+            val p = SoundEnhancementProcessor(settings.copy(adaptive = AdaptiveSound(mode = mode)))
+            val input = ShortArray(9600) { i ->
+                val t = (i / 2) * 2 * PI * freq / 48000
+                (6000 * sin(t) + (if (i % 2 == 0) 2000 else -2000) * kotlin.math.cos(t)).toInt().toShort()
+            }
+            repeat(4) { process(p, input, it == 0) }
+            val out = process(p, input, false)
+            var mid = 0.0
+            var side = 0.0
+            for (i in 0 until out.size step 2) {
+                val m = (out[i] + out[i+1]).toDouble()
+                val s = (out[i] - out[i+1]).toDouble()
+                mid += m*m
+                side += s*s
+            }
+            return 3 * sqrt(side / mid)
         }
-        val highMidSideGain = stereoSideRatio(1500.0)
-        val lowBassSideGain = stereoSideRatio(80.0)
-        assertTrue("expected mid-high stereo widening > 1.12x, got $highMidSideGain", highMidSideGain > 1.12)
-        assertTrue(
-            "expected bass widening ($lowBassSideGain) to stay well below mid-high widening ($highMidSideGain)",
-            lowBassSideGain < highMidSideGain - 0.08,
-        )
+        val high = stereoSideRatio(1500.0, EnhancementMode.FULL)
+        val low = stereoSideRatio(80.0, EnhancementMode.FULL)
+        assertTrue("expected mid-high widening, got $high", high > 1.12)
+        assertEquals(1.0, low, 0.02)
+        assertEquals(1.0, stereoSideRatio(1500.0, EnhancementMode.DETAIL), 0.01)
+
+        val tone = sineAt(1500.0, amplitude = 0.2)
+        val opposite = ShortArray(tone.size) { i -> if (i % 2 == 0) tone[i] else (-tone[i]).toShort() }
+        val wide = process(SoundEnhancementProcessor(settings), opposite)
+        val narrow = process(SoundEnhancementProcessor(settings.copy(adaptive = settings.adaptive.copy(width = 0))), opposite)
+        assertTrue(wide.contentEquals(narrow))
     }
 
     @Test fun detailRestorationCombinesSafelyWithEqAndDryCompare() {
@@ -313,14 +327,14 @@ class SoundEnhancementProcessorTest {
             val processor = SoundEnhancementProcessor(
                 SoundEnhancementSettings(
                     enabled = true,
-                    detailRestoration = true,
+                    adaptive = AdaptiveSound(mode = EnhancementMode.COMBINED),
                     preset = SoundEnhancementPreset.BASS_BOOST,
                     bassBoostPercent = 100,
                     clarityPercent = 100,
                 ),
             )
             processor.configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_16BIT))
-            processor.flush()
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
             val frames = rate / 10
             val chord = ShortArray(frames * 2)
             for (i in 0 until frames) {
@@ -335,7 +349,7 @@ class SoundEnhancementProcessorTest {
         }
 
         // Standalone detailRestoration also supports level-matched dry comparison.
-        val settings = SoundEnhancementSettings(enabled = false, detailRestoration = true)
+        val settings = SoundEnhancementSettings(enabled = false, adaptive = AdaptiveSound(mode = EnhancementMode.DETAIL))
         val processor = SoundEnhancementProcessor(settings)
         val chord = ShortArray(9600) { i ->
             val t = 2 * PI * (i / 2) / 48000
