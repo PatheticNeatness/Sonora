@@ -39,6 +39,14 @@ data class AdaptiveSound(
     )
 }
 
+/** Default adaptive sound preset for fresh installs and reset actions. */
+val DEFAULT_ADAPTIVE_SOUND = AdaptiveSound(
+    mode = EnhancementMode.DETAIL,
+    intensity = 85,
+    preserveVolume = false,
+    reduceNoise = true,
+)
+
 enum class SoundEnhancementPreset {
     CLARITY,
     VOCALS,

@@ -6,6 +6,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -59,6 +63,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,6 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,10 +91,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -96,6 +105,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -134,7 +144,7 @@ private fun Track.isSameLibraryEntry(removed: Track): Boolean {
     return id == removed.id
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LibraryScreen(
     repo: MusicRepository,
@@ -188,9 +198,14 @@ fun LibraryScreen(
     var pendingSongRemovalKeys by remember(cacheKey) { mutableStateOf<Set<String>>(emptySet()) }
     var removedSongs by remember(cacheKey) { mutableStateOf<List<Track>>(emptyList()) }
     val listState = remember(currentTab) { LazyListState() }
+    val topBarVisible = remember(currentTab) { mutableStateOf(true) }
+    val density = LocalDensity.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val defaultHeaderTopPadding = statusBarTop + 124.dp
+    var measuredHeaderHeightDp by remember { mutableStateOf(0.dp) }
     var songsSearchQuery by remember(cacheKey, currentTab) { mutableStateOf("") }
     var songsSearchRevealed by remember(cacheKey, currentTab) { mutableStateOf(false) }
-    val songsSearchRevealThresholdPx = with(LocalDensity.current) { 44.dp.toPx() }
+    val songsSearchRevealThresholdPx = with(density) { 44.dp.toPx() }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     val pendingLicenseDirs = remember(offline) {
@@ -285,10 +300,29 @@ fun LibraryScreen(
     }
 
     LaunchedEffect(currentTab, listState) {
-        snapshotFlow { listState.isScrollInProgress }
+        topBarVisible.value = true
+        snapshotFlow {
+            Triple(
+                listState.isScrollInProgress,
+                listState.canScrollBackward,
+                showSortMenu || showSongsMenu || songsSearchQuery.isNotBlank(),
+            )
+        }
             .distinctUntilChanged()
-            .collect { scrolling ->
-                if (scrolling && currentTab == 1) focusManager.clearFocus()
+            .collect { (scrolling, canScrollBack, keepOpen) ->
+                if (keepOpen) {
+                    topBarVisible.value = true
+                } else if (scrolling) {
+                    if (currentTab == 1) focusManager.clearFocus()
+                    if (canScrollBack && topBarVisible.value) {
+                        topBarVisible.value = false
+                    }
+                } else if (!topBarVisible.value) {
+                    delay(180L)
+                    if (!listState.isScrollInProgress) {
+                        topBarVisible.value = true
+                    }
+                }
             }
     }
     val songsSearchConnection = remember(cacheKey, currentTab, listState, songsSearchRevealThresholdPx) {
@@ -305,6 +339,7 @@ fun LibraryScreen(
                     available.y > 0f
                 ) {
                     pullDistance += available.y
+                    if (!topBarVisible.value) topBarVisible.value = true
                     if (pullDistance >= songsSearchRevealThresholdPx) {
                         songsSearchRevealed = true
                         pullDistance = 0f
@@ -584,8 +619,37 @@ fun LibraryScreen(
         modifier = Modifier.fillMaxSize().dismissKeyboardOnTapOutside(),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                title = {
+            AnimatedVisibility(
+                visible = topBarVisible.value || session == null,
+                enter = slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { size ->
+                            if (size.height > 0 && session != null && !songsSearchRevealed &&
+                                songsSearchQuery.isBlank() && actionNotice.isNullOrBlank() && !isSyncing
+                            ) {
+                                measuredHeaderHeightDp = with(density) { size.height.toDp() }
+                            }
+                        }
+                        .background(
+                            Brush.verticalGradient(
+                                0f to MaterialTheme.colorScheme.background,
+                                0.80f to MaterialTheme.colorScheme.background.copy(alpha = 0.95f),
+                                1f to Color.Transparent,
+                            ),
+                        ),
+                ) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent,
+                        ),
+                        title = {
                     Column {
                         Text(strings.yourLibrary, fontWeight = FontWeight.SemiBold)
                         if (session != null) {
@@ -722,6 +786,88 @@ fun LibraryScreen(
                     }
                 },
             )
+                    if (session != null) {
+                        AnimatedVisibility(
+                            visible = currentTab == 1 && (songsSearchRevealed || songsSearchQuery.isNotBlank()),
+                            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                        ) {
+                            val style = MaterialTheme.typography.bodyMedium
+                            BasicTextField(
+                                value = songsSearchQuery,
+                                onValueChange = { songsSearchQuery = it },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+                                textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                                decorationBox = { input ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Search, null, modifier = Modifier.size(20.dp))
+                                        Box(Modifier.weight(1f).padding(end = 8.dp)) {
+                                            if (songsSearchQuery.isEmpty()) {
+                                                Text(
+                                                    strings.librarySongsSearchPlaceholder,
+                                                    style = style,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            input()
+                                        }
+                                        if (songsSearchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { songsSearchQuery = "" }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = strings.clearSearch)
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                        SingleChoiceSegmentedButtonRow(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        ) {
+                            val tabs = listOf(strings.playlists, strings.songs, strings.albums)
+                            tabs.forEachIndexed { index, label ->
+                                SegmentedButton(
+                                    selected = currentTab == index,
+                                    onClick = { selectedTab = index },
+                                    shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
+                                ) {
+                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        SyncProgressStrip(
+                            visible = isSyncing,
+                            label = librarySyncTask?.label ?: strings.syncingLibraryLabel,
+                            progress = librarySyncTask?.progress,
+                        )
+                        if (!actionNotice.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = actionNotice.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+            }
         },
     ) { padding ->
         if (session == null) {
@@ -742,75 +888,10 @@ fun LibraryScreen(
             return@Scaffold
         }
 
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            AnimatedVisibility(
-                visible = currentTab == 1 && (songsSearchRevealed || songsSearchQuery.isNotBlank()),
-                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
-            ) {
-                val style = MaterialTheme.typography.bodyMedium
-                BasicTextField(
-                    value = songsSearchQuery,
-                    onValueChange = { songsSearchQuery = it },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
-                    textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                    decorationBox = { input ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(Icons.Rounded.Search, null, modifier = Modifier.size(20.dp))
-                            Box(Modifier.weight(1f).padding(end = 8.dp)) {
-                                if (songsSearchQuery.isEmpty()) {
-                                    Text(strings.librarySongsSearchPlaceholder, style = style,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                input()
-                            }
-                            if (songsSearchQuery.isNotEmpty()) {
-                                IconButton(onClick = { songsSearchQuery = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = strings.clearSearch)
-                                }
-                            }
-                        }
-                    },
-                )
-            }
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                val tabs = listOf(strings.playlists, strings.songs, strings.albums)
-                tabs.forEachIndexed { index, label ->
-                    SegmentedButton(
-                        selected = currentTab == index,
-                        onClick = { selectedTab = index },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
-                    ) {
-                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            if (!actionNotice.isNullOrBlank()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = actionNotice.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                }
-            }
+        val listTopPadding = maxOf(defaultHeaderTopPadding, measuredHeaderHeightDp) +
+            if (currentTab == 1 && (songsSearchRevealed || songsSearchQuery.isNotBlank())) 54.dp else 0.dp
+
+        Box(modifier = Modifier.fillMaxSize()) {
             val library = data
             val pinnedPlaylistIdSet = remember(settings.pinnedPlaylistIds) { settings.pinnedPlaylistIds.toSet() }
             val sortedLibrary = remember(
@@ -946,9 +1027,8 @@ fun LibraryScreen(
                         }
                     },
                     listState = listState,
+                    topContentPadding = listTopPadding,
                     syncing = isSyncing,
-                    syncProgress = librarySyncTask?.progress,
-                    syncLabel = librarySyncTask?.label ?: strings.syncingLibraryLabel,
                     lastSyncedAt = lastSyncedAt,
                     songDownloadFilter = songDownloadFilter,
                     onSongDownloadFilterChange = { songDownloadFilter = it },
@@ -1001,9 +1081,8 @@ private fun KeyedLibraryContent(
     onRemoveSongFromLibrary: (Track) -> Unit,
     onRestoreHidden: () -> Unit,
     listState: LazyListState,
+    topContentPadding: Dp,
     syncing: Boolean,
-    syncProgress: Float?,
-    syncLabel: String,
     lastSyncedAt: Long?,
     songDownloadFilter: SongDownloadFilter,
     onSongDownloadFilterChange: (SongDownloadFilter) -> Unit,
@@ -1047,23 +1126,17 @@ private fun KeyedLibraryContent(
             }
         }
     }
-    Column(modifier = Modifier.fillMaxSize()) {
-        SyncProgressStrip(
-            visible = syncing,
-            label = syncLabel,
-            progress = syncProgress,
-        )
-        HapticPullToRefreshBox(
-            isRefreshing = syncing,
-            onRefresh = { if (!syncing) onSync() },
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            when (tab) {
-                0 -> LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
-                ) {
+    HapticPullToRefreshBox(
+        isRefreshing = syncing,
+        onRefresh = { if (!syncing) onSync() },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        when (tab) {
+            0 -> LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = topContentPadding, bottom = bottomOverlayPadding + 16.dp),
+            ) {
                     if (syncError != null) {
                         item(key = "library-playlists-error") {
                             TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
@@ -1217,7 +1290,7 @@ private fun KeyedLibraryContent(
             1 -> LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().nestedScroll(songsScrollConnection),
-                contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
+                contentPadding = PaddingValues(top = topContentPadding, bottom = bottomOverlayPadding + 16.dp),
             ) {
                 if (syncError != null) {
                     item(key = "library-songs-error") {
@@ -1455,7 +1528,7 @@ private fun KeyedLibraryContent(
             2 -> LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
+                contentPadding = PaddingValues(top = topContentPadding, bottom = bottomOverlayPadding + 16.dp),
             ) {
                 if (syncError != null) {
                     item(key = "library-albums-error") {
@@ -1512,7 +1585,6 @@ private fun KeyedLibraryContent(
                 }
             }
             else -> Unit
-        }
         }
     }
 }

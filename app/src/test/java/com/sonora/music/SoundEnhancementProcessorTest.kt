@@ -46,12 +46,15 @@ class SoundEnhancementProcessorTest {
         return result
     }
 
-    @Test fun defaultsHidePlaylistNumbersAndKeepSoundEnhancementOff() {
+    @Test fun defaultsHidePlaylistNumbersAndUsePreferredAdaptiveSoundPreset() {
         val defaults = AppSettings()
         assertFalse(defaults.showPlaylistNumbers)
         assertFalse(defaults.soundEnhancement.enabled)
-        assertEquals(EnhancementMode.OFF, defaults.soundEnhancement.adaptive.mode)
-        assertFalse(defaults.soundEnhancement.hasActiveProcessing)
+        assertEquals(EnhancementMode.DETAIL, defaults.soundEnhancement.adaptive.mode)
+        assertEquals(85, defaults.soundEnhancement.adaptive.intensity)
+        assertFalse(defaults.soundEnhancement.adaptive.preserveVolume)
+        assertTrue(defaults.soundEnhancement.adaptive.reduceNoise)
+        assertTrue(defaults.soundEnhancement.hasActiveProcessing)
         assertEquals(SoundEnhancementPreset.CLARITY, defaults.soundEnhancement.preset)
         assertEquals(0, defaults.soundEnhancement.bassBoostPercent)
         assertEquals(0, defaults.soundEnhancement.clarityPercent)

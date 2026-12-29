@@ -108,7 +108,7 @@ data class AppSettings(
     val playlistTrackSort: SongSortOption = SongSortOption.DEFAULT,
     val playlistStart: PlaylistStart = PlaylistStart.PLAYING,
     val showPlaylistNumbers: Boolean = false,
-    val soundEnhancement: SoundEnhancementSettings = SoundEnhancementSettings(),
+    val soundEnhancement: SoundEnhancementSettings = SoundEnhancementSettings(adaptive = DEFAULT_ADAPTIVE_SOUND),
     val libraryPlaylistSort: PlaylistSortOption = PlaylistSortOption.RECENTLY_ADDED,
     val libraryAlbumSort: AlbumSortOption = AlbumSortOption.RECENTLY_ADDED,
     val pinnedPlaylistIds: List<String> = emptyList(),
@@ -434,12 +434,14 @@ class AppPrefs(context: Context) {
     }
 
     private fun readAdaptiveSound(): AdaptiveSound {
-        val defaults = AdaptiveSound()
+        val defaults = DEFAULT_ADAPTIVE_SOUND
+        val legacyFallback = if (prefs.contains(KEY_SOUND_DETAIL_RESTORATION)) {
+            EnhancementMode.fromLegacy(prefs.getBoolean(KEY_SOUND_DETAIL_RESTORATION, false))
+        } else {
+            defaults.mode
+        }
         return AdaptiveSound(
-            mode = readEnum(
-                KEY_ADAPTIVE_MODE,
-                EnhancementMode.fromLegacy(prefs.getBoolean(KEY_SOUND_DETAIL_RESTORATION, false)),
-            ),
+            mode = readEnum(KEY_ADAPTIVE_MODE, legacyFallback),
             intensity = prefs.getInt(KEY_INTENSITY, defaults.intensity),
             preserveVolume = prefs.getBoolean(KEY_PRESERVE_VOLUME, defaults.preserveVolume),
             reduceNoise = prefs.getBoolean(KEY_REDUCE_NOISE, defaults.reduceNoise),

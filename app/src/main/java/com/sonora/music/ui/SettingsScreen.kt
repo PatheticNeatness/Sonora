@@ -151,6 +151,7 @@ import com.sonora.music.core.MAX_MINI_PLAYER_BUTTONS
 import com.sonora.music.core.MiniPlayerButton
 import com.sonora.music.core.PlayerProgressBarStyle
 import com.sonora.music.core.AdaptiveSound
+import com.sonora.music.core.DEFAULT_ADAPTIVE_SOUND
 import com.sonora.music.core.EnhancementMode
 import com.sonora.music.core.SoundEnhancementPreset
 import com.sonora.music.core.SoundEnhancementSettings
@@ -3400,7 +3401,7 @@ private fun AdaptiveSoundControls(sound: AdaptiveSound, update: (AdaptiveSound) 
             SoundBoostSlider(strings.noiseLevel, sound.noiseReduction, { update(sound.copy(noiseReduction = it)) })
         }
         TextButton(onClick = {
-            update(AdaptiveSound(mode = sound.mode, preserveVolume = sound.preserveVolume, reduceNoise = sound.reduceNoise))
+            update(DEFAULT_ADAPTIVE_SOUND)
         }) { Text(strings.resetSound) }
     }
 }
