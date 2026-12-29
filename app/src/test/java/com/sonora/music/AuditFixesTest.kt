@@ -12,8 +12,11 @@ import com.sonora.music.core.AppPrefsBackup
 import com.sonora.music.core.AppleSession
 import com.sonora.music.core.ChromeBarEffect
 import com.sonora.music.core.ChromeBarTintMode
+import com.sonora.music.core.DEFAULT_MINI_PLAYER_BUTTONS
 import com.sonora.music.core.DynamicColorStyle
 import com.sonora.music.core.ExpressiveSeedPalette
+import com.sonora.music.core.MiniPlayerButton
+import com.sonora.music.core.normalizeMiniPlayerButtons
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.PlayerProgressBarStyle
@@ -747,5 +750,38 @@ class AuditFixesTest {
                 intArrayOf(48000),
             ),
         )
+    }
+
+    @Test
+    fun normalizeMiniPlayerButtonsDeduplicatesCapsAndLocalizedAcrossLanguages() {
+        assertEquals(DEFAULT_MINI_PLAYER_BUTTONS, normalizeMiniPlayerButtons(emptyList()))
+        assertEquals(
+            listOf(
+                MiniPlayerButton.FAVORITE,
+                MiniPlayerButton.PREVIOUS,
+                MiniPlayerButton.PLAY_PAUSE,
+                MiniPlayerButton.NEXT,
+            ),
+            normalizeMiniPlayerButtons(
+                listOf(
+                    MiniPlayerButton.FAVORITE,
+                    MiniPlayerButton.FAVORITE,
+                    MiniPlayerButton.PREVIOUS,
+                    MiniPlayerButton.PLAY_PAUSE,
+                    MiniPlayerButton.NEXT,
+                    MiniPlayerButton.SHUFFLE,
+                    MiniPlayerButton.REPEAT,
+                ),
+            ),
+        )
+        val allStrings = listOf(EnglishStrings, RussianStrings, FrenchStrings, KoreanStrings)
+        for (s in allStrings) {
+            assertTrue(s.miniPlayerButtonsTitle.isNotBlank())
+            assertTrue(s.bottomBarOutlineTitle.isNotBlank())
+            assertTrue(s.bottomBarOutlineSubtitle.isNotBlank())
+            for (btn in MiniPlayerButton.entries) {
+                assertTrue(s.miniPlayerButtonLabel(btn).isNotBlank())
+            }
+        }
     }
 }

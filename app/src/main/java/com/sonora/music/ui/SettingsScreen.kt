@@ -52,10 +52,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FileUpload
@@ -69,12 +72,16 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -138,8 +145,11 @@ import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.ChromeBarEffect
 import com.sonora.music.core.ChromeBarTintMode
+import com.sonora.music.core.DEFAULT_MINI_PLAYER_BUTTONS
 import com.sonora.music.core.DynamicColorStyle
 import com.sonora.music.core.ExpressiveSeedPalette
+import com.sonora.music.core.MAX_MINI_PLAYER_BUTTONS
+import com.sonora.music.core.MiniPlayerButton
 import com.sonora.music.core.PlayerProgressBarStyle
 import com.sonora.music.core.SoundEnhancementPreset
 import com.sonora.music.core.SoundEnhancementSettings
@@ -1011,27 +1021,14 @@ fun SettingsScreen(
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(28.dp),
                                     )
-                                    Column(
+                                    Text(
+                                        text = "Apple Music",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        Text(
-                                            text = "Apple Music",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = if (currentSession == null) {
-                                                strings.signInAccountPrompt
-                                            } else {
-                                                "${storefrontName(currentSession.storefront)} (${currentSession.storefront.uppercase()})"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
+                                    )
                                     if (currentSession != null) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
@@ -1049,8 +1046,18 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                                if (currentSession != null) {
+                                if (currentSession == null) {
+                                    Text(
+                                        text = strings.signInAccountPrompt,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    KeyValueRow(
+                                        label = strings.storefront,
+                                        value = "${storefrontName(currentSession.storefront)} (${currentSession.storefront.uppercase()})",
+                                    )
                                     SubscriptionStatusRow(
                                         subscriptionType = currentSession.subscriptionType,
                                         checking = subscriptionChecking,
@@ -1099,7 +1106,7 @@ fun SettingsScreen(
                                     )
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Text(
                                             text = "Native FairPlay lossless",
@@ -1108,44 +1115,61 @@ fun SettingsScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        val nativeDetail = when {
-                                            !nativeState.available -> "Helper unavailable for this device ABI"
-                                            nativeState.signedIn -> listOfNotNull(
-                                                nativeState.accountName?.takeIf { it.isNotBlank() },
-                                                nativeState.region?.takeIf { it.isNotBlank() }?.uppercase(),
-                                            ).joinToString(" · ").ifBlank { strings.signedIn }
-                                            nativeState.loading -> "Checking native session…"
-                                            else -> "Not signed in"
-                                        }
-                                        Text(
-                                            text = nativeDetail,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    when {
-                                        !nativeState.available -> Unit
-                                        nativeState.loading && !nativeState.signedIn -> {
-                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                        }
-                                        nativeState.signedIn -> {
-                                            Surface(
+                                        when {
+                                            !nativeState.available -> Text(
+                                                text = "Helper unavailable for this device ABI",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            nativeState.signedIn -> Surface(
                                                 shape = RoundedCornerShape(999.dp),
                                                 color = MaterialTheme.colorScheme.primaryContainer,
                                             ) {
                                                 Text(
                                                     text = strings.signedIn,
-                                                    style = MaterialTheme.typography.labelMedium,
+                                                    style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                                     maxLines = 1,
                                                     softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                                 )
                                             }
+                                            nativeState.loading -> Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                                Text(
+                                                    text = "Checking native session…",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            else -> Text(
+                                                text = "Not signed in",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
                                         }
+                                    }
+                                }
+                                if (nativeState.signedIn) {
+                                    val accountLine = listOfNotNull(
+                                        nativeState.accountName?.takeIf { it.isNotBlank() },
+                                        nativeState.region?.takeIf { it.isNotBlank() }?.uppercase(),
+                                    ).joinToString(" · ")
+                                    if (accountLine.isNotBlank()) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        Text(
+                                            text = accountLine,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
                                     }
                                 }
                                 Text(
@@ -1338,6 +1362,8 @@ fun SettingsScreen(
                                 chromeBarEffect = settings.chromeBarEffect,
                                 miniPlayerOutlineEnabled = settings.miniPlayerOutlineEnabled,
                                 miniPlayerOutlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
+                                bottomBarOutlineEnabled = settings.bottomBarOutlineEnabled,
+                                bottomBarOutlineIntensityPercent = settings.bottomBarOutlineIntensityPercent,
                             )
                         }
                         item { SettingsSectionLabel(strings.settingsGroupDynamicColors) }
@@ -1477,8 +1503,11 @@ fun SettingsScreen(
                                     animateArtwork = settings.miniPlayerAnimateBackground,
                                     extendArtworkToBottomBar = settings.bottomBarArtworkBackground,
                                     barEffect = settings.chromeBarEffect,
+                                    miniPlayerButtons = settings.miniPlayerButtons,
                                     outlineEnabled = settings.miniPlayerOutlineEnabled,
                                     outlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
+                                    bottomBarOutlineEnabled = settings.bottomBarOutlineEnabled,
+                                    bottomBarOutlineIntensityPercent = settings.bottomBarOutlineIntensityPercent,
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
@@ -1585,6 +1614,26 @@ fun SettingsScreen(
                                         steps = 19,
                                     )
                                 }
+                                SettingsSwitchRow(
+                                    title = strings.bottomBarOutlineTitle,
+                                    subtitle = strings.bottomBarOutlineSubtitle,
+                                    checked = settings.bottomBarOutlineEnabled,
+                                    onCheckedChange = { prefs.setBottomBarOutlineEnabled(it) },
+                                )
+                                if (settings.bottomBarOutlineEnabled) {
+                                    SoundBoostSlider(
+                                        label = strings.miniPlayerOutlineIntensityLabel,
+                                        percent = settings.bottomBarOutlineIntensityPercent,
+                                        onPercentChange = { prefs.setBottomBarOutlineIntensityPercent(it) },
+                                        signed = false,
+                                        steps = 19,
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                MiniPlayerButtonsConfigurator(
+                                    buttons = settings.miniPlayerButtons,
+                                    onChange = { prefs.setMiniPlayerButtons(it) },
+                                )
                             }
                         }
 
@@ -2319,6 +2368,8 @@ private fun AppearanceLivePreviewStrip(
     chromeBarEffect: ChromeBarEffect = ChromeBarEffect.FLUID,
     miniPlayerOutlineEnabled: Boolean = false,
     miniPlayerOutlineIntensityPercent: Int = 40,
+    bottomBarOutlineEnabled: Boolean = false,
+    bottomBarOutlineIntensityPercent: Int = 40,
 ) {
     val strings = LocalStrings.current
     val scheme = MaterialTheme.colorScheme
@@ -2366,6 +2417,16 @@ private fun AppearanceLivePreviewStrip(
             scheme = scheme,
             palette = previewArtPalette,
             artworkActive = miniArtworkActive,
+        )
+    }
+    val bottomOutline = remember(bottomBarOutlineEnabled, bottomBarOutlineIntensityPercent, chromeBarTintMode, scheme, previewArtPalette, bottomBarArtworkActive) {
+        miniPlayerOutlineBorder(
+            enabled = bottomBarOutlineEnabled,
+            intensityPercent = bottomBarOutlineIntensityPercent,
+            tintMode = chromeBarTintMode,
+            scheme = scheme,
+            palette = previewArtPalette,
+            artworkActive = bottomBarArtworkActive,
         )
     }
     val (navActiveBg, _) = remember(scheme, rawBarColors.container, previewArtPalette, bottomBarArtworkActive, miniPlayerArtworkIntensityPercent) {
@@ -2526,6 +2587,15 @@ private fun AppearanceLivePreviewStrip(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(CircleShape)
+                                .then(
+                                    if (bottomOutline != null) {
+                                        Modifier.border(
+                                            width = (bottomOutline.first * 0.75f).dp,
+                                            color = bottomOutline.second,
+                                            shape = CircleShape,
+                                        )
+                                    } else Modifier,
+                                )
                                 .background(barBg),
                         ) {
                             if (bottomBarArtworkActive) {
@@ -2637,6 +2707,15 @@ private fun AppearanceLivePreviewStrip(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(CircleShape)
+                            .then(
+                                if (bottomOutline != null) {
+                                    Modifier.border(
+                                        width = (bottomOutline.first * 0.75f).dp,
+                                        color = bottomOutline.second,
+                                        shape = CircleShape,
+                                    )
+                                } else Modifier,
+                            )
                             .background(barBg),
                     ) {
                         if (bottomBarArtworkActive) {
@@ -2775,8 +2854,11 @@ private fun FloatingBarsLivePreview(
     animateArtwork: Boolean,
     extendArtworkToBottomBar: Boolean,
     barEffect: ChromeBarEffect,
+    miniPlayerButtons: List<MiniPlayerButton>,
     outlineEnabled: Boolean,
     outlineIntensityPercent: Int,
+    bottomBarOutlineEnabled: Boolean,
+    bottomBarOutlineIntensityPercent: Int,
 ) {
     val strings = LocalStrings.current
     val scheme = MaterialTheme.colorScheme
@@ -2837,13 +2919,20 @@ private fun FloatingBarsLivePreview(
 
     val isMiniTranslucent = miniArtworkActive && barEffect.isTranslucent
     val isBottomTranslucent = bottomArtworkActive && barEffect.isTranslucent
+    val bottomOutline = remember(bottomBarOutlineEnabled, bottomBarOutlineIntensityPercent, tintMode, scheme, samplePalette, bottomArtworkActive) {
+        miniPlayerOutlineBorder(
+            enabled = bottomBarOutlineEnabled,
+            intensityPercent = bottomBarOutlineIntensityPercent,
+            tintMode = tintMode,
+            scheme = scheme,
+            palette = samplePalette,
+            artworkActive = bottomArtworkActive,
+        )
+    }
     val previewMiniBorder = miniOutline?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) }
         ?: if (isMiniTranslucent) BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)) else null
-    val previewBottomBorder = if (isBottomTranslucent) {
-        BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
-    } else {
-        bottomColors.border?.let { BorderStroke(1.dp, it) }
-    }
+    val previewBottomBorder = bottomOutline?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) }
+        ?: if (isBottomTranslucent) BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)) else null
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -2950,26 +3039,26 @@ private fun FloatingBarsLivePreview(
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(if (miniPlayerButtons.size >= 4) 4.dp else 6.dp),
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Favorite,
-                                        contentDescription = null,
-                                        tint = FavoriteHeartColor,
-                                        modifier = Modifier.size(17.dp),
-                                    )
-                                    Icon(
-                                        Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        tint = miniFg,
-                                        modifier = Modifier.size(21.dp),
-                                    )
-                                    Icon(
-                                        Icons.Rounded.SkipNext,
-                                        contentDescription = null,
-                                        tint = miniFg,
-                                        modifier = Modifier.size(19.dp),
-                                    )
+                                    miniPlayerButtons.forEach { btn ->
+                                        val tint = when (btn) {
+                                            MiniPlayerButton.FAVORITE -> FavoriteHeartColor
+                                            MiniPlayerButton.SHUFFLE, MiniPlayerButton.REPEAT -> miniSub
+                                            else -> miniFg
+                                        }
+                                        val size = when (btn) {
+                                            MiniPlayerButton.PLAY_PAUSE -> 21.dp
+                                            MiniPlayerButton.PREVIOUS, MiniPlayerButton.NEXT -> 19.dp
+                                            else -> 17.dp
+                                        }
+                                        Icon(
+                                            imageVector = miniPlayerButtonIcon(btn),
+                                            contentDescription = null,
+                                            tint = tint,
+                                            modifier = Modifier.size(size),
+                                        )
+                                    }
                                 }
                             }
                             LinearProgressIndicator(
@@ -3023,6 +3112,177 @@ private fun FloatingBarsLivePreview(
                             Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
                             Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun miniPlayerButtonIcon(button: MiniPlayerButton): ImageVector = when (button) {
+    MiniPlayerButton.PREVIOUS -> Icons.Rounded.SkipPrevious
+    MiniPlayerButton.PLAY_PAUSE -> Icons.Rounded.PlayArrow
+    MiniPlayerButton.NEXT -> Icons.Rounded.SkipNext
+    MiniPlayerButton.FAVORITE -> Icons.Rounded.Favorite
+    MiniPlayerButton.SHUFFLE -> Icons.Rounded.Shuffle
+    MiniPlayerButton.REPEAT -> Icons.Rounded.Repeat
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MiniPlayerButtonsConfigurator(
+    buttons: List<MiniPlayerButton>,
+    onChange: (List<MiniPlayerButton>) -> Unit,
+) {
+    val strings = LocalStrings.current
+    val availableToAdd = remember(buttons) {
+        MiniPlayerButton.entries.filter { it !in buttons }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${strings.miniPlayerButtonsTitle} (${buttons.size}/$MAX_MINI_PLAYER_BUTTONS)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = strings.miniPlayerButtonsSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (buttons != DEFAULT_MINI_PLAYER_BUTTONS) {
+                TextButton(
+                    onClick = { onChange(DEFAULT_MINI_PLAYER_BUTTONS) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Text(strings.miniPlayerButtonsReset, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            buttons.forEachIndexed { index, btn ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "${index + 1}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(14.dp),
+                        )
+                        Icon(
+                            imageVector = miniPlayerButtonIcon(btn),
+                            contentDescription = null,
+                            tint = if (btn == MiniPlayerButton.FAVORITE) FavoriteHeartColor else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = strings.miniPlayerButtonLabel(btn),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                if (index > 0) {
+                                    val mutable = buttons.toMutableList()
+                                    val moved = mutable.removeAt(index)
+                                    mutable.add(index - 1, moved)
+                                    onChange(mutable)
+                                }
+                            },
+                            enabled = index > 0,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.ChevronLeft,
+                                contentDescription = strings.moveLeftLabel,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (index < buttons.lastIndex) {
+                                    val mutable = buttons.toMutableList()
+                                    val moved = mutable.removeAt(index)
+                                    mutable.add(index + 1, moved)
+                                    onChange(mutable)
+                                }
+                            },
+                            enabled = index < buttons.lastIndex,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = strings.moveRightLabel,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (buttons.size > 1) {
+                                    onChange(buttons.filterIndexed { i, _ -> i != index })
+                                }
+                            },
+                            enabled = buttons.size > 1,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = strings.delete,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (availableToAdd.isNotEmpty()) {
+            val canAddMore = buttons.size < MAX_MINI_PLAYER_BUTTONS
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = strings.miniPlayerButtonsAddLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    availableToAdd.forEach { candidate ->
+                        AssistChip(
+                            onClick = {
+                                if (canAddMore) onChange(buttons + candidate)
+                            },
+                            enabled = canAddMore,
+                            label = { Text(strings.miniPlayerButtonLabel(candidate)) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                        )
                     }
                 }
             }

@@ -2647,6 +2647,94 @@ class SonoraStrings(
             "ko" -> "Bluetooth LE Audio"
             else -> "Bluetooth LE Audio"
         }
+
+    val miniPlayerButtonsTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Кнопки миниплеера"
+            "fr" -> "Boutons du mini-lecteur"
+            "ko" -> "미니 플레이어 버튼"
+            else -> "Miniplayer buttons"
+        }
+
+    val miniPlayerButtonsSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Выберите до 4 кнопок и расставьте их слева направо"
+            "fr" -> "Choisissez jusqu’à 4 boutons et organisez-les de gauche à droite"
+            "ko" -> "최대 4개의 버튼을 선택하고 왼쪽에서 오른쪽 순서를 정하세요"
+            else -> "Choose up to 4 buttons and arrange their left-to-right order"
+        }
+
+    val miniPlayerButtonsReset: String
+        get() = when (languageCode) {
+            "ru" -> "Сбросить"
+            "fr" -> "Réinitialiser"
+            "ko" -> "초기화"
+            else -> "Reset"
+        }
+
+    val miniPlayerButtonsAddLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Добавить кнопку"
+            "fr" -> "Ajouter un bouton"
+            "ko" -> "버튼 추가"
+            else -> "Add button"
+        }
+
+    fun miniPlayerButtonLabel(button: com.sonora.music.core.MiniPlayerButton): String = when (button) {
+        com.sonora.music.core.MiniPlayerButton.PREVIOUS -> previous
+        com.sonora.music.core.MiniPlayerButton.PLAY_PAUSE -> when (languageCode) {
+            "ru" -> "Пуск / Пауза"
+            "fr" -> "Lecture / Pause"
+            "ko" -> "재생 / 일시정지"
+            else -> "Play / Pause"
+        }
+        com.sonora.music.core.MiniPlayerButton.NEXT -> next
+        com.sonora.music.core.MiniPlayerButton.FAVORITE -> when (languageCode) {
+            "ru" -> "Любимое"
+            "fr" -> "Favori"
+            "ko" -> "즐겨찾기"
+            else -> "Favorite"
+        }
+        com.sonora.music.core.MiniPlayerButton.SHUFFLE -> shuffle
+        com.sonora.music.core.MiniPlayerButton.REPEAT -> when (languageCode) {
+            "ru" -> "Повтор"
+            "fr" -> "Répéter"
+            "ko" -> "반복"
+            else -> "Repeat"
+        }
+    }
+
+    val moveLeftLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Сдвинуть влево"
+            "fr" -> "Déplacer à gauche"
+            "ko" -> "왼쪽으로 이동"
+            else -> "Move left"
+        }
+
+    val moveRightLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Сдвинуть вправо"
+            "fr" -> "Déplacer à droite"
+            "ko" -> "오른쪽으로 이동"
+            else -> "Move right"
+        }
+
+    val bottomBarOutlineTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Контур нижней панели"
+            "fr" -> "Contour de la barre inférieure"
+            "ko" -> "하단 메뉴 테두리"
+            else -> "Bottom menu outline"
+        }
+
+    val bottomBarOutlineSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Добавить тонкую настраиваемую обводку вокруг нижнего меню навигации"
+            "fr" -> "Ajouter une fine bordure réglable autour de la barre de navigation"
+            "ko" -> "하단 탐색 메뉴 주위에 은은하고 조절 가능한 테두리를 추가합니다"
+            else -> "Add a subtle configurable border around the floating bottom navigation pill"
+        }
 }
 
 val EnglishStrings = SonoraStrings(

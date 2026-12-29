@@ -48,7 +48,11 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -116,6 +120,8 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.sonora.music.core.ChromeBarEffect
 import com.sonora.music.core.ChromeBarTintMode
+import com.sonora.music.core.DEFAULT_MINI_PLAYER_BUTTONS
+import com.sonora.music.core.MiniPlayerButton
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.downloadFor
@@ -1119,6 +1125,10 @@ fun MiniPlayerBar(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    onPrevious: () -> Unit = {},
+    onToggleShuffle: () -> Unit = {},
+    onCycleRepeat: () -> Unit = {},
+    buttons: List<MiniPlayerButton> = DEFAULT_MINI_PLAYER_BUTTONS,
     isFavorited: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
     tintMode: ChromeBarTintMode = ChromeBarTintMode.DEFAULT,
@@ -1222,61 +1232,109 @@ fun MiniPlayerBar(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    val visibleButtons = buttons.ifEmpty { DEFAULT_MINI_PLAYER_BUTTONS }
+                    val btnSize = if (visibleButtons.size >= 4) 34.dp else 38.dp
+                    val activeAccent = if (useArtworkTint) contentColor else scheme.primary
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        if (onToggleFavorite != null) {
-                            IconButton(
-                                onClick = onToggleFavorite,
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                    contentDescription = if (isFavorited) strings.unfavoriteSong else strings.favoriteSong,
-                                    tint = if (isFavorited) FavoriteHeartColor else secondaryColor,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                        visibleButtons.forEach { button ->
+                            when (button) {
+                                MiniPlayerButton.PREVIOUS -> IconButton(
+                                    onClick = onPrevious,
+                                    enabled = state.hasPrevious,
+                                    modifier = Modifier.size(btnSize),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.SkipPrevious,
+                                        contentDescription = strings.previous,
+                                        tint = if (state.hasPrevious) contentColor else contentColor.copy(alpha = 0.38f),
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                                MiniPlayerButton.PLAY_PAUSE -> if (state.isLoading || state.isBuffering) {
+                                    Box(
+                                        modifier = Modifier.size(btnSize),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(19.dp),
+                                            strokeWidth = 2.dp,
+                                            color = progressColor,
+                                        )
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = {
+                                            view.performSoftHaptic()
+                                            onTogglePlay()
+                                        },
+                                        modifier = Modifier.size(btnSize),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (state.isPlaying) strings.pause else strings.play,
+                                            tint = contentColor,
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                    }
+                                }
+                                MiniPlayerButton.NEXT -> IconButton(
+                                    onClick = onNext,
+                                    enabled = state.hasNext,
+                                    modifier = Modifier.size(btnSize),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.SkipNext,
+                                        contentDescription = strings.next,
+                                        tint = if (state.hasNext) contentColor else contentColor.copy(alpha = 0.38f),
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                                MiniPlayerButton.FAVORITE -> if (onToggleFavorite != null) {
+                                    IconButton(
+                                        onClick = onToggleFavorite,
+                                        modifier = Modifier.size(btnSize),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            contentDescription = if (isFavorited) strings.unfavoriteSong else strings.favoriteSong,
+                                            tint = if (isFavorited) FavoriteHeartColor else secondaryColor,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                MiniPlayerButton.SHUFFLE -> IconButton(
+                                    onClick = onToggleShuffle,
+                                    modifier = Modifier.size(btnSize),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Shuffle,
+                                        contentDescription = strings.shuffle,
+                                        tint = if (state.shuffle) activeAccent else secondaryColor.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                MiniPlayerButton.REPEAT -> {
+                                    val repeatOn = state.repeatMode != androidx.media3.common.Player.REPEAT_MODE_OFF
+                                    IconButton(
+                                        onClick = onCycleRepeat,
+                                        modifier = Modifier.size(btnSize),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (state.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) {
+                                                Icons.Rounded.RepeatOne
+                                            } else {
+                                                Icons.Rounded.Repeat
+                                            },
+                                            contentDescription = strings.miniPlayerButtonLabel(MiniPlayerButton.REPEAT),
+                                            tint = if (repeatOn) activeAccent else secondaryColor.copy(alpha = 0.72f),
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                }
                             }
-                        }
-                        if (state.isLoading || state.isBuffering) {
-                            Box(
-                                modifier = Modifier.size(38.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = progressColor,
-                                )
-                            }
-                        } else {
-                            IconButton(
-                                onClick = {
-                                    view.performSoftHaptic()
-                                    onTogglePlay()
-                                },
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (state.isPlaying) "Pause" else "Play",
-                                    tint = contentColor,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onNext,
-                            enabled = state.hasNext,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.SkipNext,
-                                contentDescription = "Next",
-                                tint = if (state.hasNext) contentColor else contentColor.copy(alpha = 0.38f),
-                                modifier = Modifier.size(22.dp),
-                            )
                         }
                     }
                 }

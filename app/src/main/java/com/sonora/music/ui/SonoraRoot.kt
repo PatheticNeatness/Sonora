@@ -112,6 +112,7 @@ import com.sonora.music.core.Album
 import com.sonora.music.core.Artist
 import com.sonora.music.core.ChromeBarEffect
 import com.sonora.music.core.ChromeBarTintMode
+import com.sonora.music.core.MiniPlayerButton
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
@@ -146,11 +147,14 @@ private fun SonoraPillNav(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    tintMode: ChromeBarTintMode = ChromeBarTintMode.DEFAULT,
     artworkUrl: String? = null,
     artworkBackground: Boolean = false,
     artworkIntensityPercent: Int = 75,
     animateArtworkBackground: Boolean = true,
     barEffect: ChromeBarEffect = ChromeBarEffect.FLUID,
+    outlineEnabled: Boolean = false,
+    outlineIntensityPercent: Int = 40,
 ) {
     val scheme = MaterialTheme.colorScheme
     val baseChromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
@@ -174,11 +178,20 @@ private fun SonoraPillNav(
             intensityPercent = artworkIntensityPercent,
         )
     }
-    val unselectedColor by animateColorAsState(effectiveColors.secondaryContent, tween(280), label = "pillUnselectedFg")
-    val pillBorder = when {
-        isTranslucent -> BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
-        else -> effectiveColors.border?.let { BorderStroke(1.dp, it) }
+    val outlineSpec = remember(outlineEnabled, outlineIntensityPercent, tintMode, scheme, palette, useArtworkTint, isTranslucent) {
+        miniPlayerOutlineBorder(
+            enabled = outlineEnabled,
+            intensityPercent = outlineIntensityPercent,
+            tintMode = tintMode,
+            scheme = scheme,
+            palette = palette,
+            artworkActive = useArtworkTint,
+        ) ?: if (isTranslucent) {
+            1.0f to Color.White.copy(alpha = 0.22f)
+        } else null
     }
+    val unselectedColor by animateColorAsState(effectiveColors.secondaryContent, tween(280), label = "pillUnselectedFg")
+    val pillBorder = outlineSpec?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) }
     Surface(
         modifier = modifier.height(64.dp),
         shape = CircleShape,
@@ -721,8 +734,11 @@ fun SonoraRoot() {
                 miniPlayerAnimateBackground = settings.miniPlayerAnimateBackground,
                 bottomBarArtworkBackground = settings.bottomBarArtworkBackground,
                 chromeBarEffect = settings.chromeBarEffect,
+                miniPlayerButtons = settings.miniPlayerButtons,
                 miniPlayerOutlineEnabled = settings.miniPlayerOutlineEnabled,
                 miniPlayerOutlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
+                bottomBarOutlineEnabled = settings.bottomBarOutlineEnabled,
+                bottomBarOutlineIntensityPercent = settings.bottomBarOutlineIntensityPercent,
                 onOpenNowPlaying = openNowPlaying,
                 onSelectTab = { selected ->
                     focusManager.clearFocus()
@@ -929,8 +945,11 @@ private fun FloatingBottomChrome(
     miniPlayerAnimateBackground: Boolean,
     bottomBarArtworkBackground: Boolean,
     chromeBarEffect: ChromeBarEffect,
+    miniPlayerButtons: List<MiniPlayerButton>,
     miniPlayerOutlineEnabled: Boolean,
     miniPlayerOutlineIntensityPercent: Int,
+    bottomBarOutlineEnabled: Boolean,
+    bottomBarOutlineIntensityPercent: Int,
     onOpenNowPlaying: () -> Unit,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -959,6 +978,10 @@ private fun FloatingBottomChrome(
                 onOpen = onOpenNowPlaying,
                 onTogglePlay = { playback.togglePlayPause() },
                 onNext = { playback.next() },
+                onPrevious = { playback.previous() },
+                onToggleShuffle = { playback.toggleShuffle() },
+                onCycleRepeat = { playback.cycleRepeat() },
+                buttons = miniPlayerButtons,
                 isFavorited = nowTrack != null && nowTrack.stableKey in favoriteKeys,
                 onToggleFavorite = nowTrack?.let { track -> { onToggleFavorite(track) } },
                 tintMode = chromeBarTintMode,
@@ -973,11 +996,14 @@ private fun FloatingBottomChrome(
                 tabs = tabs,
                 selectedIndex = selectedTab,
                 onSelect = onSelectTab,
+                tintMode = chromeBarTintMode,
                 artworkUrl = nowTrack?.artworkUrl,
                 artworkBackground = isArtworkMode && bottomBarArtworkBackground,
                 artworkIntensityPercent = miniPlayerArtworkIntensityPercent,
                 animateArtworkBackground = miniPlayerAnimateBackground,
                 barEffect = chromeBarEffect,
+                outlineEnabled = bottomBarOutlineEnabled,
+                outlineIntensityPercent = bottomBarOutlineIntensityPercent,
             )
         }
     }

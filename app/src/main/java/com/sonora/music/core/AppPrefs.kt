@@ -25,6 +25,26 @@ enum class ChromeBarEffect {
         get() = this == GLASS || this == COSMOS
 }
 
+enum class MiniPlayerButton {
+    PREVIOUS,
+    PLAY_PAUSE,
+    NEXT,
+    FAVORITE,
+    SHUFFLE,
+    REPEAT,
+}
+
+val DEFAULT_MINI_PLAYER_BUTTONS: List<MiniPlayerButton> = listOf(
+    MiniPlayerButton.PLAY_PAUSE,
+    MiniPlayerButton.NEXT,
+    MiniPlayerButton.FAVORITE,
+)
+
+const val MAX_MINI_PLAYER_BUTTONS: Int = 4
+
+internal fun normalizeMiniPlayerButtons(buttons: List<MiniPlayerButton>): List<MiniPlayerButton> =
+    buttons.distinct().take(MAX_MINI_PLAYER_BUTTONS).ifEmpty { DEFAULT_MINI_PLAYER_BUTTONS }
+
 enum class ExpressiveSeedPalette(val seedArgb: Long) {
     SONORA(0xFFFF7A45),
     CORAL(0xFFE9566D),
@@ -79,6 +99,9 @@ data class AppSettings(
     val chromeBarEffect: ChromeBarEffect = ChromeBarEffect.FLUID,
     val miniPlayerOutlineEnabled: Boolean = false,
     val miniPlayerOutlineIntensityPercent: Int = 40,
+    val bottomBarOutlineEnabled: Boolean = false,
+    val bottomBarOutlineIntensityPercent: Int = 40,
+    val miniPlayerButtons: List<MiniPlayerButton> = DEFAULT_MINI_PLAYER_BUTTONS,
     val nowPlayingProgressBarStyle: PlayerProgressBarStyle = PlayerProgressBarStyle.SLIDER,
     val appIcon: AppIconOption = AppIconOption.DEFAULT,
     val checkUpdatesOnStartup: Boolean = true,
@@ -116,6 +139,9 @@ data class AppPrefsBackup(
     val chromeBarEffect: String = ChromeBarEffect.FLUID.name,
     val miniPlayerOutlineEnabled: Boolean = false,
     val miniPlayerOutlineIntensityPercent: Int = 40,
+    val bottomBarOutlineEnabled: Boolean = false,
+    val bottomBarOutlineIntensityPercent: Int = 40,
+    val miniPlayerButtons: List<String> = DEFAULT_MINI_PLAYER_BUTTONS.map { it.name },
     val nowPlayingProgressBarStyle: String = PlayerProgressBarStyle.SLIDER.name,
     val appIcon: String = AppIconOption.DEFAULT.name,
     val checkUpdatesOnStartup: Boolean = true,
@@ -187,6 +213,9 @@ class AppPrefs(context: Context) {
             chromeBarEffect = readEnum(KEY_CHROME_BAR_EFFECT, ChromeBarEffect.FLUID),
             miniPlayerOutlineEnabled = prefs.getBoolean(KEY_MINI_OUTLINE_ENABLED, false),
             miniPlayerOutlineIntensityPercent = prefs.getInt(KEY_MINI_OUTLINE_INTENSITY, 40).coerceIn(0, 100),
+            bottomBarOutlineEnabled = prefs.getBoolean(KEY_BOTTOM_OUTLINE_ENABLED, false),
+            bottomBarOutlineIntensityPercent = prefs.getInt(KEY_BOTTOM_OUTLINE_INTENSITY, 40).coerceIn(0, 100),
+            miniPlayerButtons = readMiniPlayerButtons(),
             nowPlayingProgressBarStyle = readEnum(
                 KEY_NP_PROGRESS_BAR_STYLE,
                 PlayerProgressBarStyle.SLIDER,
@@ -352,6 +381,23 @@ class AppPrefs(context: Context) {
         val clamped = percent.coerceIn(0, 100)
         prefs.edit().putInt(KEY_MINI_OUTLINE_INTENSITY, clamped).apply()
         _settings.value = _settings.value.copy(miniPlayerOutlineIntensityPercent = clamped)
+    }
+
+    fun setBottomBarOutlineEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BOTTOM_OUTLINE_ENABLED, enabled).apply()
+        _settings.value = _settings.value.copy(bottomBarOutlineEnabled = enabled)
+    }
+
+    fun setBottomBarOutlineIntensityPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        prefs.edit().putInt(KEY_BOTTOM_OUTLINE_INTENSITY, clamped).apply()
+        _settings.value = _settings.value.copy(bottomBarOutlineIntensityPercent = clamped)
+    }
+
+    fun setMiniPlayerButtons(buttons: List<MiniPlayerButton>) {
+        val normalized = normalizeMiniPlayerButtons(buttons)
+        prefs.edit().putString(KEY_MINI_PLAYER_BUTTONS, normalized.joinToString(",") { it.name }).apply()
+        _settings.value = _settings.value.copy(miniPlayerButtons = normalized)
     }
 
     fun setNowPlayingProgressBarStyle(style: PlayerProgressBarStyle) {
@@ -528,6 +574,9 @@ class AppPrefs(context: Context) {
             chromeBarEffect = current.chromeBarEffect.name,
             miniPlayerOutlineEnabled = current.miniPlayerOutlineEnabled,
             miniPlayerOutlineIntensityPercent = current.miniPlayerOutlineIntensityPercent,
+            bottomBarOutlineEnabled = current.bottomBarOutlineEnabled,
+            bottomBarOutlineIntensityPercent = current.bottomBarOutlineIntensityPercent,
+            miniPlayerButtons = current.miniPlayerButtons.map { it.name },
             nowPlayingProgressBarStyle = current.nowPlayingProgressBarStyle.name,
             appIcon = current.appIcon.name,
             checkUpdatesOnStartup = current.checkUpdatesOnStartup,
@@ -590,6 +639,14 @@ class AppPrefs(context: Context) {
             .putString(KEY_CHROME_BAR_EFFECT, backup.chromeBarEffect)
             .putBoolean(KEY_MINI_OUTLINE_ENABLED, backup.miniPlayerOutlineEnabled)
             .putInt(KEY_MINI_OUTLINE_INTENSITY, backup.miniPlayerOutlineIntensityPercent.coerceIn(0, 100))
+            .putBoolean(KEY_BOTTOM_OUTLINE_ENABLED, backup.bottomBarOutlineEnabled)
+            .putInt(KEY_BOTTOM_OUTLINE_INTENSITY, backup.bottomBarOutlineIntensityPercent.coerceIn(0, 100))
+            .putString(
+                KEY_MINI_PLAYER_BUTTONS,
+                normalizeMiniPlayerButtons(
+                    backup.miniPlayerButtons.mapNotNull { runCatching { MiniPlayerButton.valueOf(it) }.getOrNull() },
+                ).joinToString(",") { it.name },
+            )
             .putString(KEY_NP_PROGRESS_BAR_STYLE, backup.nowPlayingProgressBarStyle)
             .putString(KEY_APP_ICON, backup.appIcon)
             .putBoolean(KEY_CHECK_UPDATES_STARTUP, backup.checkUpdatesOnStartup)
@@ -640,6 +697,13 @@ class AppPrefs(context: Context) {
             .map { it.trim() }
             .filter { it.isNotBlank() }
 
+    private fun readMiniPlayerButtons(): List<MiniPlayerButton> {
+        val raw = prefs.getString(KEY_MINI_PLAYER_BUTTONS, null) ?: return DEFAULT_MINI_PLAYER_BUTTONS
+        val parsed = raw.split(',')
+            .mapNotNull { token -> token.trim().takeIf { it.isNotEmpty() }?.let { runCatching { MiniPlayerButton.valueOf(it) }.getOrNull() } }
+        return normalizeMiniPlayerButtons(parsed)
+    }
+
     private fun readPinnedPlaylistIds(): List<String> =
         prefs.getString(KEY_PINNED_PLAYLISTS, "")
             .orEmpty()
@@ -670,6 +734,9 @@ class AppPrefs(context: Context) {
         const val KEY_CHROME_BAR_EFFECT = "chrome_bar_effect"
         const val KEY_MINI_OUTLINE_ENABLED = "mini_outline_enabled"
         const val KEY_MINI_OUTLINE_INTENSITY = "mini_outline_intensity"
+        const val KEY_BOTTOM_OUTLINE_ENABLED = "bottom_outline_enabled"
+        const val KEY_BOTTOM_OUTLINE_INTENSITY = "bottom_outline_intensity"
+        const val KEY_MINI_PLAYER_BUTTONS = "mini_player_buttons"
         const val KEY_NP_PROGRESS_BAR_STYLE = "np_progress_bar_style"
         const val KEY_APP_ICON = "app_icon"
         const val KEY_CHECK_UPDATES_STARTUP = "check_updates_on_startup"
