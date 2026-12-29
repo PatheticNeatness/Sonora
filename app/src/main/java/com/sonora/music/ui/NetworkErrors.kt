@@ -1,7 +1,6 @@
 package com.sonora.music.ui
 
 import android.content.Context
-import android.widget.Toast
 import com.sonora.music.core.NetworkState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -40,5 +39,5 @@ fun showTransientLoadFailure(
 ) {
     val intentionallyOffline = NetworkState.isNetworkFailure(error) && !NetworkState.isOnline(context)
     if (intentionallyOffline) return
-    Toast.makeText(context, friendlyLoadMessage(error, fallback, strings), Toast.LENGTH_SHORT).show()
+    AppNoticeBus.show(friendlyLoadMessage(error, fallback, strings))
 }

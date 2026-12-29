@@ -1,6 +1,5 @@
 package com.sonora.music.ui
 
-import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -356,12 +355,11 @@ fun rememberFavoriteToggle(
     onFeedback: ((String) -> Unit)? = null,
 ): (Track) -> Unit {
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val view = LocalView.current
     val strings = LocalStrings.current
     val notify: (String) -> Unit = { message ->
         if (onFeedback != null) onFeedback(message)
-        else Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        else AppNoticeBus.show(message)
     }
     return { track ->
         if (!signedIn) {
@@ -795,7 +793,6 @@ fun TrackRow(
 ) {
     val showDownloadQuality = LocalShowDownloadQuality.current
     val focusManager = LocalFocusManager.current
-    val context = LocalContext.current
     val strings = LocalStrings.current
     val unavailable = track.regionUnavailable
     val regionBlocked = unavailable && !downloadState.isSaved
@@ -823,7 +820,7 @@ fun TrackRow(
             .clickable(enabled = !isRemoving) {
                 focusManager.clearFocus()
                 if (regionBlocked) {
-                    Toast.makeText(context, strings.notAvailableInRegion, Toast.LENGTH_SHORT).show()
+                    AppNoticeBus.show(strings.notAvailableInRegion)
                 } else {
                     onClick()
                 }
@@ -1004,7 +1001,7 @@ fun TrackRow(
                     state = downloadState,
                     onClick = {
                         if (regionBlocked) {
-                            Toast.makeText(context, strings.notAvailableInRegion, Toast.LENGTH_SHORT).show()
+                            AppNoticeBus.show(strings.notAvailableInRegion)
                         } else {
                             onDownload()
                         }

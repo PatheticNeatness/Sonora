@@ -365,9 +365,7 @@ class DownloadRepository(
     fun enqueueAll(tracks: List<Track>): Int {
         if (_indexFailed.value) {
             val message = com.sonora.music.ui.stringsFor(prefs.settings.value.language).indexRecovery
-            android.os.Handler(appContext.mainLooper).post {
-                android.widget.Toast.makeText(appContext, message, android.widget.Toast.LENGTH_LONG).show()
-            }
+            com.sonora.music.ui.AppNoticeBus.show(message, long = true)
             return 0
         }
         val added = synchronized(lock) {

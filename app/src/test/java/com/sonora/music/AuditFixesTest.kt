@@ -45,6 +45,7 @@ import com.sonora.music.download.planDownloads
 import com.sonora.music.download.preserveExtras
 import com.sonora.music.download.shouldPreserveOldCover
 import com.sonora.music.playback.PlaybackUiState
+import com.sonora.music.ui.AppNoticeBus
 import com.sonora.music.ui.ArtworkColorPalette
 import com.sonora.music.ui.ChromeBarColors
 import com.sonora.music.ui.EnglishStrings
@@ -56,6 +57,7 @@ import com.sonora.music.ui.buildRecentLibraryItems
 import com.sonora.music.ui.buildSeedColorScheme
 import com.sonora.music.ui.chromeBarColors
 import com.sonora.music.ui.collectionDownloads
+import com.sonora.music.ui.computeAppNoticeBottomPaddingDp
 import com.sonora.music.ui.miniPlayerArtworkColors
 import com.sonora.music.ui.miniPlayerOutlineBorder
 import com.sonora.music.ui.formatOutputRouteCapabilities
@@ -783,5 +785,63 @@ class AuditFixesTest {
                 assertTrue(s.miniPlayerButtonLabel(btn).isNotBlank())
             }
         }
+    }
+
+    @Test
+    fun appNoticeBusAndBottomClearanceStayAboveFloatingChrome() {
+        AppNoticeBus.clear()
+        AppNoticeBus.show("   ")
+        assertNull(AppNoticeBus.current.value)
+
+        AppNoticeBus.show("Added to Favorites")
+        val first = AppNoticeBus.current.value
+        assertNotNull(first)
+        assertEquals("Added to Favorites", first!!.message)
+
+        AppNoticeBus.show("Download queued", long = true)
+        val second = AppNoticeBus.current.value
+        assertNotNull(second)
+        assertTrue(second!!.id > first.id)
+        assertTrue(second.durationMs > first.durationMs)
+
+        // Dismissing a superseded notice ID must not clear the newer active notice.
+        AppNoticeBus.dismiss(first.id)
+        assertEquals(second.id, AppNoticeBus.current.value?.id)
+
+        AppNoticeBus.dismiss(second.id)
+        assertNull(AppNoticeBus.current.value)
+
+        // Positioning always clears both the miniplayer and bottom navigation pill.
+        val withMiniFallback = computeAppNoticeBottomPaddingDp(
+            navBarBottomDp = 24f,
+            hiddenByOverlay = false,
+            hasNowPlaying = true,
+            measuredChromeHeightDp = 0f,
+        )
+        assertEquals(198f, withMiniFallback, 0.01f)
+
+        val withMeasuredTallMini = computeAppNoticeBottomPaddingDp(
+            navBarBottomDp = 24f,
+            hiddenByOverlay = false,
+            hasNowPlaying = true,
+            measuredChromeHeightDp = 196f,
+        )
+        assertEquals(210f, withMeasuredTallMini, 0.01f)
+
+        val withoutMini = computeAppNoticeBottomPaddingDp(
+            navBarBottomDp = 24f,
+            hiddenByOverlay = false,
+            hasNowPlaying = false,
+            measuredChromeHeightDp = 102f,
+        )
+        assertEquals(118f, withoutMini, 0.01f)
+
+        val overlayOpen = computeAppNoticeBottomPaddingDp(
+            navBarBottomDp = 24f,
+            hiddenByOverlay = true,
+            hasNowPlaying = true,
+            measuredChromeHeightDp = 196f,
+        )
+        assertEquals(48f, overlayOpen, 0.01f)
     }
 }

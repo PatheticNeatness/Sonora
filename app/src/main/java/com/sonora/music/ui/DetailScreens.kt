@@ -1,7 +1,6 @@
 package com.sonora.music.ui
 
 import com.sonora.music.core.downloadIndex
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1026,7 +1025,7 @@ private fun ReleaseScreen(
                                     downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                                     onDownload = {
                                         handleTrackDownload(track, downloads, offline, active, strings) {
-                                            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                                            AppNoticeBus.show(it, long = true)
                                         }
                                     },
                                     modifier = Modifier.weight(1f).padding(start = 4.dp),
@@ -1084,7 +1083,7 @@ private fun ReleaseScreen(
                                                     onClick = {
                                                         trackMenuOpen = false
                                                         handleTrackDownload(track, downloads, offline, active, strings) {
-                                                            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                                                            AppNoticeBus.show(it, long = true)
                                                         }
                                                     },
                                                 )

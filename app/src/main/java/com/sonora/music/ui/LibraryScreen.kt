@@ -1,7 +1,6 @@
 package com.sonora.music.ui
 
 import com.sonora.music.core.downloadIndex
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -1334,7 +1333,7 @@ private fun KeyedLibraryContent(
                             downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
                             onDownload = {
                                 handleTrackDownload(track, downloads, offline, active, strings) {
-                                    Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                                    AppNoticeBus.show(it, long = true)
                                 }
                             },
                             modifier = Modifier.weight(1f).padding(start = 4.dp),
@@ -1391,7 +1390,7 @@ private fun KeyedLibraryContent(
                                             onClick = {
                                                 trackMenuOpen = false
                                                 handleTrackDownload(track, downloads, offline, active, strings) {
-                                                    Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+                                                    AppNoticeBus.show(it, long = true)
                                                 }
                                             },
                                         )

@@ -371,7 +371,7 @@ fun SettingsScreen(
                 val cleared = runCatching { clearWebViewCookies() }
                 if (includeNative) nativeFairPlay.logout()
                 if (cleared.isFailure) {
-                    android.widget.Toast.makeText(context, strings.somethingWentWrong, android.widget.Toast.LENGTH_LONG).show()
+                    AppNoticeBus.show(strings.somethingWentWrong, long = true)
                 }
             }
         }
@@ -1361,9 +1361,8 @@ fun SettingsScreen(
                                 bottomBarArtworkBackground = settings.bottomBarArtworkBackground,
                                 chromeBarEffect = settings.chromeBarEffect,
                                 miniPlayerOutlineEnabled = settings.miniPlayerOutlineEnabled,
-                                miniPlayerOutlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
                                 bottomBarOutlineEnabled = settings.bottomBarOutlineEnabled,
-                                bottomBarOutlineIntensityPercent = settings.bottomBarOutlineIntensityPercent,
+                                outlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
                             )
                         }
                         item { SettingsSectionLabel(strings.settingsGroupDynamicColors) }
@@ -1505,9 +1504,8 @@ fun SettingsScreen(
                                     barEffect = settings.chromeBarEffect,
                                     miniPlayerButtons = settings.miniPlayerButtons,
                                     outlineEnabled = settings.miniPlayerOutlineEnabled,
-                                    outlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
                                     bottomBarOutlineEnabled = settings.bottomBarOutlineEnabled,
-                                    bottomBarOutlineIntensityPercent = settings.bottomBarOutlineIntensityPercent,
+                                    outlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
@@ -1605,26 +1603,17 @@ fun SettingsScreen(
                                     checked = settings.miniPlayerOutlineEnabled,
                                     onCheckedChange = { prefs.setMiniPlayerOutlineEnabled(it) },
                                 )
-                                if (settings.miniPlayerOutlineEnabled) {
-                                    SoundBoostSlider(
-                                        label = strings.miniPlayerOutlineIntensityLabel,
-                                        percent = settings.miniPlayerOutlineIntensityPercent,
-                                        onPercentChange = { prefs.setMiniPlayerOutlineIntensityPercent(it) },
-                                        signed = false,
-                                        steps = 19,
-                                    )
-                                }
                                 SettingsSwitchRow(
                                     title = strings.bottomBarOutlineTitle,
                                     subtitle = strings.bottomBarOutlineSubtitle,
                                     checked = settings.bottomBarOutlineEnabled,
                                     onCheckedChange = { prefs.setBottomBarOutlineEnabled(it) },
                                 )
-                                if (settings.bottomBarOutlineEnabled) {
+                                if (settings.miniPlayerOutlineEnabled || settings.bottomBarOutlineEnabled) {
                                     SoundBoostSlider(
                                         label = strings.miniPlayerOutlineIntensityLabel,
-                                        percent = settings.bottomBarOutlineIntensityPercent,
-                                        onPercentChange = { prefs.setBottomBarOutlineIntensityPercent(it) },
+                                        percent = settings.miniPlayerOutlineIntensityPercent,
+                                        onPercentChange = { prefs.setMiniPlayerOutlineIntensityPercent(it) },
                                         signed = false,
                                         steps = 19,
                                     )
@@ -2367,9 +2356,8 @@ private fun AppearanceLivePreviewStrip(
     bottomBarArtworkBackground: Boolean = false,
     chromeBarEffect: ChromeBarEffect = ChromeBarEffect.FLUID,
     miniPlayerOutlineEnabled: Boolean = false,
-    miniPlayerOutlineIntensityPercent: Int = 40,
     bottomBarOutlineEnabled: Boolean = false,
-    bottomBarOutlineIntensityPercent: Int = 40,
+    outlineIntensityPercent: Int = 40,
 ) {
     val strings = LocalStrings.current
     val scheme = MaterialTheme.colorScheme
@@ -2409,20 +2397,20 @@ private fun AppearanceLivePreviewStrip(
     val miniEffective = remember(rawBarColors, previewArtPalette, miniArtworkActive, miniPlayerArtworkIntensityPercent) {
         miniPlayerArtworkColors(rawBarColors, previewArtPalette, miniArtworkActive, miniPlayerArtworkIntensityPercent)
     }
-    val miniOutline = remember(miniPlayerOutlineEnabled, miniPlayerOutlineIntensityPercent, chromeBarTintMode, scheme, previewArtPalette, miniArtworkActive) {
+    val miniOutline = remember(miniPlayerOutlineEnabled, outlineIntensityPercent, chromeBarTintMode, scheme, previewArtPalette, miniArtworkActive) {
         miniPlayerOutlineBorder(
             enabled = miniPlayerOutlineEnabled,
-            intensityPercent = miniPlayerOutlineIntensityPercent,
+            intensityPercent = outlineIntensityPercent,
             tintMode = chromeBarTintMode,
             scheme = scheme,
             palette = previewArtPalette,
             artworkActive = miniArtworkActive,
         )
     }
-    val bottomOutline = remember(bottomBarOutlineEnabled, bottomBarOutlineIntensityPercent, chromeBarTintMode, scheme, previewArtPalette, bottomBarArtworkActive) {
+    val bottomOutline = remember(bottomBarOutlineEnabled, outlineIntensityPercent, chromeBarTintMode, scheme, previewArtPalette, bottomBarArtworkActive) {
         miniPlayerOutlineBorder(
             enabled = bottomBarOutlineEnabled,
-            intensityPercent = bottomBarOutlineIntensityPercent,
+            intensityPercent = outlineIntensityPercent,
             tintMode = chromeBarTintMode,
             scheme = scheme,
             palette = previewArtPalette,
@@ -2856,9 +2844,8 @@ private fun FloatingBarsLivePreview(
     barEffect: ChromeBarEffect,
     miniPlayerButtons: List<MiniPlayerButton>,
     outlineEnabled: Boolean,
-    outlineIntensityPercent: Int,
     bottomBarOutlineEnabled: Boolean,
-    bottomBarOutlineIntensityPercent: Int,
+    outlineIntensityPercent: Int,
 ) {
     val strings = LocalStrings.current
     val scheme = MaterialTheme.colorScheme
@@ -2919,10 +2906,10 @@ private fun FloatingBarsLivePreview(
 
     val isMiniTranslucent = miniArtworkActive && barEffect.isTranslucent
     val isBottomTranslucent = bottomArtworkActive && barEffect.isTranslucent
-    val bottomOutline = remember(bottomBarOutlineEnabled, bottomBarOutlineIntensityPercent, tintMode, scheme, samplePalette, bottomArtworkActive) {
+    val bottomOutline = remember(bottomBarOutlineEnabled, outlineIntensityPercent, tintMode, scheme, samplePalette, bottomArtworkActive) {
         miniPlayerOutlineBorder(
             enabled = bottomBarOutlineEnabled,
-            intensityPercent = bottomBarOutlineIntensityPercent,
+            intensityPercent = outlineIntensityPercent,
             tintMode = tintMode,
             scheme = scheme,
             palette = samplePalette,

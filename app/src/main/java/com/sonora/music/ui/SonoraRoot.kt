@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,8 +86,10 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import java.util.Locale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -438,7 +440,7 @@ fun SonoraRoot() {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             container.downloads.licenseReports.collect { report ->
                 val summary = strings.licenseCheckResult(report.requested, report.failed)
-                Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
+                AppNoticeBus.show(summary, long = true)
             }
         }
     }
@@ -477,7 +479,7 @@ fun SonoraRoot() {
                 }
             }
         } else if (updateState is UpdateState.Error && !showSettings) {
-            Toast.makeText(context, (updateState as UpdateState.Error).message, Toast.LENGTH_LONG).show()
+            AppNoticeBus.show((updateState as UpdateState.Error).message, long = true)
         }
     }
 
@@ -721,6 +723,11 @@ fun SonoraRoot() {
                 if (session != null) container.repo.refreshSongFavorites(listOf(track))
             }
 
+            var measuredChromeHeightDp by remember { mutableFloatStateOf(0f) }
+            LaunchedEffect(hasNowPlaying) {
+                measuredChromeHeightDp = 0f
+            }
+
             FloatingBottomChrome(
                 chromeVisible = chromeVisible,
                 hiddenByOverlay = showSettings || nowPlayingOpen || showLogin,
@@ -736,9 +743,9 @@ fun SonoraRoot() {
                 chromeBarEffect = settings.chromeBarEffect,
                 miniPlayerButtons = settings.miniPlayerButtons,
                 miniPlayerOutlineEnabled = settings.miniPlayerOutlineEnabled,
-                miniPlayerOutlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
                 bottomBarOutlineEnabled = settings.bottomBarOutlineEnabled,
-                bottomBarOutlineIntensityPercent = settings.bottomBarOutlineIntensityPercent,
+                chromeOutlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
+                onMeasuredHeightDp = { measuredChromeHeightDp = it },
                 onOpenNowPlaying = openNowPlaying,
                 onSelectTab = { selected ->
                     focusManager.clearFocus()
@@ -835,6 +842,16 @@ fun SonoraRoot() {
                     )
                 }
             }
+
+            AppNoticeHost(
+                hiddenByOverlay = showSettings || nowPlayingOpen || showLogin,
+                nowPlayingOpen = nowPlayingOpen,
+                hasNowPlaying = hasNowPlaying,
+                measuredChromeHeightDp = measuredChromeHeightDp,
+                modifier = Modifier
+                    .align(if (nowPlayingOpen) Alignment.TopCenter else Alignment.BottomCenter)
+                    .zIndex(20f),
+            )
 
             when (val u = updateState) {
                 is UpdateState.Available -> if (!showSettings && dismissedUpdateTag != u.release.tagName) {
@@ -947,13 +964,14 @@ private fun FloatingBottomChrome(
     chromeBarEffect: ChromeBarEffect,
     miniPlayerButtons: List<MiniPlayerButton>,
     miniPlayerOutlineEnabled: Boolean,
-    miniPlayerOutlineIntensityPercent: Int,
     bottomBarOutlineEnabled: Boolean,
-    bottomBarOutlineIntensityPercent: Int,
+    chromeOutlineIntensityPercent: Int,
+    onMeasuredHeightDp: (Float) -> Unit,
     onOpenNowPlaying: () -> Unit,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val density = LocalDensity.current
     AnimatedVisibility(
         visible = chromeVisible.value && !hiddenByOverlay,
         modifier = modifier,
@@ -968,6 +986,11 @@ private fun FloatingBottomChrome(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .onGloballyPositioned { coords ->
+                    if (coords.size.height > 0) {
+                        onMeasuredHeightDp(with(density) { coords.size.height.toDp().value })
+                    }
+                }
                 .navigationBarsPadding()
                 .padding(bottom = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -990,7 +1013,7 @@ private fun FloatingBottomChrome(
                 animateArtworkBackground = miniPlayerAnimateBackground,
                 barEffect = chromeBarEffect,
                 outlineEnabled = miniPlayerOutlineEnabled,
-                outlineIntensityPercent = miniPlayerOutlineIntensityPercent,
+                outlineIntensityPercent = chromeOutlineIntensityPercent,
             )
             SonoraPillNav(
                 tabs = tabs,
@@ -1003,7 +1026,7 @@ private fun FloatingBottomChrome(
                 animateArtworkBackground = miniPlayerAnimateBackground,
                 barEffect = chromeBarEffect,
                 outlineEnabled = bottomBarOutlineEnabled,
-                outlineIntensityPercent = bottomBarOutlineIntensityPercent,
+                outlineIntensityPercent = chromeOutlineIntensityPercent,
             )
         }
     }

@@ -1,6 +1,5 @@
 package com.sonora.music.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,7 +88,7 @@ internal fun rememberLicenseCheck(
     val context = LocalContext.current
     val strings = LocalStrings.current
     var checking by remember { mutableStateOf(false) }
-    fun notify(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    fun notify(message: String) = AppNoticeBus.show(message, long = true)
     return { loadTracks ->
         when {
             !signedIn -> onSignIn()
@@ -149,7 +148,6 @@ fun DownloadsScreen(
     var artworkLookupTrack by remember { mutableStateOf<com.sonora.music.core.Track?>(null) }
 
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
-    val context = LocalContext.current
     val strings = LocalStrings.current
 
     artworkLookupTrack?.let { lookupTrack ->
@@ -158,7 +156,7 @@ fun DownloadsScreen(
             downloads = downloads,
             playback = playback,
             onDismiss = { artworkLookupTrack = null },
-            onApplied = { Toast.makeText(context, strings.artworkUpdated, Toast.LENGTH_SHORT).show() },
+            onApplied = { AppNoticeBus.show(strings.artworkUpdated) },
         )
     }
 

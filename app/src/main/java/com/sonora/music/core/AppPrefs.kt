@@ -100,7 +100,6 @@ data class AppSettings(
     val miniPlayerOutlineEnabled: Boolean = false,
     val miniPlayerOutlineIntensityPercent: Int = 40,
     val bottomBarOutlineEnabled: Boolean = false,
-    val bottomBarOutlineIntensityPercent: Int = 40,
     val miniPlayerButtons: List<MiniPlayerButton> = DEFAULT_MINI_PLAYER_BUTTONS,
     val nowPlayingProgressBarStyle: PlayerProgressBarStyle = PlayerProgressBarStyle.SLIDER,
     val appIcon: AppIconOption = AppIconOption.DEFAULT,
@@ -140,7 +139,7 @@ data class AppPrefsBackup(
     val miniPlayerOutlineEnabled: Boolean = false,
     val miniPlayerOutlineIntensityPercent: Int = 40,
     val bottomBarOutlineEnabled: Boolean = false,
-    val bottomBarOutlineIntensityPercent: Int = 40,
+    val bottomBarOutlineIntensityPercent: Int? = null,
     val miniPlayerButtons: List<String> = DEFAULT_MINI_PLAYER_BUTTONS.map { it.name },
     val nowPlayingProgressBarStyle: String = PlayerProgressBarStyle.SLIDER.name,
     val appIcon: String = AppIconOption.DEFAULT.name,
@@ -191,6 +190,11 @@ class AppPrefs(context: Context) {
                 legacyChromeDynamic -> ChromeBarTintMode.THEME
                 else -> ChromeBarTintMode.DEFAULT
             }
+        val sharedOutlineIntensity = when {
+            prefs.contains(KEY_MINI_OUTLINE_INTENSITY) -> prefs.getInt(KEY_MINI_OUTLINE_INTENSITY, 40)
+            prefs.contains(KEY_BOTTOM_OUTLINE_INTENSITY) -> prefs.getInt(KEY_BOTTOM_OUTLINE_INTENSITY, 40)
+            else -> 40
+        }.coerceIn(0, 100)
         return AppSettings(
             themeMode = theme,
             language = readEnum(KEY_LANGUAGE, AppLanguage.SYSTEM),
@@ -212,9 +216,8 @@ class AppPrefs(context: Context) {
             bottomBarArtworkBackground = prefs.getBoolean(KEY_BOTTOM_BAR_ARTWORK_BG, false),
             chromeBarEffect = readEnum(KEY_CHROME_BAR_EFFECT, ChromeBarEffect.FLUID),
             miniPlayerOutlineEnabled = prefs.getBoolean(KEY_MINI_OUTLINE_ENABLED, false),
-            miniPlayerOutlineIntensityPercent = prefs.getInt(KEY_MINI_OUTLINE_INTENSITY, 40).coerceIn(0, 100),
+            miniPlayerOutlineIntensityPercent = sharedOutlineIntensity,
             bottomBarOutlineEnabled = prefs.getBoolean(KEY_BOTTOM_OUTLINE_ENABLED, false),
-            bottomBarOutlineIntensityPercent = prefs.getInt(KEY_BOTTOM_OUTLINE_INTENSITY, 40).coerceIn(0, 100),
             miniPlayerButtons = readMiniPlayerButtons(),
             nowPlayingProgressBarStyle = readEnum(
                 KEY_NP_PROGRESS_BAR_STYLE,
@@ -379,19 +382,16 @@ class AppPrefs(context: Context) {
 
     fun setMiniPlayerOutlineIntensityPercent(percent: Int) {
         val clamped = percent.coerceIn(0, 100)
-        prefs.edit().putInt(KEY_MINI_OUTLINE_INTENSITY, clamped).apply()
+        prefs.edit()
+            .putInt(KEY_MINI_OUTLINE_INTENSITY, clamped)
+            .remove(KEY_BOTTOM_OUTLINE_INTENSITY)
+            .apply()
         _settings.value = _settings.value.copy(miniPlayerOutlineIntensityPercent = clamped)
     }
 
     fun setBottomBarOutlineEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_BOTTOM_OUTLINE_ENABLED, enabled).apply()
         _settings.value = _settings.value.copy(bottomBarOutlineEnabled = enabled)
-    }
-
-    fun setBottomBarOutlineIntensityPercent(percent: Int) {
-        val clamped = percent.coerceIn(0, 100)
-        prefs.edit().putInt(KEY_BOTTOM_OUTLINE_INTENSITY, clamped).apply()
-        _settings.value = _settings.value.copy(bottomBarOutlineIntensityPercent = clamped)
     }
 
     fun setMiniPlayerButtons(buttons: List<MiniPlayerButton>) {
@@ -575,7 +575,6 @@ class AppPrefs(context: Context) {
             miniPlayerOutlineEnabled = current.miniPlayerOutlineEnabled,
             miniPlayerOutlineIntensityPercent = current.miniPlayerOutlineIntensityPercent,
             bottomBarOutlineEnabled = current.bottomBarOutlineEnabled,
-            bottomBarOutlineIntensityPercent = current.bottomBarOutlineIntensityPercent,
             miniPlayerButtons = current.miniPlayerButtons.map { it.name },
             nowPlayingProgressBarStyle = current.nowPlayingProgressBarStyle.name,
             appIcon = current.appIcon.name,
@@ -617,6 +616,13 @@ class AppPrefs(context: Context) {
                 backup.chromeDynamicColorEnabled -> ChromeBarTintMode.THEME
                 else -> ChromeBarTintMode.DEFAULT
             }
+        val importedOutlineIntensity = (
+            if (!backup.miniPlayerOutlineEnabled && backup.bottomBarOutlineEnabled && backup.bottomBarOutlineIntensityPercent != null) {
+                backup.bottomBarOutlineIntensityPercent
+            } else {
+                backup.miniPlayerOutlineIntensityPercent
+            }
+        ).coerceIn(0, 100)
         editor
             .putString(KEY_THEME, backup.themeMode)
             .putString(KEY_LANGUAGE, backup.language)
@@ -638,9 +644,9 @@ class AppPrefs(context: Context) {
             .putBoolean(KEY_BOTTOM_BAR_ARTWORK_BG, backup.bottomBarArtworkBackground)
             .putString(KEY_CHROME_BAR_EFFECT, backup.chromeBarEffect)
             .putBoolean(KEY_MINI_OUTLINE_ENABLED, backup.miniPlayerOutlineEnabled)
-            .putInt(KEY_MINI_OUTLINE_INTENSITY, backup.miniPlayerOutlineIntensityPercent.coerceIn(0, 100))
+            .putInt(KEY_MINI_OUTLINE_INTENSITY, importedOutlineIntensity)
             .putBoolean(KEY_BOTTOM_OUTLINE_ENABLED, backup.bottomBarOutlineEnabled)
-            .putInt(KEY_BOTTOM_OUTLINE_INTENSITY, backup.bottomBarOutlineIntensityPercent.coerceIn(0, 100))
+            .remove(KEY_BOTTOM_OUTLINE_INTENSITY)
             .putString(
                 KEY_MINI_PLAYER_BUTTONS,
                 normalizeMiniPlayerButtons(
