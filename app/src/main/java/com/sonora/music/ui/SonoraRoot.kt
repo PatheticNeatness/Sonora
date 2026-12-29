@@ -373,14 +373,18 @@ fun SonoraRoot() {
         object : NestedScrollConnection {
             private var accumulatedDy = 0f
             private var lastScrollAt = 0L
+            private var pendingDelayMs = 90L
 
-            private fun ensureRevealWatcher(delayMs: Long) {
-                lastScrollAt = android.os.SystemClock.uptimeMillis()
+            private fun ensureRevealWatcher(delayMs: Long, resetTimestamp: Boolean = true) {
+                if (resetTimestamp) {
+                    lastScrollAt = android.os.SystemClock.uptimeMillis()
+                }
+                pendingDelayMs = delayMs
                 if (chromeRevealJob.value?.isActive == true) return
                 chromeRevealJob.value = scope.launch {
                     while (true) {
                         val elapsed = android.os.SystemClock.uptimeMillis() - lastScrollAt
-                        val remaining = delayMs - elapsed
+                        val remaining = pendingDelayMs - elapsed
                         if (remaining <= 0L) break
                         delay(remaining)
                     }
@@ -393,7 +397,7 @@ fun SonoraRoot() {
                 val dy = kotlin.math.abs(consumed.y)
                 if (dy < 0.5f) return Offset.Zero
                 if (!chromeVisible.value) {
-                    ensureRevealWatcher(240L)
+                    ensureRevealWatcher(90L)
                     return Offset.Zero
                 }
                 accumulatedDy += dy
@@ -401,7 +405,7 @@ fun SonoraRoot() {
                 if (accumulatedDy >= threshold) {
                     accumulatedDy = 0f
                     chromeVisible.value = false
-                    ensureRevealWatcher(240L)
+                    ensureRevealWatcher(90L)
                 }
                 return Offset.Zero
             }
@@ -409,7 +413,7 @@ fun SonoraRoot() {
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 accumulatedDy = 0f
                 if (!chromeVisible.value) {
-                    ensureRevealWatcher(120L)
+                    ensureRevealWatcher(35L, resetTimestamp = false)
                 }
                 return Velocity.Zero
             }

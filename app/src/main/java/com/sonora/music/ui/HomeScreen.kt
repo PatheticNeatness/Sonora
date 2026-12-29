@@ -164,7 +164,7 @@ fun HomeScreen(
                         topBarVisible.value = false
                     }
                 } else if (!topBarVisible.value) {
-                    delay(180L)
+                    delay(45L)
                     if (!listState.isScrollInProgress) {
                         topBarVisible.value = true
                     }
