@@ -206,6 +206,25 @@ class SoundEnhancementProcessorTest {
         }
     }
 
+    @Test fun queueInputDoesNotMutateCallerByteOrder() {
+        val processor = SoundEnhancementProcessor(
+            SoundEnhancementSettings(enabled = true, preset = SoundEnhancementPreset.CLARITY),
+        )
+        assertEquals(format, processor.configure(format))
+        processor.flush()
+
+        val samples = sineAt(1000.0, amplitude = 0.25)
+        val input = ByteBuffer.allocateDirect(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (sample in samples) input.putShort(sample)
+        input.flip()
+        input.order(ByteOrder.BIG_ENDIAN)
+
+        processor.queueInput(input)
+        assertEquals(0, input.remaining())
+        assertEquals(ByteOrder.BIG_ENDIAN, input.order())
+        assertEquals(samples.size * 2, processor.output.remaining())
+    }
+
     private fun sineAt(frequencyHz: Double, amplitude: Double): ShortArray {
         val frames = 4800
         val out = ShortArray(frames * 2)

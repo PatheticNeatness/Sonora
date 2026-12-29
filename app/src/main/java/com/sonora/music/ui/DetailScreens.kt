@@ -862,7 +862,7 @@ private fun ReleaseScreen(
                             ReleaseHeader(
                                 detail = release,
                                 canPlay = displayedTracks.isNotEmpty(),
-                                totalUniqueTracks = uniqueTracks.size,
+                                totalUniqueTracks = downloadCounts.total,
                                 downloadedCount = downloadCounts.full,
                                 inProgressCount = inProgressCount,
                                 canEditCover = editablePlaylist != null,
@@ -921,7 +921,8 @@ private fun ReleaseScreen(
                         ) { index, track ->
                             val isCurrent = playingTrack?.matches(track) == true
                             val isHighlighted = highlightedTrackKey == track.stableKey
-                            val isRemoving = pendingRemovalKeys.contains(track.stableKey)
+                            val removalKey = track.libraryId?.takeIf { it.isNotBlank() } ?: track.stableKey
+                            val isRemoving = pendingRemovalKeys.contains(removalKey)
                             val dlState = computeDownloadState(track, offlineByKey, active)
                             val isOffline = dlState.isSaved
                             var trackMenuOpen by remember { mutableStateOf(false) }
@@ -994,7 +995,7 @@ private fun ReleaseScreen(
                                                     leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                                                     onClick = {
                                                         trackMenuOpen = false
-                                                        handleTrackDownload(track, downloads, offline, active) {
+                                                        handleTrackDownload(track, downloads, offline, active, strings) {
                                                             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
                                                         }
                                                     },
@@ -1046,25 +1047,21 @@ private fun ReleaseScreen(
                                                     onClick = {
                                                         trackMenuOpen = false
                                                         val playlist = editablePlaylist
-                                                        if (pendingRemovalKeys.contains(track.stableKey)) return@DropdownMenuItem
-                                                        pendingRemovalKeys = pendingRemovalKeys + track.stableKey
+                                                        if (pendingRemovalKeys.contains(removalKey)) return@DropdownMenuItem
+                                                        pendingRemovalKeys = pendingRemovalKeys + removalKey
                                                         scope.launch {
                                                             runUiCatching { repo.removeTrackFromLibraryPlaylist(playlist.id, track) }
                                                                 .onSuccess {
                                                                     val updatedRemoved = removedTracks + track
                                                                     removedTracks = updatedRemoved
                                                                     detail = detail?.withoutRemovedTracks(updatedRemoved)
-                                                                    pendingRemovalKeys = pendingRemovalKeys - track.stableKey
-                                                                    val notice = "${strings.removeFromPlaylist}: \"${track.title}\""
-                                                                    actionNotice = notice
-                                                                    Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
+                                                                    pendingRemovalKeys = pendingRemovalKeys - removalKey
+                                                                    actionNotice = "${strings.removeFromPlaylist}: \"${track.title}\""
                                                                     onPlaylistMutated()
                                                                 }
                                                                 .onFailure { err ->
-                                                                    pendingRemovalKeys = pendingRemovalKeys - track.stableKey
-                                                                    val message = friendlyLoadMessage(err, strings.removeFromPlaylistFailed, strings)
-                                                                    actionNotice = message
-                                                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                                                    pendingRemovalKeys = pendingRemovalKeys - removalKey
+                                                                    actionNotice = friendlyLoadMessage(err, strings.removeFromPlaylistFailed, strings)
                                                                 }
                                                         }
                                                     },

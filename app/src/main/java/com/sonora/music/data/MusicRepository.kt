@@ -153,8 +153,13 @@ class MusicRepository(
                 } else {
                     async {
                         val unavailable = gate.withPermit {
-                            runCatching { checker.isRegionUnavailable(track, storefront) }
-                                .getOrDefault(false)
+                            try {
+                                checker.isRegionUnavailable(track, storefront)
+                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                throw cancel
+                            } catch (_: Throwable) {
+                                false
+                            }
                         }
                         track.copy(regionUnavailable = unavailable)
                     }
@@ -660,10 +665,22 @@ class MusicRepository(
     ): ReleaseDetail {
         val (resource, tracks) = if (library) api.libraryPlaylist(id) else api.catalogPlaylist(storefront, id)
         val playlist = applyPlaylistOverride(resource.toPlaylist(storefront, library))
-        val mappedTracks = resolveRegionAvailability(
-            tracks.mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) },
-            storefront,
-        )
+        val rawTracks = tracks.mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) }
+        // A search may visit hundreds of playlists. Skip region probing and cache writes for misses.
+        if (searchTarget != null && rawTracks.none(searchTarget::matches)) {
+            val resolvedCount = maxOf(playlist.trackCount.coerceAtLeast(0), rawTracks.size)
+            return ReleaseDetail(
+                id = id,
+                title = playlist.title,
+                artist = playlist.curator,
+                artworkUrl = playlist.artworkUrl ?: rawTracks.firstNotNullOfOrNull { it.artworkUrl },
+                trackCount = resolvedCount,
+                description = playlist.description,
+                tracks = rawTracks,
+                isLibrary = library,
+            )
+        }
+        val mappedTracks = resolveRegionAvailability(rawTracks, storefront)
         val resolvedCount = maxOf(playlist.trackCount.coerceAtLeast(0), mappedTracks.size)
         val detail = ReleaseDetail(
             id = id,
@@ -675,8 +692,6 @@ class MusicRepository(
             tracks = mappedTracks,
             isLibrary = library,
         )
-        // A search may visit hundreds of playlists. Don't evict offline snapshots for misses.
-        if (searchTarget != null && mappedTracks.none(searchTarget::matches)) return detail
         if (library) playlistMemos.value
         val now = System.currentTimeMillis()
         synchronized(cacheLock) {
@@ -711,10 +726,18 @@ class MusicRepository(
         diskCache?.deleteByPrefix("library_")
     }
 
-    suspend fun removeSongFromLibrary(track: Track) = withContext(Dispatchers.IO) {
+    suspend fun removeSongFromLibrary(track: Track): Unit = withContext(Dispatchers.IO) {
         api.removeSongFromLibrary(track)
-        synchronized(cacheLock) { libraryCache.clear() }
+        synchronized(cacheLock) {
+            libraryCache.clear()
+            homeCache.clear()
+            releaseCache.keys.removeAll { it.contains(":true:") }
+            playlistTrackCountMemo.clear()
+        }
         diskCache?.deleteByPrefix("library_")
+        diskCache?.deleteByPrefix("home_")
+        diskCache?.deleteContaining(":true:")
+        diskCache?.deleteByPrefix(TRACK_COUNT_MEMO_KEY)
     }
 
     suspend fun createLibraryPlaylist(

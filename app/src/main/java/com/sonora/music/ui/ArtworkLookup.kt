@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ImageSearch
@@ -142,7 +142,7 @@ fun OfflineArtworkLookupDialog(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        items(candidates, key = { it.url }) { candidate ->
+                        itemsIndexed(candidates, key = { index, candidate -> "${candidate.url}-$index" }) { _, candidate ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

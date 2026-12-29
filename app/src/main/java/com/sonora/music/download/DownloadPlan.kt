@@ -19,6 +19,7 @@ internal fun planDownloads(
     for (track in tracks) {
         val key = track.stableKey
         val entry = saved.downloadFor(track)
+        if (track.regionUnavailable && entry == null) continue
         if (key.isBlank() || key in queued || (entry?.kind == OfflineKind.FULL && !entry.requiresOnlineLicense)) continue
         val existing = active[key] ?: track.libraryId?.let { byLibrary[it] }?.takeIf { it.track.matches(track) }
         if (existing != null && existing.status != DownloadStatus.FAILED) continue

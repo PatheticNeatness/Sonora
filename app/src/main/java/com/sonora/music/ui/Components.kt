@@ -201,12 +201,15 @@ internal fun collectionDownloads(
     offline: Map<String, OfflineTrack>,
     active: Map<String, DownloadProgress>,
 ): CollectionDownloads {
+    var downloadableTotal = 0
     var saved = 0
     var full = 0
     var pending = 0
     val activeByLibrary = active.values.associateBy { it.track.libraryId }
     for (track in tracks) {
         val entry = offline.downloadFor(track)
+        if (track.regionUnavailable && entry == null) continue
+        downloadableTotal++
         if (entry != null) saved++
         if (entry?.kind == OfflineKind.FULL && !entry.requiresOnlineLicense) {
             full++
@@ -215,7 +218,7 @@ internal fun collectionDownloads(
         val progress = active[track.stableKey] ?: track.libraryId?.let { activeByLibrary[it] }
         if (progress != null && progress.track.matches(track) && progress.status != DownloadStatus.FAILED) pending++
     }
-    return CollectionDownloads(tracks.size, saved, full, pending)
+    return CollectionDownloads(downloadableTotal, saved, full, pending)
 }
 
 fun computeDownloadProgress(

@@ -1494,7 +1494,10 @@ private fun SoundBoostSlider(
         }
         Slider(
             value = percent.toFloat(),
-            onValueChange = { onPercentChange(it.roundToInt()) },
+            onValueChange = {
+                val rounded = it.roundToInt()
+                if (rounded != percent) onPercentChange(rounded)
+            },
             valueRange = if (signed) -100f..100f else 0f..100f,
             steps = if (signed) 19 else 9,
         )
@@ -1728,14 +1731,4 @@ private fun KeyValueRow(label: String, value: String) {
         Spacer(Modifier.width(12.dp))
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
     }
-}
-
-private fun subscriptionLabel(type: String): String = when (type.lowercase()) {
-    "active" -> "Active"
-    "inactive" -> "Inactive"
-    "individual" -> "Individual"
-    "family" -> "Family"
-    "student" -> "Student"
-    "" -> "Not reported"
-    else -> type.replaceFirstChar { it.uppercase() }
 }

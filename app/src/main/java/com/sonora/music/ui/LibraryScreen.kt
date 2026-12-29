@@ -171,17 +171,28 @@ fun LibraryScreen(
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     var actionNotice by remember { mutableStateOf<String?>(null) }
     var pendingFocusTrackKey by remember { mutableStateOf<String?>(null) }
-    var pendingSongRemovalKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingSongRemovalKeys by remember(cacheKey) { mutableStateOf<Set<String>>(emptySet()) }
+    var removedSongs by remember(cacheKey) { mutableStateOf<List<Track>>(emptyList()) }
     val listState = remember(currentTab) { LazyListState() }
     var songsSearchQuery by remember(cacheKey, currentTab) { mutableStateOf("") }
     var songsSearchRevealed by remember(cacheKey, currentTab) { mutableStateOf(false) }
     val songsSearchRevealThresholdPx = with(LocalDensity.current) { 44.dp.toPx() }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
+    val pendingLicenseDirs = remember(offline) {
+        offline.filter { it.requiresOnlineLicense }.map { it.dirName }.sorted()
+    }
     var pendingLicenseCounts by remember(cacheKey) { mutableStateOf<Map<String, Int>>(emptyMap()) }
     val active by downloads.active.collectAsStateWithLifecycle()
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
+    val currentPlayingSong by playback.currentSong.collectAsStateWithLifecycle()
     val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
+
+    fun LibraryData.withoutRemovedSongs(): LibraryData {
+        if (removedSongs.isEmpty()) return this
+        val filtered = songs.filterNot { candidate -> removedSongs.any { it.isSameLibraryEntry(candidate) } }
+        return if (filtered.size == songs.size) this else copy(songs = filtered)
+    }
 
     val librarySongs = data?.songs.orEmpty()
     val uniqueLibrarySongs = remember(librarySongs) { librarySongs.distinctBy { it.stableKey } }
@@ -200,25 +211,22 @@ fun LibraryScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmLibraryRemoval = null
-                    val key = track.libraryId ?: track.stableKey
+                    val key = track.libraryId?.takeIf { it.isNotBlank() } ?: track.stableKey
                     if (key !in pendingSongRemovalKeys) {
                         pendingSongRemovalKeys = pendingSongRemovalKeys + key
                         scope.launch {
                             runUiCatching { repo.removeSongFromLibrary(track) }
                                 .onSuccess {
                                     pendingSongRemovalKeys = pendingSongRemovalKeys - key
+                                    removedSongs = removedSongs + track
                                     data = data?.let { library ->
                                         library.copy(songs = library.songs.filterNot { it.isSameLibraryEntry(track) })
                                     }
-                                    val notice = "${strings.removeFromLibrary}: \"${track.title}\""
-                                    actionNotice = notice
-                                    Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
+                                    actionNotice = "${strings.removeFromLibrary}: \"${track.title}\""
                                 }
                                 .onFailure { err ->
                                     pendingSongRemovalKeys = pendingSongRemovalKeys - key
-                                    val message = friendlyLoadMessage(err, strings.removeFromLibraryFailed, strings)
-                                    actionNotice = message
-                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                    actionNotice = friendlyLoadMessage(err, strings.removeFromLibraryFailed, strings)
                                 }
                         }
                     }
@@ -318,7 +326,7 @@ fun LibraryScreen(
             return@LaunchedEffect
         }
         val force = refreshTick > 0 || revision > 0
-        if (data == null) data = repo.peekLibrary()
+        if (data == null) data = repo.peekLibrary()?.withoutRemovedSongs()
         loading = data == null
         if (force) {
             syncing = true
@@ -326,7 +334,16 @@ fun LibraryScreen(
         }
         error = null
         runUiCatching { repo.loadLibrary(force = force) }
-            .onSuccess { data = it; syncError = null; error = null }
+            .onSuccess { loaded ->
+                if (removedSongs.isNotEmpty()) {
+                    removedSongs = removedSongs.filter { removed ->
+                        loaded.songs.any { it.isSameLibraryEntry(removed) }
+                    }
+                }
+                data = loaded.withoutRemovedSongs()
+                syncError = null
+                error = null
+            }
             .onFailure { failure ->
                 if (data == null) {
                     error = friendlyLoadMessage(failure, "Could not load your library.", strings)
@@ -341,9 +358,16 @@ fun LibraryScreen(
     }
     BackgroundCacheVerifier(
         intervalMs = MusicRepository.VERIFY_INTERVAL_MS,
-        enabled = token != null && data != null && !loading && !syncing,
+        enabled = token != null && data != null && !loading && !syncing && pendingSongRemovalKeys.isEmpty(),
     ) {
-        repo.verifyLibraryIfStale()?.let { updated -> data = updated }
+        repo.verifyLibraryIfStale()?.let { updated ->
+            if (removedSongs.isNotEmpty()) {
+                removedSongs = removedSongs.filter { removed ->
+                    updated.songs.any { it.isSameLibraryEntry(removed) }
+                }
+            }
+            data = updated.withoutRemovedSongs()
+        }
     }
 
     aboutSongTrack?.let { track ->
@@ -754,9 +778,9 @@ fun LibraryScreen(
             val recentLibraryItems = remember(library?.playlists, library?.albums) {
                 buildRecentLibraryItems(library?.playlists.orEmpty(), library?.albums.orEmpty())
             }
-            LaunchedEffect(sortedLibrary?.playlists, offline, token) {
+            LaunchedEffect(sortedLibrary?.playlists, pendingLicenseDirs, token) {
                 val playlists = sortedLibrary?.playlists.orEmpty()
-                if (token == null || playlists.isEmpty() || offline.none { it.requiresOnlineLicense }) {
+                if (token == null || playlists.isEmpty() || pendingLicenseDirs.isEmpty()) {
                     if (pendingLicenseCounts.isNotEmpty()) pendingLicenseCounts = emptyMap()
                     return@LaunchedEffect
                 }
@@ -800,7 +824,9 @@ fun LibraryScreen(
                     playback = playback,
                     downloads = downloads,
                     activeTrackKey = activeTrackState.first,
+                    playingTrack = currentPlayingSong?.track,
                     isTrackPlaying = activeTrackState.second,
+                    pendingSongRemovalKeys = pendingSongRemovalKeys,
                     offline = offline,
                     offlineByKey = offlineByKey,
                     active = active,
@@ -871,7 +897,9 @@ private fun KeyedLibraryContent(
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
     activeTrackKey: String?,
+    playingTrack: Track?,
     isTrackPlaying: Boolean,
+    pendingSongRemovalKeys: Set<String>,
     offline: List<com.sonora.music.core.OfflineTrack>,
     offlineByKey: Map<String, com.sonora.music.core.OfflineTrack>,
     active: Map<String, com.sonora.music.download.DownloadProgress>,
@@ -1079,7 +1107,9 @@ private fun KeyedLibraryContent(
                     key = { index, t -> "${t.stableKey}-$index" },
                     contentType = { _, _ -> "track" },
                 ) { index, track ->
-                    val isCurrent = activeTrackKey == track.stableKey
+                    val isCurrent = playingTrack?.matches(track) == true || activeTrackKey == track.stableKey
+                    val removalKey = track.libraryId?.takeIf { it.isNotBlank() } ?: track.stableKey
+                    val isRemoving = removalKey in pendingSongRemovalKeys
                     val dlState = computeDownloadState(track, offlineByKey, active)
                     val isOffline = dlState.isSaved
                     var trackMenuOpen by remember { mutableStateOf(false) }
@@ -1091,6 +1121,7 @@ private fun KeyedLibraryContent(
                             track = offlineDisplayTrack(track, offlineByKey),
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && isTrackPlaying,
+                            isRemoving = isRemoving,
                             onClick = {
                                 focusManager.clearFocus()
                                 playback.playQueue(displayedSongs, index, origin = PlaybackOrigin.LibrarySongsOrigin)
@@ -1105,7 +1136,7 @@ private fun KeyedLibraryContent(
                             },
                             modifier = Modifier.weight(1f).padding(start = 4.dp),
                         )
-                        Box {
+                        if (!isRemoving) Box {
                             IconButton(
                                 onClick = { trackMenuOpen = true },
                                 modifier = Modifier.size(38.dp),

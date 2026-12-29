@@ -1,5 +1,6 @@
 package com.sonora.music
 
+import androidx.media3.common.Player
 import com.sonora.music.api.AppleAttributes
 import com.sonora.music.api.AppleResource
 import com.sonora.music.core.Album
@@ -13,13 +14,16 @@ import com.sonora.music.data.LibraryData
 import com.sonora.music.data.MusicDiskCache
 import com.sonora.music.data.reconcileLibrary
 import com.sonora.music.data.toPlaylist
+import com.sonora.music.download.planDownloads
 import com.sonora.music.download.preserveExtras
 import com.sonora.music.download.shouldPreserveOldCover
+import com.sonora.music.playback.PlaybackUiState
 import com.sonora.music.ui.EnglishStrings
 import com.sonora.music.ui.FrenchStrings
 import com.sonora.music.ui.KoreanStrings
 import com.sonora.music.ui.RussianStrings
 import com.sonora.music.ui.buildRecentLibraryItems
+import com.sonora.music.ui.collectionDownloads
 import com.sonora.music.ui.sortPlaylistsWithPinned
 import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertEquals
@@ -182,5 +186,80 @@ class AuditFixesTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test
+    fun planDownloadsAndCollectionDownloadsIgnoreUnsavedRegionUnavailableTracks() {
+        val savedFull = Track(id = "1", title = "Saved", artist = "Artist")
+        val unavailableUnsaved = Track(id = "2", title = "Blocked", artist = "Artist", regionUnavailable = true)
+        val unavailableSavedNeedsLicense = Track(id = "3", title = "Legacy Offline", artist = "Artist", regionUnavailable = true)
+        val playableUnsaved = Track(id = "4", title = "Playable", artist = "Artist")
+
+        val offline = mapOf(
+            savedFull.stableKey to OfflineTrack(
+                track = savedFull,
+                kind = OfflineKind.FULL,
+                dirName = "d1",
+            ),
+            unavailableSavedNeedsLicense.stableKey to OfflineTrack(
+                track = unavailableSavedNeedsLicense,
+                kind = OfflineKind.PREVIEW,
+                dirName = "d3",
+            ),
+        )
+
+        val plan = planDownloads(
+            tracks = listOf(savedFull, unavailableUnsaved, unavailableSavedNeedsLicense, playableUnsaved),
+            saved = offline,
+            active = emptyMap(),
+        )
+        assertEquals(setOf(unavailableSavedNeedsLicense.stableKey, playableUnsaved.stableKey), plan.queued.keys)
+
+        val collection = collectionDownloads(
+            tracks = listOf(savedFull, unavailableUnsaved),
+            offline = offline,
+            active = emptyMap(),
+        )
+        assertEquals(1, collection.total)
+        assertEquals(1, collection.full)
+        assertTrue(collection.allFull)
+    }
+
+    @Test
+    fun adjacentPlayableSkipsRegionUnavailableTracksWithoutLooping() {
+        val t0 = Track(id = "0", title = "Zero", artist = "A")
+        val t1 = Track(id = "1", title = "Blocked1", artist = "A", regionUnavailable = true)
+        val t2 = Track(id = "2", title = "Two", artist = "A")
+        val t3 = Track(id = "3", title = "Blocked3", artist = "A", regionUnavailable = true)
+        val queue = listOf(t0, t1, t2, t3)
+        val canPlay: (Track) -> Boolean = { !it.regionUnavailable }
+
+        val offAt0 = PlaybackUiState(queue = queue, index = 0, repeatMode = Player.REPEAT_MODE_OFF)
+        assertEquals(2, offAt0.adjacentPlayable(1, canPlay))
+        assertNull(offAt0.adjacentPlayable(-1, canPlay))
+
+        val offAt2 = PlaybackUiState(queue = queue, index = 2, repeatMode = Player.REPEAT_MODE_OFF)
+        assertNull(offAt2.adjacentPlayable(1, canPlay))
+        assertEquals(0, offAt2.adjacentPlayable(-1, canPlay))
+
+        val repeatAllAt2 = PlaybackUiState(queue = queue, index = 2, repeatMode = Player.REPEAT_MODE_ALL)
+        assertEquals(0, repeatAllAt2.adjacentPlayable(1, canPlay))
+
+        val shuffled = PlaybackUiState(
+            queue = queue,
+            index = 0,
+            shuffle = true,
+            shuffleOrder = listOf(0, 1, 3, 2),
+            repeatMode = Player.REPEAT_MODE_OFF,
+        )
+        assertEquals(2, shuffled.adjacentPlayable(1, canPlay))
+
+        val allUnavailable = PlaybackUiState(
+            queue = listOf(t1, t3),
+            index = 0,
+            repeatMode = Player.REPEAT_MODE_ALL,
+        )
+        assertNull(allUnavailable.adjacentPlayable(1, canPlay))
+        assertNull(allUnavailable.adjacentPlayable(-1, canPlay))
     }
 }

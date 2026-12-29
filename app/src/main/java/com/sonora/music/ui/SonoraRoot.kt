@@ -461,12 +461,12 @@ fun SonoraRoot() {
                 val playlistOpen = route is Route.PlaylistRoute
                 // Match the bottom-tab cross transition when a playlist opens or closes:
                 // the tabs slide/fade slightly left while the playlist enters from the right.
-                val tabsShift by animateFloatAsState(
+                val tabsShift = animateFloatAsState(
                     targetValue = if (playlistOpen) 1f else 0f,
                     animationSpec = tween(if (playlistOpen) 160 else 190),
                     label = "Tabs playlist shift",
                 )
-                val tabsAlpha by animateFloatAsState(
+                val tabsAlpha = animateFloatAsState(
                     targetValue = if (playlistOpen) 0f else 1f,
                     animationSpec = tween(if (playlistOpen) 130 else 170),
                     label = "Tabs playlist fade",
@@ -482,8 +482,8 @@ fun SonoraRoot() {
                                 .fillMaxSize()
                                 .graphicsLayer {
                                     // Outgoing tabs use /20, incoming tabs use /18, like tab switches.
-                                    translationX = -size.width * tabsShift / if (playlistOpen) 20f else 18f
-                                    alpha = tabsAlpha
+                                    translationX = -size.width * tabsShift.value / if (playlistOpen) 20f else 18f
+                                    alpha = tabsAlpha.value
                                 },
                             transitionSpec = {
                                 if (targetState == initialState) {

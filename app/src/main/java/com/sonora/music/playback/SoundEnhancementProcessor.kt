@@ -52,13 +52,14 @@ internal class SoundEnhancementProcessor(
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
-        val input = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
+        val input = inputBuffer.slice().order(ByteOrder.LITTLE_ENDIAN)
         val output = replaceOutputBuffer(input.remaining()).order(ByteOrder.LITTLE_ENDIAN)
         val target = requestedSettings
         val channels = inputAudioFormat.channelCount
         val rate = inputAudioFormat.sampleRate
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || channels !in 1..2 || rate < 1000) {
             output.put(input).flip()
+            inputBuffer.position(inputBuffer.limit())
             return
         }
         // Finish a running fade before accepting the latest slider value. At most two banks run.
@@ -84,6 +85,7 @@ internal class SoundEnhancementProcessor(
             if (remaining > 0 && --remaining == 0) fading = null
         }
         output.put(input).flip()
+        inputBuffer.position(inputBuffer.limit())
     }
 
     private class Profile(

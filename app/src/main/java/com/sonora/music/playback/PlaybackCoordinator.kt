@@ -104,6 +104,25 @@ data class PlaybackUiState(
         return if (shuffle) shuffleOrder[next] else next
     }
 
+    internal fun adjacentPlayable(step: Int, canPlay: (Track) -> Boolean): Int? {
+        val start = cursor
+        if (start !in queue.indices || step == 0) return null
+        val maxSteps = queue.size
+        for (offset in 1..maxSteps) {
+            val raw = start + step * offset
+            val pos = when {
+                raw in queue.indices -> raw
+                repeatMode == Player.REPEAT_MODE_ALL -> Math.floorMod(raw, queue.size)
+                else -> return null
+            }
+            if (pos == start && repeatMode != Player.REPEAT_MODE_ALL) return null
+            val queueIndex = if (shuffle) shuffleOrder[pos] else pos
+            if (canPlay(queue[queueIndex])) return queueIndex
+            if (pos == start) return null
+        }
+        return null
+    }
+
     val nextIndex: Int? get() = adjacent(1)
     val previousIndex: Int? get() = adjacent(-1)
     val hasNext: Boolean get() = nextIndex != null
@@ -341,13 +360,23 @@ class PlaybackCoordinator(
         }
     }
 
+    private fun isPlayableTrack(track: Track): Boolean =
+        !track.regionUnavailable || downloads.readyFor(track) != null
+
     fun playQueue(
         tracks: List<Track>,
         startIndex: Int,
         origin: PlaybackOrigin = PlaybackOrigin.None,
     ) {
         if (tracks.isEmpty()) return
-        val index = startIndex.coerceIn(0, tracks.lastIndex)
+        val requested = startIndex.coerceIn(0, tracks.lastIndex)
+        val index = if (isPlayableTrack(tracks[requested])) {
+            requested
+        } else {
+            val forward = (requested + 1 until tracks.size).firstOrNull { isPlayableTrack(tracks[it]) }
+            val backward = (0 until requested).firstOrNull { isPlayableTrack(tracks[it]) }
+            forward ?: backward ?: requested
+        }
         _state.update {
             it.copy(queue = tracks, index = index, origin = origin, error = null, notice = null, positionMs = 0L)
                 .withShuffle(it.shuffle)
@@ -398,7 +427,7 @@ class PlaybackCoordinator(
     }
 
     fun next() {
-        _state.value.nextIndex?.let(::loadIndex)
+        _state.value.adjacentPlayable(1, ::isPlayableTrack)?.let(::loadIndex)
     }
 
     fun previous() {
@@ -408,7 +437,7 @@ class PlaybackCoordinator(
             seekTo(0L)
             return
         }
-        current.previousIndex?.let(::loadIndex)
+        current.adjacentPlayable(-1, ::isPlayableTrack)?.let(::loadIndex)
     }
 
     fun seekTo(positionMs: Long) {
@@ -816,7 +845,7 @@ class PlaybackCoordinator(
             }
             return
         }
-        val next = current.nextIndex
+        val next = current.adjacentPlayable(1, ::isPlayableTrack)
         if (next != null) loadIndex(next)
         else _state.update { it.copy(isPlaying = false) }
     }
