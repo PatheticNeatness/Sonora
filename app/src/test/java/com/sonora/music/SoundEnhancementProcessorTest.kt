@@ -48,6 +48,8 @@ class SoundEnhancementProcessorTest {
         val defaults = AppSettings()
         assertFalse(defaults.showPlaylistNumbers)
         assertFalse(defaults.soundEnhancement.enabled)
+        assertFalse(defaults.soundEnhancement.detailRestoration)
+        assertFalse(defaults.soundEnhancement.hasActiveProcessing)
         assertEquals(SoundEnhancementPreset.CLARITY, defaults.soundEnhancement.preset)
         assertEquals(0, defaults.soundEnhancement.bassBoostPercent)
         assertEquals(0, defaults.soundEnhancement.clarityPercent)
@@ -223,6 +225,143 @@ class SoundEnhancementProcessorTest {
         assertEquals(0, input.remaining())
         assertEquals(ByteOrder.BIG_ENDIAN, input.order())
         assertEquals(samples.size * 2, processor.output.remaining())
+    }
+
+    @Test fun detailRestorationSynthesizesUpperHarmonicsAndGatesNoiseFloor() {
+        val processor = SoundEnhancementProcessor(
+            SoundEnhancementSettings(enabled = false, detailRestoration = true),
+        )
+        val dullTone = sineAt(4000.0, amplitude = 0.25)
+        // Warm up adaptive spectral envelopes before measuring steady-state harmonics.
+        process(processor, dullTone)
+        val out = process(processor, dullTone, configureAndFlush = false)
+        val h2 = dftAmplitude(out, frequencyHz = 8000.0, rate = 48_000)
+        assertTrue("expected synthesized 8 kHz harmonic for dull track, h2=$h2", h2 > 0.002 && h2 < 0.05)
+
+        val quietProcessor = SoundEnhancementProcessor(
+            SoundEnhancementSettings(enabled = false, detailRestoration = true),
+        )
+        val noiseFloor = sineAt(4000.0, amplitude = 0.001)
+        process(quietProcessor, noiseFloor)
+        val quietOut = process(quietProcessor, noiseFloor, configureAndFlush = false)
+        val quietH2 = dftAmplitude(quietOut, frequencyHz = 8000.0, rate = 48_000)
+        assertTrue("noise-floor gate should suppress exciter on quiet signal, quietH2=$quietH2", quietH2 < 0.0002)
+    }
+
+    @Test fun detailRestorationAdaptsMoreStronglyToDullTracksThanBrightTracks() {
+        val dullProcessor = SoundEnhancementProcessor(
+            SoundEnhancementSettings(enabled = false, detailRestoration = true),
+        )
+        val dull = sineAt(4000.0, amplitude = 0.2)
+        repeat(6) { process(dullProcessor, dull, configureAndFlush = it == 0) }
+        val dullOut = process(dullProcessor, dull, configureAndFlush = false)
+        val dullH2 = dftAmplitude(dullOut, frequencyHz = 8000.0, rate = 48_000)
+
+        val brightProcessor = SoundEnhancementProcessor(
+            SoundEnhancementSettings(enabled = false, detailRestoration = true),
+        )
+        val frames = 4800
+        val bright = ShortArray(frames * 2)
+        for (i in 0 until frames) {
+            val t = 2.0 * PI * i / 48_000.0
+            val v = ((0.2 * sin(4000.0 * t) + 0.22 * sin(10_500.0 * t)) * 32767.0)
+                .toInt().coerceIn(-32768, 32767).toShort()
+            bright[i * 2] = v
+            bright[i * 2 + 1] = v
+        }
+        repeat(6) { process(brightProcessor, bright, configureAndFlush = it == 0) }
+        val brightOut = process(brightProcessor, bright, configureAndFlush = false)
+        val brightH2 = dftAmplitude(brightOut, frequencyHz = 8000.0, rate = 48_000)
+
+        assertTrue(
+            "dull track should receive stronger 8 kHz restoration than already-bright track: dull=$dullH2 bright=$brightH2",
+            dullH2 > brightH2 * 1.35,
+        )
+    }
+
+    @Test fun detailRestorationWidensStereoMidHighsWithoutColoringMonoOrBass() {
+        val processor = SoundEnhancementProcessor(
+            SoundEnhancementSettings(enabled = false, detailRestoration = true),
+        )
+        // Mono signal (L == R) must stay strictly identical across L and R.
+        val monoOut = process(processor, sineAt(1500.0, amplitude = 0.3))
+        for (i in 0 until monoOut.size step 2) {
+            assertEquals("mono input must remain bit-centered", monoOut[i], monoOut[i + 1])
+        }
+
+        // Compare Side/Mid gain at 1500 Hz (above 240 Hz widening crossover) vs 80 Hz (centered bass).
+        fun stereoSideRatio(freqHz: Double): Double {
+            val pMid = SoundEnhancementProcessor(SoundEnhancementSettings(enabled = false, detailRestoration = true))
+            val pSide = SoundEnhancementProcessor(SoundEnhancementSettings(enabled = false, detailRestoration = true))
+            val midIn = sineAt(freqHz, amplitude = 0.25)
+            val sideIn = ShortArray(midIn.size) { idx -> if (idx % 2 == 0) midIn[idx] else (-midIn[idx]).toShort() }
+            val midOut = process(pMid, midIn)
+            val sideOut = process(pSide, sideIn)
+            return rms(sideOut, sideOut.size / 2) / rms(midOut, midOut.size / 2)
+        }
+        val highMidSideGain = stereoSideRatio(1500.0)
+        val lowBassSideGain = stereoSideRatio(80.0)
+        assertTrue("expected mid-high stereo widening > 1.12x, got $highMidSideGain", highMidSideGain > 1.12)
+        assertTrue(
+            "expected bass widening ($lowBassSideGain) to stay well below mid-high widening ($highMidSideGain)",
+            lowBassSideGain < highMidSideGain - 0.08,
+        )
+    }
+
+    @Test fun detailRestorationCombinesSafelyWithEqAndDryCompare() {
+        for (rate in listOf(44100, 48000, 96000, 192000)) {
+            val processor = SoundEnhancementProcessor(
+                SoundEnhancementSettings(
+                    enabled = true,
+                    detailRestoration = true,
+                    preset = SoundEnhancementPreset.BASS_BOOST,
+                    bassBoostPercent = 100,
+                    clarityPercent = 100,
+                ),
+            )
+            processor.configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_16BIT))
+            processor.flush()
+            val frames = rate / 10
+            val chord = ShortArray(frames * 2)
+            for (i in 0 until frames) {
+                val t = 2.0 * PI * i / rate
+                val l = (10000 * (sin(60 * t) + sin(3200 * t) + sin(5000 * t))).toInt().toShort()
+                val r = (10000 * (sin(60 * t) + sin(3200 * t) - 0.5 * sin(5000 * t))).toInt().toShort()
+                chord[i * 2] = l
+                chord[i * 2 + 1] = r
+            }
+            val out = process(processor, chord, configureAndFlush = false)
+            assertTrue("combined DSP exceeded limiter ceiling at $rate Hz", out.all { kotlin.math.abs(it.toInt()) <= 32441 })
+        }
+
+        // Standalone detailRestoration also supports level-matched dry comparison.
+        val settings = SoundEnhancementSettings(enabled = false, detailRestoration = true)
+        val processor = SoundEnhancementProcessor(settings)
+        val chord = ShortArray(9600) { i ->
+            val t = 2 * PI * (i / 2) / 48000
+            (10000 * (sin(200 * t) + sin(3500 * t))).toInt().toShort()
+        }
+        val wet = process(processor, chord)
+        repeat(30) { process(processor, chord, false) }
+        processor.updateSettings(settings.copy(compareDry = true))
+        val dry = process(processor, chord, false)
+        val ratio = rms(dry, 4800) / rms(wet, 4800)
+        assertTrue("standalone restoration dry compare ratio out of range: $ratio", ratio in 0.95..1.05)
+    }
+
+    private fun dftAmplitude(stereoSamples: ShortArray, frequencyHz: Double, rate: Int): Double {
+        val startFrame = stereoSamples.size / 4
+        val totalFrames = stereoSamples.size / 2
+        val count = totalFrames - startFrame
+        var sinSum = 0.0
+        var cosSum = 0.0
+        for (f in startFrame until totalFrames) {
+            val x = stereoSamples[f * 2].toDouble() / 32768.0
+            val angle = 2.0 * PI * frequencyHz * f / rate
+            sinSum += x * sin(angle)
+            cosSum += x * kotlin.math.cos(angle)
+        }
+        return 2.0 * sqrt(sinSum * sinSum + cosSum * cosSum) / count.coerceAtLeast(1)
     }
 
     private fun sineAt(frequencyHz: Double, amplitude: Double): ShortArray {

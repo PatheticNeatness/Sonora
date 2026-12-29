@@ -90,6 +90,7 @@ class AppPrefs(context: Context) {
             showPlaylistNumbers = prefs.getBoolean(KEY_PLAYLIST_NUMBERS, false),
             soundEnhancement = SoundEnhancementSettings(
                 enabled = prefs.getBoolean(KEY_SOUND_ENHANCED, false),
+                detailRestoration = prefs.getBoolean(KEY_SOUND_DETAIL_RESTORATION, false),
                 strengthPercent = prefs.getInt(KEY_STRENGTH, 100).coerceIn(0, 100),
                 rumbleCut = prefs.getBoolean(KEY_RUMBLE, true),
                 airLift = prefs.getBoolean(KEY_AIR, true),
@@ -203,6 +204,7 @@ class AppPrefs(context: Context) {
     fun setSound(settings: SoundEnhancementSettings) {
         prefs.edit()
             .putBoolean(KEY_SOUND_ENHANCED, settings.enabled)
+            .putBoolean(KEY_SOUND_DETAIL_RESTORATION, settings.detailRestoration)
             .putString(KEY_SOUND_PRESET, settings.preset.name)
             .putInt(KEY_SOUND_BASS, settings.bassBoostPercent)
             .putInt(KEY_SOUND_CLARITY, settings.clarityPercent)
@@ -349,6 +351,7 @@ class AppPrefs(context: Context) {
         const val KEY_AIR = "sound_air_lift"
         const val KEY_HISS = "sound_hiss_reduction"
         const val KEY_SOUND_ENHANCED = "sound_enhanced"
+        const val KEY_SOUND_DETAIL_RESTORATION = "sound_detail_restoration"
         const val KEY_SOUND_PRESET = "sound_preset"
         const val KEY_SOUND_BASS = "sound_bass_boost"
         const val KEY_SOUND_CLARITY = "sound_clarity_boost"

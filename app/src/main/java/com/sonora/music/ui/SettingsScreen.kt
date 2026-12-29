@@ -1391,7 +1391,14 @@ private fun SoundEnhancementBlock(
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SettingsSwitchRow(
-            title = strings.soundEnhancementTitle,
+            title = strings.detailRestorationTitle,
+            subtitle = strings.detailRestorationSubtitle,
+            checked = settings.detailRestoration,
+            onCheckedChange = { onChange(settings.copy(detailRestoration = it, compareDry = false)) },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        SettingsSwitchRow(
+            title = strings.soundEqualizerTitle,
             subtitle = strings.soundEnhancementSubtitle,
             checked = settings.enabled,
             onCheckedChange = { onChange(settings.copy(enabled = it, compareDry = false)) },
@@ -1428,12 +1435,35 @@ private fun SoundEnhancementBlock(
                 onChange(settings.copy(strengthPercent = it))
             })
             if (settings.preset == SoundEnhancementPreset.OLD_RECORDINGS) {
-                FilterChip(settings.rumbleCut, { onChange(settings.copy(rumbleCut = !settings.rumbleCut)) },
-                    label = { Text(strings.rumbleCut) })
-                FilterChip(settings.airLift, { onChange(settings.copy(airLift = !settings.airLift)) },
-                    label = { Text(strings.airLift) })
-                FilterChip(settings.hissReduction, { onChange(settings.copy(hissReduction = !settings.hissReduction)) },
-                    label = { Text(strings.hissReduction) })
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    FilterChip(
+                        selected = settings.rumbleCut,
+                        onClick = { onChange(settings.copy(rumbleCut = !settings.rumbleCut)) },
+                        label = { Text(strings.rumbleCut) },
+                        leadingIcon = if (settings.rumbleCut) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                    )
+                    FilterChip(
+                        selected = settings.airLift,
+                        onClick = { onChange(settings.copy(airLift = !settings.airLift)) },
+                        label = { Text(strings.airLift) },
+                        leadingIcon = if (settings.airLift) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                    )
+                    FilterChip(
+                        selected = settings.hissReduction,
+                        onClick = { onChange(settings.copy(hissReduction = !settings.hissReduction)) },
+                        label = { Text(strings.hissReduction) },
+                        leadingIcon = if (settings.hissReduction) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                    )
+                }
             }
             SoundBoostSlider(
                 label = strings.soundBassBoostLabel,
@@ -1447,8 +1477,79 @@ private fun SoundEnhancementBlock(
                 onPercentChange = { onChange(settings.copy(clarityPercent = it)) },
                 signed = true,
             )
-            FilterChip(settings.compareDry, { onChange(settings.copy(compareDry = !settings.compareDry)) },
-                label = { Text(strings.compareDry) })
+        }
+        if (settings.hasActiveProcessing) {
+            val activeCompare = settings.compareDry
+            Surface(
+                onClick = { onChange(settings.copy(compareDry = !activeCompare)) },
+                shape = RoundedCornerShape(16.dp),
+                color = if (activeCompare) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                border = if (activeCompare) null else BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = if (activeCompare) Icons.Rounded.Check else Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = if (activeCompare) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = strings.compareDry,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (activeCompare) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                        Text(
+                            text = strings.compareDryHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (activeCompare) {
+                                MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    if (activeCompare) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.secondary,
+                        ) {
+                            Text(
+                                text = strings.compareDryActive,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+            }
             androidx.compose.runtime.DisposableEffect(Unit) {
                 onDispose { resetComparison.value() }
             }

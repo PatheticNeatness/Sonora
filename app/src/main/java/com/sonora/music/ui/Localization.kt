@@ -387,12 +387,44 @@ class SonoraStrings(
             else -> "Sound enhancement"
         }
 
+    val soundEqualizerTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Эквалайзер и тембр"
+            "fr" -> "Égaliseur et timbre"
+            "ko" -> "이퀄라이저 및 음색"
+            else -> "Equalizer & tone"
+        }
+
     val soundEnhancementSubtitle: String
         get() = when (languageCode) {
-            "ru" -> "Чёткость и чистка тембра, обработка на устройстве"
-            "fr" -> "Clarté et nettoyage du timbre, traités sur l’appareil"
-            "ko" -> "기기에서 처리하는 선명도 및 음색 정리"
-            else -> "Clarity and tone cleanup, processed on this device"
+            "ru" -> "Пресеты и ручная настройка частот на устройстве"
+            "fr" -> "Préréglages et réglage fin des fréquences sur l’appareil"
+            "ko" -> "기기에서 처리하는 프리셋 및 주파수 세부 조정"
+            else -> "Presets and manual tone shaping, processed on this device"
+        }
+
+    val detailRestorationTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Адаптивное улучшение звука"
+            "fr" -> "Amélioration adaptative du son"
+            "ko" -> "어댑티브 사운드 향상"
+            else -> "Adaptive sound enhancer"
+        }
+
+    val detailRestorationSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Восстанавливает высокие детали и мягко расширяет сцену (в духе DSEE / Sound Enhancer) — заметнее на старых и сжатых треках"
+            "fr" -> "Restaure les détails aigus et ouvre la scène stéréo (façon DSEE / Sound Enhancer) — idéal sur les anciens titres et au quotidien"
+            "ko" -> "손실된 고음 디테일을 복원하고 스테레오 공간을 넓힙니다(DSEE / Sound Enhancer 스타일) — 오래된 곡과 일반 곡 모두에 효과적"
+            else -> "Restores upper-frequency detail and gently widens stereo stage (DSEE / Sound Enhancer style) — strongest on older and compressed tracks"
+        }
+
+    val detailRestorationShort: String
+        get() = when (languageCode) {
+            "ru" -> "Адаптивное улучшение"
+            "fr" -> "Amélioration adaptative"
+            "ko" -> "어댑티브 향상"
+            else -> "Adaptive enhancer"
         }
 
     fun soundPresetLabel(preset: SoundEnhancementPreset): String = when (preset) {
@@ -546,10 +578,26 @@ class SonoraStrings(
 
     val compareDry: String
         get() = when (languageCode) {
-            "ru" -> "Сравнить с оригиналом при близкой громкости"
-            "fr" -> "Comparer à volume similaire"
-            "ko" -> "비슷한 음량으로 원본 비교"
-            else -> "Compare original at similar volume"
+            "ru" -> "Сравнить с оригиналом"
+            "fr" -> "Comparer avec l’original"
+            "ko" -> "원본과 비교"
+            else -> "Compare with original"
+        }
+
+    val compareDryHint: String
+        get() = when (languageCode) {
+            "ru" -> "При близкой громкости · сбросится при выходе"
+            "fr" -> "À volume similaire · réinitialisé en quittant"
+            "ko" -> "비슷한 음량으로 재생 · 화면을 나가면 해제"
+            else -> "At similar volume · resets when you leave"
+        }
+
+    val compareDryActive: String
+        get() = when (languageCode) {
+            "ru" -> "Оригинал"
+            "fr" -> "Original"
+            "ko" -> "원본"
+            else -> "Original"
         }
 
     val unknownOutput: String

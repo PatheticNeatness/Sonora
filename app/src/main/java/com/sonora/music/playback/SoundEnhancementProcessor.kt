@@ -14,11 +14,13 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 /**
- * Real-time PCM16 tone shaping for playback:
- * - curated presets (clarity, vocals, bass, cleanup for old recordings)
- * - optional extra bass / clarity shelves on top of the preset
+ * Real-time PCM16 tone shaping and adaptive restoration for playback:
+ * - adaptive high-frequency harmonic restoration & frequency-selective stereo widening
+ *   (DSEE / Sound Enhancer style — strongest on older/rolled-off tracks, subtle on modern tracks)
+ * - curated EQ presets (clarity, vocals, bass, cleanup for old recordings) + bass/clarity shelves
  * - automatic headroom, a stereo-linked peak limiter and 30 ms profile crossfades
  *
  * Disabled settings are a bit-exact pass-through. The processor only handles PCM16 mono/stereo
@@ -94,13 +96,41 @@ internal class SoundEnhancementProcessor(
         private val channels: Int,
         previousGain: Float?,
     ) {
-        val bypass = !settings.enabled || settings.strengthPercent == 0
+        private val eqActive = settings.enabled && settings.strengthPercent > 0
+        private val restoreActive = settings.detailRestoration
+        val bypass = !eqActive && !restoreActive
         private val strength = settings.strengthPercent.coerceIn(0, 100) / 100f
-        private val coefficients = if (bypass) emptyList() else
+
+        private val eqCoefficients = if (!eqActive) emptyList() else
             toneSpecs(settings).mapNotNull { it?.toCoefficients(rate) }
-        private val banks = Array(channels) { coefficients.map { c -> Biquad(c) }.toTypedArray() }
-        private val gain = if (bypass) 1f else headroom(coefficients, rate)
-        private val clean = settings.preset == SoundEnhancementPreset.OLD_RECORDINGS && settings.hissReduction
+        private val eqBanks = Array(channels) { eqCoefficients.map { c -> Biquad(c) }.toTypedArray() }
+        private val eqGain = if (!eqActive) 1f else headroom(eqCoefficients, rate)
+
+        // Adaptive restoration (DSEE / Sound Enhancer style): subtle broadband mastering curve +
+        // noise-gated harmonic exciter (>7.2 kHz) + frequency-selective M/S widening (>240 Hz).
+        private val restoreCoefficients = if (!restoreActive) emptyList() else
+            restorationSpecs().mapNotNull { it.toCoefficients(rate) }
+        private val restoreBanks = Array(channels) { restoreCoefficients.map { c -> Biquad(c) }.toTypedArray() }
+        private val restoreGain = if (!restoreActive) 1f else headroom(restoreCoefficients, rate) * 0.93f
+        private val carrierBanks = if (!restoreActive) emptyArray() else
+            FilterSpec(FilterType.BANDPASS, 4000.0, 0.0, 0.85).toCoefficients(rate)?.let { c ->
+                Array(channels) { Biquad(c) }
+            } ?: emptyArray()
+        private val airSenseBanks = if (!restoreActive) emptyArray() else
+            FilterSpec(FilterType.HIGHPASS, 9000.0, 0.0, 0.707).toCoefficients(rate)?.let { c ->
+                Array(channels) { Biquad(c) }
+            } ?: emptyArray()
+        private val harmonicHpBanks = if (!restoreActive) emptyArray() else
+            FilterSpec(FilterType.HIGHPASS, 7200.0, 0.0, 0.707).toCoefficients(rate)?.let { c ->
+                Array(channels) { Biquad(c) }
+            } ?: emptyArray()
+        private val adaptAlpha = 1f / (rate * 0.25f)
+        private val sideLowAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * 240.0 / rate)).toFloat()
+        private var carrierEnergy = 0f
+        private var airEnergy = 0f
+        private var sideLow = 0f
+
+        private val clean = eqActive && settings.preset == SoundEnhancementPreset.OLD_RECORDINGS && settings.hissReduction
         private val low = FloatArray(channels)
         private val smoothing = (1 - kotlin.math.exp(-2 * PI * 4500 / rate)).toFloat()
         private val decay = kotlin.math.exp(-1.0 / (0.080 * rate)).toFloat()
@@ -111,21 +141,75 @@ internal class SoundEnhancementProcessor(
         private var dryEnergy = 0f
         private var wetEnergy = 0f
         private val average = 1f / (rate * 0.4f)
-        var comparisonGain = if (settings.compareDry) previousGain ?: gain else gain
+        private val initialGain = eqGain * restoreGain
+        var comparisonGain = if (settings.compareDry) previousGain ?: initialGain else initialGain
             private set
         val result = FloatArray(channels)
+        private val stageBuffer = FloatArray(channels)
 
         fun process(input: FloatArray) {
             if (bypass) {
                 for (ch in 0 until channels) result[ch] = input[ch]
                 return
             }
+            for (ch in 0 until channels) stageBuffer[ch] = input[ch]
+
+            if (restoreActive) {
+                var midSq = 0f
+                var airSq = 0f
+                if (carrierBanks.size == channels && airSenseBanks.size == channels && harmonicHpBanks.size == channels) {
+                    for (ch in 0 until channels) {
+                        val x = stageBuffer[ch]
+                        val carrier = carrierBanks[ch].process(x)
+                        val air = airSenseBanks[ch].process(x)
+                        midSq += carrier * carrier
+                        airSq += air * air
+                        result[ch] = carrier
+                    }
+                    carrierEnergy += adaptAlpha * (midSq / channels - carrierEnergy)
+                    airEnergy += adaptAlpha * (airSq / channels - airEnergy)
+                    val carrierRms = sqrt(carrierEnergy)
+                    val airRms = sqrt(airEnergy)
+                    val brightnessRatio = airRms / (carrierRms + 1e-5f)
+                    // Older / rolled-off tracks have less air relative to upper-mids and receive stronger restoration.
+                    val dullness = (1f - (brightnessRatio / 0.55f) * 0.62f).coerceIn(0.38f, 1.0f)
+                    val gate = ((carrierRms - 0.004f) / 0.016f).coerceIn(0f, 1f)
+                    val exciterMix = 0.34f * dullness * gate
+                    for (ch in 0 until channels) {
+                        val c = result[ch]
+                        val even = (c * c) / (abs(c) + 0.08f)
+                        val odd = c - tanh((c * 2.2f).toDouble()).toFloat() / 2.2f
+                        val harmonic = harmonicHpBanks[ch].process(0.55f * even + 0.35f * odd)
+                        var shaped = stageBuffer[ch]
+                        for (stage in restoreBanks[ch]) shaped = stage.process(shaped)
+                        stageBuffer[ch] = (shaped + harmonic * exciterMix) * restoreGain
+                    }
+                } else {
+                    for (ch in 0 until channels) {
+                        var shaped = stageBuffer[ch]
+                        for (stage in restoreBanks[ch]) shaped = stage.process(shaped)
+                        stageBuffer[ch] = shaped * restoreGain
+                    }
+                }
+                // Gentle Apple Music Sound Enhancer–style stereo stage opening above 240 Hz (bass stays centered).
+                if (channels == 2) {
+                    val mid = 0.5f * (stageBuffer[0] + stageBuffer[1])
+                    val side = 0.5f * (stageBuffer[0] - stageBuffer[1])
+                    sideLow += sideLowAlpha * (side - sideLow)
+                    val sideHigh = side - sideLow
+                    val widenedSide = side + 0.18f * sideHigh
+                    stageBuffer[0] = mid + widenedSide
+                    stageBuffer[1] = mid - widenedSide
+                }
+            }
+
             // Linked high-band downward expansion reduces steady low-level hiss between notes.
             if (clean) {
                 envelope *= decay
                 for (ch in 0 until channels) {
-                    low[ch] += smoothing * (input[ch] - low[ch])
-                    envelope = maxOf(envelope, abs(input[ch] - low[ch]))
+                    val s = stageBuffer[ch]
+                    low[ch] += smoothing * (s - low[ch])
+                    envelope = maxOf(envelope, abs(s - low[ch]))
                 }
                 val reduction = 0.85f * (1f - envelope / 0.012f).coerceIn(0f, 1f)
                 attenuation += (reduction - attenuation) * if (reduction < attenuation) attack else 1f - decay
@@ -134,13 +218,18 @@ internal class SoundEnhancementProcessor(
             var dry = 0f
             var wet = 0f
             for (ch in 0 until channels) {
-                val x = input[ch]
-                var y = if (clean) x - attenuation * (x - low[ch]) else x
-                for (stage in banks[ch]) y = stage.process(y)
-                val mixed = x + strength * (y * gain - x)
+                val raw = input[ch]
+                val base = stageBuffer[ch]
+                val mixed = if (eqActive) {
+                    var y = if (clean) base - attenuation * (base - low[ch]) else base
+                    for (stage in eqBanks[ch]) y = stage.process(y)
+                    base + strength * (y * eqGain - base)
+                } else {
+                    base
+                }
                 result[ch] = mixed
                 peak = maxOf(peak, abs(mixed))
-                dry += x * x
+                dry += raw * raw
                 wet += mixed * mixed
             }
             // Track short-term RMS for level-matched A/B. Dry comparison never boosts above unity.
@@ -165,7 +254,7 @@ internal class SoundEnhancementProcessor(
     ) {
         fun toCoefficients(sampleRate: Int): Coefficients? {
             if (sampleRate <= 0) return null
-            if (type != FilterType.HIGHPASS && abs(gainDb) < 0.01) return null
+            if (type != FilterType.HIGHPASS && type != FilterType.BANDPASS && abs(gainDb) < 0.01) return null
             val clampedFrequency = frequencyHz.coerceIn(20.0, sampleRate * 0.45)
             val w0 = 2.0 * PI * clampedFrequency / sampleRate
             val cosW0 = cos(w0)
@@ -213,6 +302,14 @@ internal class SoundEnhancementProcessor(
                     a1 = -2 * cosW0
                     a2 = 1 - alpha
                 }
+                FilterType.BANDPASS -> {
+                    b0 = alpha
+                    b1 = 0.0
+                    b2 = -alpha
+                    a0 = 1 + alpha
+                    a1 = -2 * cosW0
+                    a2 = 1 - alpha
+                }
             }
             return Coefficients(
                 b0 = (b0 / a0).toFloat(),
@@ -224,7 +321,7 @@ internal class SoundEnhancementProcessor(
         }
     }
 
-    private enum class FilterType { HIGHPASS, LOW_SHELF, PEAKING, HIGH_SHELF }
+    private enum class FilterType { HIGHPASS, BANDPASS, LOW_SHELF, PEAKING, HIGH_SHELF }
 
     private data class Coefficients(
         val b0: Float,
@@ -267,6 +364,14 @@ internal class SoundEnhancementProcessor(
             }
             return (0.89125 / sqrt(peakPower)).toFloat()
         }
+
+        fun restorationSpecs(): List<FilterSpec> = listOf(
+            FilterSpec(FilterType.HIGHPASS, 30.0, 0.0, 0.707),
+            FilterSpec(FilterType.LOW_SHELF, 85.0, 0.8, 0.707),
+            FilterSpec(FilterType.PEAKING, 300.0, -0.7, 1.1),
+            FilterSpec(FilterType.PEAKING, 3400.0, 1.1, 0.9),
+            FilterSpec(FilterType.HIGH_SHELF, 10500.0, 1.2, 0.707),
+        )
 
         fun toneSpecs(settings: SoundEnhancementSettings): List<FilterSpec?> {
             val bassExtra = settings.bassBoostPercent.coerceIn(-100, 100) / 100.0 * 4.5

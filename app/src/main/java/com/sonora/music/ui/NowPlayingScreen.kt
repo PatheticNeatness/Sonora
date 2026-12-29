@@ -366,11 +366,15 @@ fun NowPlayingScreen(
                             else -> strings.unknownOutput
                         }
                         QualityDetailRow("AudioTrack", "$format · ${AudioQualityInfo.formatSampleRate(sink.rate)}")
+                        val eqOn = effects.enabled && effects.strengthPercent > 0
                         val active = !sink.offload && sink.encoding == androidx.media3.common.C.ENCODING_PCM_16BIT &&
-                            sink.channels in 1..2 && effects.enabled && effects.strengthPercent > 0
+                            sink.channels in 1..2 && effects.hasActiveProcessing
                         QualityDetailRow(strings.soundEnhancementTitle, when {
                             !active -> strings.effectBypass
                             effects.compareDry -> strings.compareDry
+                            effects.detailRestoration && eqOn ->
+                                "${strings.detailRestorationShort} + ${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
+                            effects.detailRestoration -> strings.detailRestorationShort
                             else -> "${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
                         })
                     } ?: QualityDetailRow("AudioTrack", strings.unknownOutput)
