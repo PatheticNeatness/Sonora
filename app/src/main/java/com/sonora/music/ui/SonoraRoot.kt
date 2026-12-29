@@ -469,17 +469,18 @@ fun SonoraRoot() {
             ) {
                 val tabsCovered = route != Route.Tabs || showSettings || nowPlayingOpen || showLogin
                 val playlistOpen = route is Route.PlaylistRoute
-                // Match the bottom-tab cross transition when a playlist opens or closes:
-                // the tabs slide/fade slightly left while the playlist enters from the right.
+                val pushOverlayOpen = playlistOpen || showSettings
+                // Match the bottom-tab cross transition whenever a playlist or Settings opens/closes:
+                // the underlying tabs slide/fade slightly left while the overlay enters from the right.
                 val tabsShift = animateFloatAsState(
-                    targetValue = if (playlistOpen) 1f else 0f,
-                    animationSpec = tween(if (playlistOpen) 160 else 190),
-                    label = "Tabs playlist shift",
+                    targetValue = if (pushOverlayOpen) 1f else 0f,
+                    animationSpec = tween(if (pushOverlayOpen) 160 else 190),
+                    label = "Tabs overlay shift",
                 )
                 val tabsAlpha = animateFloatAsState(
-                    targetValue = if (playlistOpen) 0f else 1f,
-                    animationSpec = tween(if (playlistOpen) 130 else 170),
-                    label = "Tabs playlist fade",
+                    targetValue = if (pushOverlayOpen) 0f else 1f,
+                    animationSpec = tween(if (pushOverlayOpen) 130 else 170),
+                    label = "Tabs overlay fade",
                 )
                 ScreenLayer(covered = tabsCovered) {
                     Surface(
@@ -492,7 +493,7 @@ fun SonoraRoot() {
                                 .fillMaxSize()
                                 .graphicsLayer {
                                     // Outgoing tabs use /20, incoming tabs use /18, like tab switches.
-                                    translationX = -size.width * tabsShift.value / if (playlistOpen) 20f else 18f
+                                    translationX = -size.width * tabsShift.value / if (pushOverlayOpen) 20f else 18f
                                     alpha = tabsAlpha.value
                                 },
                             transitionSpec = {
@@ -667,12 +668,8 @@ fun SonoraRoot() {
 
             AnimatedVisibility(
                 visible = showSettings,
-                enter = slideInHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 4 } +
-                    scaleIn(MaterialTheme.motionScheme.defaultSpatialSpec(), initialScale = 0.94f) +
-                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                exit = slideOutHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 4 } +
-                    scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.94f) +
-                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                enter = slideInHorizontally(tween(190)) { it / 18 } + fadeIn(tween(170)),
+                exit = slideOutHorizontally(tween(160)) { it / 20 } + fadeOut(tween(130)),
             ) {
                 ScreenLayer(covered = nowPlayingOpen || showLogin) {
                     SettingsScreen(

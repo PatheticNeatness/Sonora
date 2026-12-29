@@ -964,6 +964,22 @@ class SonoraStrings(
             else -> "Dynamic Colors & Bars"
         }
 
+    val appearancePreviewTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Предпросмотр экранов"
+            "fr" -> "Aperçu des écrans"
+            "ko" -> "화면 미리보기"
+            else -> "Live screen preview"
+        }
+
+    val appearancePreviewPlayer: String
+        get() = when (languageCode) {
+            "ru" -> "Плеер"
+            "fr" -> "Lecteur"
+            "ko" -> "플레이어"
+            else -> "Player"
+        }
+
     fun licenseCheckResult(requested: Int, failed: Int): String {
         val ready = requested - failed
         return when (languageCode) {
@@ -1052,6 +1068,30 @@ class SonoraStrings(
         PlayerProgressBarStyle.BOLD -> progressStyleBold
         PlayerProgressBarStyle.SEGMENTED -> progressStyleSegmented
         PlayerProgressBarStyle.DOTTED -> progressStyleDotted
+        PlayerProgressBarStyle.WAVEFORM -> when (languageCode) {
+            "ru" -> "Аудиоволна"
+            "fr" -> "Forme d’onde"
+            "ko" -> "파형"
+            else -> "Waveform"
+        }
+        PlayerProgressBarStyle.CAPSULE -> when (languageCode) {
+            "ru" -> "Капсула"
+            "fr" -> "Capsule"
+            "ko" -> "캡슐"
+            else -> "Capsule"
+        }
+        PlayerProgressBarStyle.HARMONIC -> when (languageCode) {
+            "ru" -> "Гармоника"
+            "fr" -> "Harmonique"
+            "ko" -> "하모닉"
+            else -> "Harmonic"
+        }
+        PlayerProgressBarStyle.SPECTRUM -> when (languageCode) {
+            "ru" -> "Эквалайзер"
+            "fr" -> "Égaliseur"
+            "ko" -> "이퀄라이저"
+            else -> "Equalizer"
+        }
     }
 
     fun languageDisplayName(lang: AppLanguage, systemResolved: AppLanguage): String = when (lang) {

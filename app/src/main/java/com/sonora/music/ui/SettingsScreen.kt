@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -102,6 +103,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -677,11 +679,11 @@ fun SettingsScreen(
             transitionSpec = {
                 val forward = targetState != SettingsPage.HUB && initialState == SettingsPage.HUB
                 if (forward) {
-                    (slideInHorizontally(tween(210)) { it / 12 } + fadeIn(tween(180))) togetherWith
-                        (slideOutHorizontally(tween(160)) { -it / 16 } + fadeOut(tween(120)))
+                    (slideInHorizontally(tween(190)) { it / 18 } + fadeIn(tween(170))) togetherWith
+                        (slideOutHorizontally(tween(160)) { -it / 20 } + fadeOut(tween(130)))
                 } else {
-                    (slideInHorizontally(tween(210)) { -it / 12 } + fadeIn(tween(180))) togetherWith
-                        (slideOutHorizontally(tween(160)) { it / 16 } + fadeOut(tween(120)))
+                    (slideInHorizontally(tween(190)) { -it / 18 } + fadeIn(tween(170))) togetherWith
+                        (slideOutHorizontally(tween(160)) { it / 20 } + fadeOut(tween(130)))
                 }
             },
             label = "settingsPageTransition",
@@ -1029,6 +1031,15 @@ fun SettingsScreen(
                     }
 
                     SettingsPage.APPEARANCE -> {
+                        item { SettingsSectionLabel(strings.appearancePreviewTitle) }
+                        item {
+                            AppearanceLivePreviewStrip(
+                                chromeDynamicEnabled = settings.chromeDynamicColorEnabled,
+                                chromeDynamicPercent = settings.chromeDynamicColorPercent,
+                                progressBarStyle = settings.nowPlayingProgressBarStyle,
+                                artworkBackground = settings.nowPlayingArtworkBackground,
+                            )
+                        }
                         item { SettingsSectionLabel(strings.settingsGroupDynamicColors) }
                         item {
                             SettingsGroupCard {
@@ -1572,6 +1583,347 @@ private fun SettingsCategoryCard(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun AppearanceLivePreviewStrip(
+    chromeDynamicEnabled: Boolean,
+    chromeDynamicPercent: Int,
+    progressBarStyle: PlayerProgressBarStyle,
+    artworkBackground: Boolean,
+) {
+    val strings = LocalStrings.current
+    val scheme = MaterialTheme.colorScheme
+    val animSpec = tween<Color>(durationMillis = 220)
+    val bg by animateColorAsState(scheme.background, animSpec, label = "prevBg")
+    val primary by animateColorAsState(scheme.primary, animSpec, label = "prevPrimary")
+    val onPrimary by animateColorAsState(scheme.onPrimary, animSpec, label = "prevOnPrimary")
+    val primaryContainer by animateColorAsState(scheme.primaryContainer, animSpec, label = "prevPrimaryCont")
+    val onPrimaryContainer by animateColorAsState(scheme.onPrimaryContainer, animSpec, label = "prevOnPrimaryCont")
+    val secondaryContainer by animateColorAsState(scheme.secondaryContainer, animSpec, label = "prevSecondaryCont")
+    val tertiary by animateColorAsState(scheme.tertiary, animSpec, label = "prevTertiary")
+    val tertiaryContainer by animateColorAsState(scheme.tertiaryContainer, animSpec, label = "prevTertiaryCont")
+    val surfaceLow by animateColorAsState(scheme.surfaceContainerLow, animSpec, label = "prevSurfaceLow")
+    val surfaceHigh by animateColorAsState(scheme.surfaceContainerHigh, animSpec, label = "prevSurfaceHigh")
+    val onSurface by animateColorAsState(scheme.onSurface, animSpec, label = "prevOnSurface")
+    val onSurfaceVariant by animateColorAsState(scheme.onSurfaceVariant, animSpec, label = "prevOnSurfaceVar")
+    val outlineVariant by animateColorAsState(scheme.outlineVariant, animSpec, label = "prevOutlineVar")
+
+    val rawBarColors = chromeBarColors(scheme, chromeDynamicEnabled, chromeDynamicPercent)
+    val barBg by animateColorAsState(rawBarColors.container, animSpec, label = "prevBarBg")
+    val barFg by animateColorAsState(rawBarColors.content, animSpec, label = "prevBarFg")
+    val barSub by animateColorAsState(rawBarColors.secondaryContent, animSpec, label = "prevBarSub")
+
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        // 1) Home / Library screen preview
+        item(key = "preview-home") {
+            PreviewPhoneFrame(
+                caption = strings.tabHome,
+                background = bg,
+                borderColor = outlineVariant.copy(alpha = 0.7f),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(42.dp)
+                                    .height(7.dp)
+                                    .clip(CircleShape)
+                                    .background(onSurface.copy(alpha = 0.85f)),
+                            )
+                            Box(
+                                Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(primaryContainer),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Brush.linearGradient(listOf(primaryContainer, primary.copy(alpha = 0.55f)))),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.MusicNote, null, tint = onPrimaryContainer, modifier = Modifier.size(16.dp))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Brush.linearGradient(listOf(tertiaryContainer, tertiary.copy(alpha = 0.55f)))),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.LibraryMusic, null, tint = onSurface.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
+                            }
+                        }
+                        repeat(2) { idx ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(surfaceLow)
+                                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(16.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (idx == 0) primaryContainer else secondaryContainer),
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Box(Modifier.width(46.dp).height(4.dp).clip(CircleShape).background(onSurface.copy(alpha = 0.8f)))
+                                    Box(Modifier.width(30.dp).height(3.dp).clip(CircleShape).background(onSurfaceVariant.copy(alpha = 0.55f)))
+                                }
+                            }
+                        }
+                    }
+                    // Tinted miniplayer + floating nav pill
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(barBg)
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(Modifier.size(14.dp).clip(RoundedCornerShape(4.dp)).background(primary.copy(alpha = 0.3f)))
+                            Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(barFg.copy(alpha = 0.85f)))
+                            Icon(Icons.Rounded.PlayArrow, null, tint = barFg, modifier = Modifier.size(11.dp))
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .background(barBg)
+                                .padding(horizontal = 5.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Box(Modifier.width(28.dp).height(11.dp).clip(CircleShape).background(primary))
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2) Playlist screen preview
+        item(key = "preview-playlist") {
+            PreviewPhoneFrame(
+                caption = strings.playlists,
+                background = bg,
+                borderColor = outlineVariant.copy(alpha = 0.7f),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Brush.linearGradient(listOf(tertiaryContainer, primaryContainer))),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.MusicNote, null, tint = onPrimaryContainer, modifier = Modifier.size(16.dp))
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Box(Modifier.width(52.dp).height(6.dp).clip(CircleShape).background(onSurface.copy(alpha = 0.88f)))
+                                Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(onSurfaceVariant.copy(alpha = 0.6f)))
+                                Box(Modifier.width(28.dp).height(3.dp).clip(CircleShape).background(primary.copy(alpha = 0.7f)))
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(
+                                modifier = Modifier.weight(1f).height(18.dp).clip(CircleShape).background(primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, tint = onPrimary, modifier = Modifier.size(12.dp))
+                            }
+                            Box(
+                                modifier = Modifier.weight(1f).height(18.dp).clip(CircleShape).background(secondaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(Modifier.width(18.dp).height(4.dp).clip(CircleShape).background(onSurface.copy(alpha = 0.7f)))
+                            }
+                        }
+                        // Highlighted active track + regular tracks
+                        repeat(3) { idx ->
+                            val activeRow = idx == 0
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (activeRow) primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
+                                    .padding(horizontal = 5.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(14.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (activeRow) primary else surfaceHigh),
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Box(
+                                        Modifier
+                                            .width(if (activeRow) 50.dp else 40.dp)
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                            .background(if (activeRow) primary else onSurface.copy(alpha = 0.78f)),
+                                    )
+                                    Box(Modifier.width(28.dp).height(3.dp).clip(CircleShape).background(onSurfaceVariant.copy(alpha = 0.55f)))
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(barBg)
+                            .padding(horizontal = 5.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
+                        Box(Modifier.width(28.dp).height(11.dp).clip(CircleShape).background(primary))
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
+                    }
+                }
+            }
+        }
+
+        // 3) Fullscreen Player preview
+        item(key = "preview-player") {
+            val playerBg = if (artworkBackground) {
+                androidx.compose.ui.graphics.lerp(bg, primaryContainer, 0.42f)
+            } else {
+                bg
+            }
+            PreviewPhoneFrame(
+                caption = strings.appearancePreviewPlayer,
+                background = playerBg,
+                borderColor = outlineVariant.copy(alpha = 0.7f),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(82.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Brush.linearGradient(listOf(primaryContainer, tertiaryContainer))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.MusicNote, null, tint = onPrimaryContainer, modifier = Modifier.size(28.dp))
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Box(Modifier.width(68.dp).height(6.dp).clip(CircleShape).background(onSurface.copy(alpha = 0.88f)))
+                        Box(Modifier.width(44.dp).height(4.dp).clip(CircleShape).background(onSurfaceVariant.copy(alpha = 0.65f)))
+                    }
+                    if (progressBarStyle == PlayerProgressBarStyle.SLIDER) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.weight(0.45f).height(3.dp).clip(CircleShape).background(primary))
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(primary))
+                            Box(Modifier.weight(0.55f).height(3.dp).clip(CircleShape).background(onSurfaceVariant.copy(alpha = 0.3f)))
+                        }
+                    } else {
+                        ProgressBarVisual(
+                            style = progressBarStyle,
+                            fraction = 0.48f,
+                            isPlaying = true,
+                            activeColor = primary,
+                            trackColor = onSurfaceVariant.copy(alpha = 0.28f),
+                            modifier = Modifier.fillMaxWidth().height(18.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        Box(Modifier.size(18.dp).clip(CircleShape).background(secondaryContainer))
+                        Box(
+                            modifier = Modifier.size(28.dp).clip(CircleShape).background(primary),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null, tint = onPrimary, modifier = Modifier.size(16.dp))
+                        }
+                        Box(Modifier.size(18.dp).clip(CircleShape).background(secondaryContainer))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewPhoneFrame(
+    caption: String,
+    background: Color,
+    borderColor: Color,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Surface(
+            modifier = Modifier.width(134.dp).height(198.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = background,
+            border = BorderStroke(1.dp, borderColor),
+            tonalElevation = 1.dp,
+            content = content,
+        )
+        Text(
+            text = caption,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 

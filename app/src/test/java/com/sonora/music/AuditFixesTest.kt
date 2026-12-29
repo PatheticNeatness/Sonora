@@ -9,6 +9,7 @@ import com.sonora.music.core.DynamicColorStyle
 import com.sonora.music.core.ExpressiveSeedPalette
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
+import com.sonora.music.core.PlayerProgressBarStyle
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.PlaylistSortOption
 import com.sonora.music.core.Track
@@ -328,5 +329,16 @@ class AuditFixesTest {
         assertEquals("21 трек · 5 офлайн", RussianStrings.songsOfflineSummary(21, 5))
         assertEquals("21 titres · 5 hors ligne", FrenchStrings.songsOfflineSummary(21, 5))
         assertEquals("21곡 · 오프라인 5", KoreanStrings.songsOfflineSummary(21, 5))
+    }
+
+    @Test
+    fun allProgressBarStylesHaveLocalizedLabelsAcrossLanguages() {
+        val allStrings = listOf(EnglishStrings, RussianStrings, FrenchStrings, KoreanStrings)
+        assertEquals(10, PlayerProgressBarStyle.entries.size)
+        for (strings in allStrings) {
+            val labels = PlayerProgressBarStyle.entries.map { strings.progressBarStyleLabel(it) }
+            assertTrue("every style label must be non-blank", labels.all { it.isNotBlank() })
+            assertEquals("labels must be distinct per language", labels.size, labels.toSet().size)
+        }
     }
 }
