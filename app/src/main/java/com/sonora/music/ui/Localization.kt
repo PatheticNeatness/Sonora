@@ -2807,6 +2807,78 @@ class SonoraStrings(
             "ko" -> "Apple Music에서 이 아티스트를 찾을 수 없습니다."
             else -> "Could not find this artist on Apple Music."
         }
+
+    val outputBluetoothHalSuffix: String
+        get() = when (languageCode) {
+            "ru" -> "Bluetooth HAL; кодек LDAC/aptX/AAC управляется системой"
+            "fr" -> "HAL Bluetooth ; codec LDAC/aptX/AAC géré par le système"
+            "ko" -> "Bluetooth HAL · LDAC/aptX/AAC 코덱은 시스템에서 관리"
+            else -> "Bluetooth HAL; LDAC/aptX/AAC managed by system"
+        }
+
+    val outputBluetoothCodecsSystemNote: String
+        get() = when (languageCode) {
+            "ru" -> "A2DP (LDAC / LHDC / aptX / AAC — выбор системы)"
+            "fr" -> "A2DP (LDAC / LHDC / aptX / AAC — géré par le système)"
+            "ko" -> "A2DP (LDAC / LHDC / aptX / AAC — 시스템 설정)"
+            else -> "A2DP (LDAC / LHDC / aptX / AAC — system)"
+        }
+
+    val qualitySupportedCodecsLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Кодеки"
+            "fr" -> "Formats"
+            "ko" -> "지원 코덱"
+            else -> "Codecs"
+        }
+
+    val qualityHardwareCapsLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Параметры"
+            "fr" -> "Capacités"
+            "ko" -> "하드웨어"
+            else -> "Hardware"
+        }
+
+    val outputDeviceUsbHeadset: String
+        get() = when (languageCode) {
+            "ru" -> "USB-гарнитура"
+            "fr" -> "Casque USB"
+            "ko" -> "USB 헤드셋"
+            else -> "USB headset"
+        }
+
+    val outputDeviceWiredHeadset: String
+        get() = when (languageCode) {
+            "ru" -> "Проводная гарнитура"
+            "fr" -> "Kit mains libres filaire"
+            "ko" -> "유선 헤드셋"
+            else -> "Wired headset"
+        }
+
+    val outputDeviceDigitalLine: String
+        get() = when (languageCode) {
+            "ru" -> "Цифровой выход"
+            "fr" -> "Sortie numérique"
+            "ko" -> "디지털 출력"
+            else -> "Digital audio out"
+        }
+
+    val outputDeviceLineOut: String
+        get() = when (languageCode) {
+            "ru" -> "Линейный выход (AUX)"
+            "fr" -> "Sortie ligne (AUX)"
+            "ko" -> "라인 출력 (AUX)"
+            else -> "Line out (AUX)"
+        }
+
+    val outputSpatialAudioBadge: String
+        get() = when (languageCode) {
+            "ru" -> "Spatial Audio"
+            "fr" -> "Audio spatial"
+            "ko" -> "공간 음향"
+            else -> "Spatial Audio"
+        }
 }
 
 val EnglishStrings = SonoraStrings(

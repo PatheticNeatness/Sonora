@@ -1,11 +1,5 @@
 package com.sonora.music.ui
 
-import android.content.Context
-import android.media.AudioAttributes as AndroidAudioAttributes
-import android.media.AudioDeviceInfo
-import android.media.AudioFormat
-import android.media.AudioManager
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -159,6 +153,8 @@ import com.sonora.music.lyrics.LyricsRepository
 import com.sonora.music.lyrics.SongLyrics
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
+import com.sonora.music.playback.detectActiveAudioOutputRoute
+import com.sonora.music.playback.formatOutputRouteCapabilities as formatPlaybackRouteCapabilities
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -540,6 +536,12 @@ fun NowPlayingScreen(
                             QualityDetailRow(strings.qualityOutputDeviceLabel, route.deviceLabel)
                             if (!route.routeFormatSummary.isNullOrBlank()) {
                                 QualityDetailRow(strings.qualityDeviceCapsLabel, route.routeFormatSummary)
+                            }
+                            if (!route.supportedCodecsSummary.isNullOrBlank()) {
+                                QualityDetailRow(strings.qualitySupportedCodecsLabel, route.supportedCodecsSummary)
+                            }
+                            if (!route.hardwareCapabilitiesSummary.isNullOrBlank()) {
+                                QualityDetailRow(strings.qualityHardwareCapsLabel, route.hardwareCapabilitiesSummary)
                             }
                         }
                         output?.let { sink ->
@@ -1982,68 +1984,6 @@ private fun QualityDetailRow(label: String, value: String) {
     }
 }
 
-internal data class ActiveOutputRouteInfo(
-    val deviceLabel: String,
-    val routeFormatSummary: String?,
-)
-
-private fun detectActiveAudioOutputRoute(
-    context: Context,
-    strings: SonoraStrings,
-): ActiveOutputRouteInfo? {
-    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
-    val device: AudioDeviceInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val attrs = AndroidAudioAttributes.Builder()
-            .setUsage(AndroidAudioAttributes.USAGE_MEDIA)
-            .setContentType(AndroidAudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-        runCatching { audioManager.getAudioDevicesForAttributes(attrs).firstOrNull() }.getOrNull()
-    } else {
-        null
-    } ?: runCatching {
-        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        val priority = listOf(
-            AudioDeviceInfo.TYPE_BLE_HEADSET,
-            AudioDeviceInfo.TYPE_BLE_SPEAKER,
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_USB_DEVICE,
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-            AudioDeviceInfo.TYPE_WIRED_HEADSET,
-            AudioDeviceInfo.TYPE_HDMI,
-            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
-        )
-        priority.firstNotNullOfOrNull { type -> outputs.firstOrNull { it.type == type } }
-            ?: outputs.firstOrNull()
-    }.getOrNull() ?: return null
-
-    val rawName = device.productName?.toString()?.trim().orEmpty()
-    val typeLabel = when (device.type) {
-        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-        AudioDeviceInfo.TYPE_HEARING_AID -> strings.outputDeviceBluetooth
-        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> strings.outputDeviceBleAudio
-        AudioDeviceInfo.TYPE_USB_DEVICE,
-        AudioDeviceInfo.TYPE_USB_HEADSET,
-        AudioDeviceInfo.TYPE_USB_ACCESSORY -> strings.outputDeviceUsb
-        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-        AudioDeviceInfo.TYPE_WIRED_HEADSET,
-        AudioDeviceInfo.TYPE_LINE_ANALOG,
-        AudioDeviceInfo.TYPE_LINE_DIGITAL,
-        AudioDeviceInfo.TYPE_AUX_LINE -> strings.outputDeviceWired
-        AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI"
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> strings.outputDeviceSpeaker
-        else -> rawName.ifBlank { strings.outputDeviceSpeaker }
-    }
-    val includeName = rawName.isNotBlank() &&
-        !rawName.equals(Build.MODEL, ignoreCase = true) &&
-        !rawName.equals(typeLabel, ignoreCase = true) &&
-        device.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-    val deviceLabel = if (includeName) "$typeLabel · $rawName" else typeLabel
-    val caps = formatOutputRouteCapabilities(device.encodings, device.sampleRates)
-    return ActiveOutputRouteInfo(deviceLabel = deviceLabel, routeFormatSummary = caps)
-}
-
 internal fun formatAudioTrackEncoding(encoding: Int, unknownLabel: String): String = when (encoding) {
     androidx.media3.common.C.ENCODING_PCM_16BIT -> "PCM 16-bit"
     androidx.media3.common.C.ENCODING_PCM_24BIT,
@@ -2057,21 +1997,4 @@ internal fun formatAudioTrackEncoding(encoding: Int, unknownLabel: String): Stri
 internal fun formatOutputRouteCapabilities(
     encodings: IntArray,
     sampleRates: IntArray,
-): String? {
-    val parts = mutableListOf<String>()
-    val encodingLabel = when {
-        AudioFormat.ENCODING_PCM_FLOAT in encodings -> "PCM Float 32-bit"
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && AudioFormat.ENCODING_PCM_32BIT in encodings -> "PCM 32-bit"
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && AudioFormat.ENCODING_PCM_24BIT_PACKED in encodings -> "PCM 24-bit"
-        AudioFormat.ENCODING_PCM_16BIT in encodings -> "PCM 16-bit"
-        AudioFormat.ENCODING_AAC_LC in encodings -> "AAC"
-        AudioFormat.ENCODING_OPUS in encodings -> "Opus"
-        else -> null
-    }
-    if (encodingLabel != null) parts += encodingLabel
-    val maxRate = sampleRates.filter { it > 0 }.maxOrNull()
-    if (maxRate != null) {
-        parts += AudioQualityInfo.formatSampleRate(maxRate)
-    }
-    return parts.joinToString(" · ").takeIf { it.isNotBlank() }
-}
+): String? = formatPlaybackRouteCapabilities(encodings, sampleRates)

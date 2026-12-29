@@ -3,7 +3,12 @@ package com.sonora.music.playback
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import android.util.Log
 import androidx.annotation.OptIn
@@ -49,6 +54,9 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    @Volatile
+    private var lastSampleRateHz: Int = 0
     private val drmLock = Any()
     private val drmManagers = LinkedHashMap<String, DrmSessionManager>(8, 0.75f, true)
 
@@ -60,7 +68,34 @@ class PlaybackService : MediaSessionService() {
             container.prefs.settings
                 .map { it.soundEnhancement }
                 .distinctUntilChanged()
-                .collect(enhancementProcessor::updateSettings)
+                .collect { sound ->
+                    enhancementProcessor.updateSettings(sound)
+                    val rate = lastSampleRateHz
+                    if (rate > 0) {
+                        configurePreferredOutputMixer(
+                            context = this@PlaybackService,
+                            desiredSampleRate = rate,
+                            bitPerfectAllowed = !sound.hasActiveProcessing,
+                        )
+                    }
+                }
+        }
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (audioManager != null) {
+            val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                    val rate = lastSampleRateHz
+                    if (rate > 0) {
+                        configurePreferredOutputMixer(
+                            context = this@PlaybackService,
+                            desiredSampleRate = rate,
+                            bitPerfectAllowed = !container.prefs.settings.value.soundEnhancement.hasActiveProcessing,
+                        )
+                    }
+                }
+            }
+            audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+            audioDeviceCallback = callback
         }
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(AppleAuthManager.DESKTOP_UA)
@@ -128,9 +163,21 @@ class PlaybackService : MediaSessionService() {
                     .setEnableFloatOutput(true)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
                     .build()
-                return EnhancementAudioSink(sink, enhancementProcessor) { supported ->
-                    container.playback.supportsEffects.value = supported
-                }
+                return EnhancementAudioSink(
+                    sink = sink,
+                    processor = enhancementProcessor,
+                    onFormatConfigured = { sampleRateHz ->
+                        lastSampleRateHz = sampleRateHz
+                        configurePreferredOutputMixer(
+                            context = this@PlaybackService,
+                            desiredSampleRate = sampleRateHz,
+                            bitPerfectAllowed = !container.prefs.settings.value.soundEnhancement.hasActiveProcessing,
+                        )
+                    },
+                    onSupportChanged = { supported ->
+                        container.playback.supportsEffects.value = supported
+                    },
+                )
             }
         }
         val exoPlayer = ExoPlayer.Builder(this)
@@ -309,6 +356,11 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        audioDeviceCallback?.let { cb ->
+            (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.unregisterAudioDeviceCallback(cb)
+        }
+        audioDeviceCallback = null
+        clearPreferredOutputMixer(this)
         serviceScope.cancel()
         (application as SonoraApp).container.playback.audioOutput.value = null
         mediaSession?.let { session ->

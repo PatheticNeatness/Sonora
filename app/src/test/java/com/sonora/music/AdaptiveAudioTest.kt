@@ -212,4 +212,114 @@ class AdaptiveAudioTest {
         wrapper.reset()
         assertFalse(enabled)
     }
+
+    private fun dftAmplitudeMono(samples: FloatArray, hz: Double, start: Int = samples.size / 2, rate: Int = 48000): Double {
+        var s = 0.0
+        var c = 0.0
+        val count = samples.size - start
+        for (i in start until samples.size) {
+            val angle = 2.0 * PI * hz * i / rate
+            s += samples[i] * sin(angle)
+            c += samples[i] * kotlin.math.cos(angle)
+        }
+        return 2.0 * sqrt(s * s + c * c) / count.coerceAtLeast(1)
+    }
+
+    @Test fun phaseVocoderDetailRestorationAvoidsPolyphonicIntermodulationNoise() {
+        // Three carrier-band notes: true 2nd harmonics sit at 9200 & 11800 Hz,
+        // while a nonlinear waveshaper would pollute 8200, 9500, 10500 Hz with sum-frequency IMD fuzz.
+        val chord = FloatArray(48000) { i ->
+            val t = 2.0 * PI * i / 48000.0
+            (0.14 * sin(3600.0 * t) + 0.14 * sin(4600.0 * t) + 0.14 * sin(5900.0 * t)).toFloat()
+        }
+        for (mode in listOf(detail, both)) {
+            val out = render(mode, chord)
+            val h9200 = dftAmplitudeMono(out, 9200.0)
+            val h11800 = dftAmplitudeMono(out, 11800.0)
+            val imd8200 = dftAmplitudeMono(out, 8200.0)
+            val imd9500 = dftAmplitudeMono(out, 9500.0)
+            val imd10500 = dftAmplitudeMono(out, 10500.0)
+            assertTrue("${mode.mode} should synthesize 9.2 kHz harmonic, got $h9200", h9200 > 0.0025)
+            assertTrue("${mode.mode} should synthesize 11.8 kHz harmonic, got $h11800", h11800 > 0.0018)
+            assertTrue("${mode.mode} 8.2 kHz IMD too high: $imd8200 (h9200=$h9200)", imd8200 < 0.0003)
+            assertTrue("${mode.mode} 9.5 kHz IMD too high: $imd9500 (h9200=$h9200)", imd9500 < 0.0003)
+            assertTrue("${mode.mode} 10.5 kHz IMD too high: $imd10500 (h11800=$h11800)", imd10500 < 0.0003)
+        }
+    }
+
+    @Test fun continuousWienerNoiseReductionSuppressesHissDuringActiveMusic() {
+        val rng = Random(777)
+        val musicWithHiss = FloatArray(72000) { i ->
+            val t = 2.0 * PI * i / 48000.0
+            val music = 0.08 * sin(110.0 * t) + 0.07 * sin(440.0 * t) +
+                0.06 * sin(1200.0 * t) + 0.05 * sin(2600.0 * t)
+            val hiss = (rng.nextFloat() - 0.5f) * 0.008f
+            (music + hiss).toFloat()
+        }
+        val nrCombined = both.copy(reduceNoise = true, noiseReduction = 100)
+        val out = render(nrCombined, musicWithHiss)
+
+        // Measure true high-frequency hiss energy strictly across 9–19 kHz (orthogonal to < 3 kHz music).
+        fun highFreqNoiseRms(buf: FloatArray): Double {
+            var power = 0.0
+            var f = 9100.0
+            while (f <= 19000.0) {
+                val amp = dftAmplitudeMono(buf, f)
+                power += amp * amp
+                f += 400.0
+            }
+            return sqrt(power)
+        }
+        val dryHf = highFreqNoiseRms(musicWithHiss)
+        val wetHf = highFreqNoiseRms(out)
+        assertTrue(
+            "Continuous Wiener NR should strongly suppress HF hiss while music plays: wet=$wetHf dry=$dryHf",
+            wetHf < dryHf * 0.45,
+        )
+        // Core musical mid-tone at 2600 Hz must stay clear and intact.
+        val dryMid = dftAmplitudeMono(musicWithHiss, 2600.0)
+        val wetMid = dftAmplitudeMono(out, 2600.0)
+        assertTrue("2.6 kHz musical tone altered too much: wet=$wetMid dry=$dryMid", wetMid / dryMid in 0.80..1.25)
+    }
+
+    @Test fun fullSoundWideningLeavesHighFrequencyStereoHissUntouched() {
+        fun stereoSideRatioAt(freq: Double): Double {
+            val p = SoundEnhancementProcessor(SoundEnhancementSettings(adaptive = full))
+            val fmt = AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT)
+            p.configure(fmt)
+            p.flush(AudioProcessor.StreamMetadata.DEFAULT)
+            val frames = 24000
+            val buf = ByteBuffer.allocateDirect(frames * 8).order(ByteOrder.LITTLE_ENDIAN)
+            for (i in 0 until frames) {
+                val t = 2.0 * PI * freq * i / 48000.0
+                val m = 0.18f * sin(t).toFloat()
+                val s = 0.06f * kotlin.math.cos(t).toFloat()
+                buf.putFloat(m + s)
+                buf.putFloat(m - s)
+            }
+            buf.flip()
+            p.queueInput(buf)
+            val out = p.output.order(ByteOrder.LITTLE_ENDIAN)
+            var mid = 0.0
+            var side = 0.0
+            for (i in 0 until frames) {
+                val l = out.float.toDouble()
+                val r = out.float.toDouble()
+                if (i >= frames / 2) {
+                    val m = l + r
+                    val s = l - r
+                    mid += m * m
+                    side += s * s
+                }
+            }
+            return 3.0 * sqrt(side / mid)
+        }
+
+        val midWidth = stereoSideRatioAt(1500.0)
+        val hf11k = stereoSideRatioAt(11000.0)
+        val hf15k = stereoSideRatioAt(15000.0)
+        assertTrue("Midrange stereo should widen cleanly, got $midWidth", midWidth > 1.15)
+        assertTrue("11 kHz stereo should NOT widen hiss, got $hf11k", hf11k < 1.04)
+        assertTrue("15 kHz stereo should NOT widen hiss, got $hf15k", hf15k < 1.02)
+    }
 }

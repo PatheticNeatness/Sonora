@@ -48,7 +48,11 @@ import com.sonora.music.data.writeBackupArchive
 import com.sonora.music.download.planDownloads
 import com.sonora.music.download.preserveExtras
 import com.sonora.music.download.shouldPreserveOldCover
+import com.sonora.music.playback.MixerCandidate
 import com.sonora.music.playback.PlaybackUiState
+import com.sonora.music.playback.formatHardwareCapabilitiesSummary
+import com.sonora.music.playback.formatSupportedHardwareCodecs
+import com.sonora.music.playback.selectPreferredMixerCandidate
 import com.sonora.music.ui.AppNoticeBus
 import com.sonora.music.ui.ArtworkColorPalette
 import com.sonora.music.ui.ChromeBarColors
@@ -970,5 +974,85 @@ class AuditFixesTest {
             statusMessage = "Insufficient storage",
         ) as UpdateState.Error
         assertTrue(otherError.message.contains("Insufficient storage"))
+    }
+
+    @Test
+    fun usbMixerCandidateSelectionAndHardwareCodecFormattingWorkCleanly() {
+        val candidates = listOf(
+            MixerCandidate(android.media.AudioFormat.ENCODING_PCM_16BIT, 48_000, bitPerfect = false),
+            MixerCandidate(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED, 96_000, bitPerfect = true),
+            MixerCandidate(android.media.AudioFormat.ENCODING_PCM_FLOAT, 96_000, bitPerfect = false),
+            MixerCandidate(android.media.AudioFormat.ENCODING_PCM_32BIT, 192_000, bitPerfect = false),
+        )
+        // Effects OFF -> picks exact 96 kHz Bit-Perfect USB mode
+        val bp96 = selectPreferredMixerCandidate(candidates, desiredSampleRate = 96_000, bitPerfectAllowed = true)
+        assertEquals(MixerCandidate(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED, 96_000, bitPerfect = true), bp96)
+
+        // Effects ON -> skips Bit-Perfect and picks 96 kHz Float 32-bit mixed mode (no downsampling!)
+        val dsp96 = selectPreferredMixerCandidate(candidates, desiredSampleRate = 96_000, bitPerfectAllowed = false)
+        assertEquals(MixerCandidate(android.media.AudioFormat.ENCODING_PCM_FLOAT, 96_000, bitPerfect = false), dsp96)
+
+        // 44.1 kHz track when DAC has 48 kHz & 88.2 kHz -> prefers exact integer multiple 88.2 kHz
+        val integerCandidates = listOf(
+            MixerCandidate(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED, 48_000, bitPerfect = false),
+            MixerCandidate(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED, 88_200, bitPerfect = false),
+        )
+        val picked44 = selectPreferredMixerCandidate(integerCandidates, desiredSampleRate = 44_100, bitPerfectAllowed = false)
+        assertEquals(88_200, picked44?.sampleRate)
+
+        // Supported hardware codecs formatting for USB DAC, Bluetooth A2DP, LE Audio, and HDMI eARC
+        val usbCodecs = formatSupportedHardwareCodecs(
+            encodings = intArrayOf(
+                android.media.AudioFormat.ENCODING_PCM_16BIT,
+                android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED,
+                android.media.AudioFormat.ENCODING_PCM_32BIT,
+                android.media.AudioFormat.ENCODING_PCM_FLOAT,
+                android.media.AudioFormat.ENCODING_DSD,
+            ),
+        )
+        assertEquals("PCM 16/24/32-bit, Float 32-bit · DSD", usbCodecs)
+
+        val btCodecs = formatSupportedHardwareCodecs(
+            encodings = intArrayOf(android.media.AudioFormat.ENCODING_PCM_16BIT),
+            isBluetoothA2dp = true,
+            bluetoothA2dpNote = EnglishStrings.outputBluetoothCodecsSystemNote,
+        )
+        assertEquals("PCM 16-bit · A2DP (LDAC / LHDC / aptX / AAC — system)", btCodecs)
+
+        val bleCodecs = formatSupportedHardwareCodecs(
+            encodings = intArrayOf(android.media.AudioFormat.ENCODING_PCM_16BIT, android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED),
+            isBleAudio = true,
+        )
+        assertEquals("LC3 (LE Audio) · PCM 16/24-bit", bleCodecs)
+
+        val hdmiCodecs = formatSupportedHardwareCodecs(
+            encodings = intArrayOf(
+                android.media.AudioFormat.ENCODING_PCM_16BIT,
+                android.media.AudioFormat.ENCODING_E_AC3_JOC,
+                android.media.AudioFormat.ENCODING_DOLBY_TRUEHD,
+                android.media.AudioFormat.ENCODING_DTS_HD_MA,
+            ),
+        )
+        assertEquals("PCM 16-bit · Dolby TrueHD · Dolby Atmos · DTS-HD MA", hdmiCodecs)
+
+        val hwCaps = formatHardwareCapabilitiesSummary(
+            sampleRates = intArrayOf(44_100, 48_000, 96_000, 192_000),
+            channelCounts = intArrayOf(2),
+            strings = EnglishStrings,
+            bitPerfectCapable = true,
+            spatialAudioActive = false,
+        )
+        assertEquals("44.1 kHz – 192 kHz · Stereo · Bit-Perfect", hwCaps)
+
+        val allStrings = listOf(EnglishStrings, RussianStrings, FrenchStrings, KoreanStrings)
+        for (s in allStrings) {
+            assertTrue(s.outputBluetoothHalSuffix.isNotBlank())
+            assertTrue(s.outputBluetoothCodecsSystemNote.isNotBlank())
+            assertTrue(s.qualitySupportedCodecsLabel.isNotBlank())
+            assertTrue(s.qualityHardwareCapsLabel.isNotBlank())
+            assertTrue(s.outputDeviceUsbHeadset.isNotBlank())
+            assertTrue(s.outputDeviceWiredHeadset.isNotBlank())
+            assertTrue(s.outputSpatialAudioBadge.isNotBlank())
+        }
     }
 }
