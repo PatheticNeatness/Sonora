@@ -23,8 +23,6 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
@@ -84,7 +82,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -796,23 +793,11 @@ fun SonoraRoot() {
             AnimatedVisibility(
                 visible = nowPlayingOpen,
                 modifier = Modifier.fillMaxSize(),
-                enter = slideInVertically(tween(320, easing = playerEnterEasing)) { (it * 0.18f).toInt() } +
-                    scaleIn(
-                        initialScale = 0.94f,
-                        animationSpec = tween(320, easing = playerEnterEasing),
-                        transformOrigin = TransformOrigin(0.5f, 0.92f),
-                    ) +
-                    fadeIn(tween(220, easing = FastOutSlowInEasing)),
+                enter = slideInVertically(tween(300, easing = playerEnterEasing)) { it },
                 exit = if (skipNextNowPlayingExit) {
                     ExitTransition.None
                 } else {
-                    slideOutVertically(tween(240, easing = playerExitEasing)) { (it * 0.20f).toInt() } +
-                        scaleOut(
-                            targetScale = 0.93f,
-                            animationSpec = tween(240, easing = playerExitEasing),
-                            transformOrigin = TransformOrigin(0.5f, 0.92f),
-                        ) +
-                        fadeOut(tween(190, easing = FastOutSlowInEasing))
+                    slideOutVertically(tween(240, easing = playerExitEasing)) { it }
                 },
             ) {
                 // Once Now Playing starts its exit transition, stop swallowing touches and

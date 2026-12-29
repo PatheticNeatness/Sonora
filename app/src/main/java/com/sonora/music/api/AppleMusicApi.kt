@@ -182,20 +182,52 @@ class AppleMusicApi(
     }
 
     suspend fun catalogArtist(storefront: String, id: String): Pair<AppleResource, List<AppleResource>> {
-        val body = get(
-            "/v1/catalog/$storefront/artists/$id",
-            listOf("include" to "albums"),
-        )
+        val body = try {
+            get(
+                "/v1/catalog/$storefront/artists/$id",
+                listOf("include" to "albums", "extend" to "artistBio,bornOrFormed,origin"),
+            )
+        } catch (err: AppleApiException) {
+            if (err.statusCode == 400) {
+                get("/v1/catalog/$storefront/artists/$id", listOf("include" to "albums"))
+            } else {
+                throw err
+            }
+        }
         val artist = json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
             ?: throw AppleApiException(404, "This artist is not available in the selected storefront.")
         val topSongs = runCatching {
             val topBody = get(
                 "/v1/catalog/$storefront/artists/$id/view/top-songs",
-                listOf("limit" to "20", "extend" to "extendedAssetUrls"),
+                listOf("limit" to "25", "extend" to "extendedAssetUrls"),
             )
             json.decodeFromString<AppleResourceListResponse>(topBody).data
         }.getOrNull().orEmpty()
         return artist to topSongs
+    }
+
+    /**
+     * Fetches a paginated slice of all catalog songs by an artist.
+     * Returns `(songs, hasMore)` where `hasMore` indicates another page is available.
+     */
+    suspend fun catalogArtistSongs(
+        storefront: String,
+        id: String,
+        offset: Int = 0,
+        limit: Int = 100,
+    ): Pair<List<AppleResource>, Boolean> {
+        val safeLimit = limit.coerceIn(1, 100)
+        val safeOffset = offset.coerceAtLeast(0)
+        val body = get(
+            "/v1/catalog/$storefront/artists/$id/songs",
+            listOf(
+                "limit" to safeLimit.toString(),
+                "offset" to safeOffset.toString(),
+                "extend" to "extendedAssetUrls",
+            ),
+        )
+        val parsed = json.decodeFromString<AppleResourceListResponse>(body)
+        return parsed.data to parsed.next.isNotBlank()
     }
 
     /**

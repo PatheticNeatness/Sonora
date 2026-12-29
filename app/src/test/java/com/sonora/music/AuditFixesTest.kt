@@ -36,6 +36,7 @@ import com.sonora.music.data.PlaylistOverride
 import com.sonora.music.data.PlaylistOverridesData
 import com.sonora.music.data.applyFavoriteRollback
 import com.sonora.music.data.backupJson
+import com.sonora.music.data.cleanAppleBio
 import com.sonora.music.data.extractArtistSearchCandidates
 import com.sonora.music.data.inspectBackupStream
 import com.sonora.music.data.isPortableOfflineTrack
@@ -1086,6 +1087,20 @@ class AuditFixesTest {
             assertTrue(s.outputDeviceUsbHeadset.isNotBlank())
             assertTrue(s.outputDeviceWiredHeadset.isNotBlank())
             assertTrue(s.outputSpatialAudioBadge.isNotBlank())
+            assertTrue(s.allSongs.isNotBlank())
+            assertTrue(s.showMoreTopTracks(20).contains("20"))
+            assertTrue(s.showLess.isNotBlank())
+            assertTrue(s.aboutArtistTitle.isNotBlank())
+            assertTrue(s.readMore.isNotBlank())
+            assertTrue(s.loadMoreSongs.isNotBlank())
+            assertTrue(s.artistOriginLabel.isNotBlank())
+            assertTrue(s.artistFormedLabel.isNotBlank())
         }
+
+        assertEquals(
+            "Muse formed in Teignmouth & won awards.\n\nNew album — \"Will of the People\".",
+            cleanAppleBio("<p>Muse formed in <i>Teignmouth</i> &amp; won awards.</p><p>New album &mdash; &quot;Will of the People&quot;.</p>"),
+        )
+        assertEquals("", cleanAppleBio("   "))
     }
 }

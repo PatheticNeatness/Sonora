@@ -148,6 +148,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -199,9 +201,8 @@ fun NowPlayingScreen(
     val dismissFlingVelocityPx = with(density) { 640.dp.toPx() }
     val minimumVisiblePx = with(density) { 96.dp.toPx() }
     var dismissDragOffset by remember { mutableFloatStateOf(0f) }
-    var dismissExitAlpha by remember { mutableFloatStateOf(1f) }
     var playerHeightPx by remember { mutableFloatStateOf(1f) }
-    val dragShape = remember { RoundedCornerShape(28.dp) }
+    val dragShape = remember { RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) }
     val currentOnSwipeDismissed by rememberUpdatedState(onSwipeDismissed)
     val dismissState = remember {
         object {
@@ -219,18 +220,16 @@ fun NowPlayingScreen(
         if (dismissDragOffset >= dismissThresholdPx || velocityY >= dismissFlingVelocityPx) {
             dismissState.dismissed = true
             val startOffset = dismissDragOffset
-            val targetOffset = maxOf(
-                startOffset + with(density) { 180.dp.toPx() },
-                playerHeightPx * 0.45f,
-            )
+            val targetOffset = playerHeightPx.coerceAtLeast(startOffset + with(density) { 240.dp.toPx() })
+            val remainingFraction = ((targetOffset - startOffset) / targetOffset.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val durationMs = (remainingFraction * 220f).toInt().coerceIn(100, 220)
             dismissState.settleJob = scope.launch {
                 animate(
-                    initialValue = 0f,
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 175, easing = FastOutLinearInEasing),
-                ) { t, _ ->
-                    dismissDragOffset = startOffset + (targetOffset - startOffset) * t
-                    dismissExitAlpha = (1f - t).coerceIn(0f, 1f)
+                    initialValue = startOffset,
+                    targetValue = targetOffset,
+                    animationSpec = tween(durationMillis = durationMs, easing = FastOutLinearInEasing),
+                ) { value, _ ->
+                    dismissDragOffset = value
                 }
                 currentOnSwipeDismissed()
             }
@@ -498,153 +497,174 @@ fun NowPlayingScreen(
         val routeInfo = remember(showQualityDialog, output, strings.languageCode) {
             detectActiveAudioOutputRoute(context, strings)
         }
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showQualityDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-            title = { Text(strings.audioQualityTitle, fontWeight = FontWeight.SemiBold) },
-            text = {
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 460.dp),
+            ) {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // 1) Top section: Transcoded / active playback stream details
-                    QualitySectionCard(
-                        title = if (q?.transcoded == true) {
-                            strings.qualitySectionTranscoded
-                        } else {
-                            strings.qualitySectionPlayback
-                        },
+                    Text(
+                        text = strings.audioQualityTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (q != null && q.hasAnyInfo) {
-                            if (q.transcoded) {
-                                QualityDetailRow(strings.qualityProcessing, strings.qualityTranscodedOnDevice)
-                            }
-                            if (q.codec.isNotBlank()) {
-                                val tier = when {
-                                    q.isHiRes -> "${q.codec} (${strings.qualityHiResLabel})"
-                                    q.isLossless -> "${q.codec} (${strings.qualityLosslessLabel})"
-                                    else -> q.codec
-                                }
-                                QualityDetailRow(strings.qualityCodec, tier)
-                            }
-                            if (q.sampleRateHz > 0) {
-                                QualityDetailRow(strings.qualitySampleRate, AudioQualityInfo.formatSampleRate(q.sampleRateHz))
-                            }
-                            if (q.bitDepth > 0) {
-                                QualityDetailRow(strings.qualityBitDepth, "${q.bitDepth}-bit")
-                            }
-                            if (q.effectiveBitrateKbps > 0) {
-                                QualityDetailRow(strings.qualityBitrate, "${q.effectiveBitrateKbps} kbps")
-                            }
-                            if (q.channels > 0) {
-                                QualityDetailRow(strings.qualityChannels, strings.channelsText(q.channels))
-                            }
-                        } else {
-                            Text(
-                                strings.audioQualityPending,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    // 2) Middle section: Original stream / file (input)
-                    QualitySectionCard(title = strings.qualitySectionOriginal) {
-                        QualityDetailRow(strings.qualitySource, now.sourceLabel)
-                        val originalFormat = when {
-                            q != null && q.transcoded && q.sourceSummary.isNotBlank() -> q.sourceSummary
-                            q != null && !q.transcoded && q.hasAnyInfo -> q.badgeLabel(includeTranscode = false)
-                            else -> null
-                        }
-                        if (!originalFormat.isNullOrBlank()) {
-                            QualityDetailRow(strings.qualityOriginalFormatLabel, originalFormat)
-                        }
-                    }
-
-                    // 3) Lower section: Device audio output & processing
-                    QualitySectionCard(title = strings.qualitySectionOutput) {
-                        routeInfo?.let { route ->
-                            QualityDetailRow(strings.qualityOutputDeviceLabel, route.deviceLabel)
-                            if (!route.routeFormatSummary.isNullOrBlank()) {
-                                QualityDetailRow(strings.qualityDeviceCapsLabel, route.routeFormatSummary)
-                            }
-                            if (!route.supportedCodecsSummary.isNullOrBlank()) {
-                                QualityDetailRow(strings.qualitySupportedCodecsLabel, route.supportedCodecsSummary)
-                            }
-                            if (!route.hardwareCapabilitiesSummary.isNullOrBlank()) {
-                                QualityDetailRow(strings.qualityHardwareCapsLabel, route.hardwareCapabilitiesSummary)
-                            }
-                        }
-                        output?.let { sink ->
-                            val format = formatAudioTrackEncoding(sink.encoding, strings.unknownOutput)
-                            QualityDetailRow("AudioTrack", "$format · ${AudioQualityInfo.formatSampleRate(sink.rate)}")
-                            val active = !sink.offload && supportsEffects && effects.hasActiveProcessing
-                            val mode = strings.modeLabel(effects.adaptive.mode)
-                            QualityDetailRow(
-                                strings.soundEnhancementTitle,
-                                when {
-                                    !active -> strings.effectBypass
-                                    effects.compareDry -> strings.compareDry
-                                    effects.adaptive.active && effects.eqActive ->
-                                        "$mode + ${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
-                                    effects.adaptive.active -> "$mode · ${effects.adaptive.intensity}%"
-                                    else -> "${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
-                                },
-                            )
-                        } ?: QualityDetailRow("AudioTrack", strings.unknownOutput)
-                    }
-
-                    // 4) Bottom framed note
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        // 1) Top section: Transcoded / active playback stream details
+                        QualitySectionCard(
+                            title = if (q?.transcoded == true) {
+                                strings.qualitySectionTranscoded
+                            } else {
+                                strings.qualitySectionPlayback
+                            },
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp).padding(top = 1.dp),
-                            )
-                            Text(
-                                text = if (routeInfo?.isBluetoothA2dp == true) {
-                                    strings.outputBluetoothDisclaimer
-                                } else {
-                                    strings.outputDisclaimer
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (q != null && q.hasAnyInfo) {
+                                if (q.transcoded) {
+                                    QualityDetailRow(strings.qualityProcessing, strings.qualityTranscodedOnDevice)
+                                }
+                                if (q.codec.isNotBlank()) {
+                                    val tier = when {
+                                        q.isHiRes -> "${q.codec} (${strings.qualityHiResLabel})"
+                                        q.isLossless -> "${q.codec} (${strings.qualityLosslessLabel})"
+                                        else -> q.codec
+                                    }
+                                    QualityDetailRow(strings.qualityCodec, tier)
+                                }
+                                if (q.sampleRateHz > 0) {
+                                    QualityDetailRow(strings.qualitySampleRate, AudioQualityInfo.formatSampleRate(q.sampleRateHz))
+                                }
+                                if (q.bitDepth > 0) {
+                                    QualityDetailRow(strings.qualityBitDepth, "${q.bitDepth}-bit")
+                                }
+                                if (q.effectiveBitrateKbps > 0) {
+                                    QualityDetailRow(strings.qualityBitrate, "${q.effectiveBitrateKbps} kbps")
+                                }
+                                if (q.channels > 0) {
+                                    QualityDetailRow(strings.qualityChannels, strings.channelsText(q.channels))
+                                }
+                            } else {
+                                Text(
+                                    strings.audioQualityPending,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        // 2) Middle section: Original stream / file (input)
+                        QualitySectionCard(title = strings.qualitySectionOriginal) {
+                            QualityDetailRow(strings.qualitySource, now.sourceLabel)
+                            val originalFormat = when {
+                                q != null && q.transcoded && q.sourceSummary.isNotBlank() -> q.sourceSummary
+                                q != null && !q.transcoded && q.hasAnyInfo -> q.badgeLabel(includeTranscode = false)
+                                else -> null
+                            }
+                            if (!originalFormat.isNullOrBlank()) {
+                                QualityDetailRow(strings.qualityOriginalFormatLabel, originalFormat)
+                            }
+                        }
+
+                        // 3) Lower section: Device audio output & processing
+                        QualitySectionCard(title = strings.qualitySectionOutput) {
+                            routeInfo?.let { route ->
+                                QualityDetailRow(strings.qualityOutputDeviceLabel, route.deviceLabel)
+                                if (!route.routeFormatSummary.isNullOrBlank()) {
+                                    QualityDetailRow(strings.qualityDeviceCapsLabel, route.routeFormatSummary)
+                                }
+                                if (!route.supportedCodecsSummary.isNullOrBlank()) {
+                                    QualityDetailRow(strings.qualitySupportedCodecsLabel, route.supportedCodecsSummary)
+                                }
+                                if (!route.hardwareCapabilitiesSummary.isNullOrBlank()) {
+                                    QualityDetailRow(strings.qualityHardwareCapsLabel, route.hardwareCapabilitiesSummary)
+                                }
+                            }
+                            output?.let { sink ->
+                                val format = formatAudioTrackEncoding(sink.encoding, strings.unknownOutput)
+                                QualityDetailRow("AudioTrack", "$format · ${AudioQualityInfo.formatSampleRate(sink.rate)}")
+                                val active = !sink.offload && supportsEffects && effects.hasActiveProcessing
+                                val mode = strings.modeLabel(effects.adaptive.mode)
+                                QualityDetailRow(
+                                    strings.soundEnhancementTitle,
+                                    when {
+                                        !active -> strings.effectBypass
+                                        effects.compareDry -> strings.compareDry
+                                        effects.adaptive.active && effects.eqActive ->
+                                            "$mode + ${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
+                                        effects.adaptive.active -> "$mode · ${effects.adaptive.intensity}%"
+                                        else -> "${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
+                                    },
+                                )
+                            } ?: QualityDetailRow("AudioTrack", strings.unknownOutput)
+                        }
+
+                        // 4) Bottom framed note
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Info,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp).padding(top = 1.dp),
+                                )
+                                Text(
+                                    text = if (routeInfo?.isBluetoothA2dp == true) {
+                                        strings.outputBluetoothDisclaimer
+                                    } else {
+                                        strings.outputDisclaimer
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
-                }
-            },
-            dismissButton = if (routeInfo?.isBluetoothA2dp == true) {
-                {
-                    TextButton(
-                        onClick = {
-                            try {
-                                context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                            } catch (_: Throwable) {
-                            }
-                        },
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(strings.openBluetoothSettings)
+                        if (routeInfo?.isBluetoothA2dp == true) {
+                            TextButton(
+                                onClick = {
+                                    try {
+                                        context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                                    } catch (_: Throwable) {
+                                    }
+                                },
+                            ) {
+                                Text(strings.openBluetoothSettings)
+                            }
+                        }
+                        TextButton(onClick = { showQualityDialog = false }) { Text(strings.close) }
                     }
                 }
-            } else {
-                null
-            },
-            confirmButton = {
-                TextButton(onClick = { showQualityDialog = false }) { Text(strings.close) }
-            },
-        )
+            }
+        }
     }
 
     Box(
@@ -682,10 +702,9 @@ fun NowPlayingScreen(
             .graphicsLayer {
                 val dragProgress = (dismissDragOffset / playerHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                 translationY = dismissDragOffset
-                val scale = 1f - 0.045f * dragProgress
+                val scale = 1f - 0.025f * dragProgress
                 scaleX = scale
                 scaleY = scale
-                alpha = ((1f - 0.16f * dragProgress) * dismissExitAlpha).coerceIn(0f, 1f)
                 clip = dismissDragOffset > 0f
                 shape = dragShape
             },
@@ -2071,8 +2090,8 @@ private fun QualitySectionCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = title,

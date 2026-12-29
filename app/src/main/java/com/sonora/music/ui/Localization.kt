@@ -2903,6 +2903,69 @@ class SonoraStrings(
             "ko" -> "Bluetooth 설정"
             else -> "Bluetooth settings"
         }
+
+    val allSongs: String
+        get() = when (languageCode) {
+            "ru" -> "Все треки"
+            "fr" -> "Tous les titres"
+            "ko" -> "모든 노래"
+            else -> "All songs"
+        }
+
+    fun showMoreTopTracks(total: Int): String = when (languageCode) {
+        "ru" -> "Показать все топ-треки ($total)"
+        "fr" -> "Afficher plus de titres ($total)"
+        "ko" -> "인기곡 더 보기 ($total)"
+        else -> "Show more top tracks ($total)"
+    }
+
+    val showLess: String
+        get() = when (languageCode) {
+            "ru" -> "Свернуть"
+            "fr" -> "Réduire"
+            "ko" -> "접기"
+            else -> "Show less"
+        }
+
+    val aboutArtistTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Об исполнителе"
+            "fr" -> "À propos de l’artiste"
+            "ko" -> "아티스트 정보"
+            else -> "About artist"
+        }
+
+    val readMore: String
+        get() = when (languageCode) {
+            "ru" -> "Читать далее"
+            "fr" -> "Lire la suite"
+            "ko" -> "더 보기"
+            else -> "Read more"
+        }
+
+    val loadMoreSongs: String
+        get() = when (languageCode) {
+            "ru" -> "Загрузить ещё"
+            "fr" -> "Charger plus"
+            "ko" -> "더 불러오기"
+            else -> "Load more"
+        }
+
+    val artistOriginLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Откуда"
+            "fr" -> "Origine"
+            "ko" -> "출신"
+            else -> "Origin"
+        }
+
+    val artistFormedLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Основан / с"
+            "fr" -> "Depuis"
+            "ko" -> "활동 시작"
+            else -> "Formed"
+        }
 }
 
 val EnglishStrings = SonoraStrings(

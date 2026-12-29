@@ -87,6 +87,16 @@ data class ArtistDetail(
     val artist: Artist,
     val topSongs: List<Track> = emptyList(),
     val albums: List<Album> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val origin: String = "",
+    val bornOrFormed: String = "",
+    val bio: String = "",
+)
+
+data class ArtistSongsPage(
+    val tracks: List<Track>,
+    val nextOffset: Int,
+    val hasMore: Boolean,
 )
 
 data class PlaylistEditResult(
@@ -1185,10 +1195,29 @@ class MusicRepository(
         val (resource, topSongs) = api.catalogArtist(storefront, id)
         val artist = resource.toArtist(storefront)
         val albums = resource.relationships.albums.data.mapNotNull { it.toAlbum(storefront) }
+        val attrs = resource.attributes
+        val rawBio = attrs.artistBio.ifBlank {
+            attrs.editorialNotes.standard.ifBlank { attrs.editorialNotes.short }
+        }
         return ArtistDetail(
-            artist = artist ?: Artist(id = id, name = resource.attributes.name, storefront = storefront),
+            artist = artist ?: Artist(id = id, name = attrs.name, storefront = storefront),
             topSongs = topSongs.mapNotNull { it.toTrack(storefront) },
             albums = albums,
+            genres = attrs.genreNames.map { it.trim() }.filter { it.isNotBlank() && !it.equals("Music", ignoreCase = true) },
+            origin = attrs.origin.trim(),
+            bornOrFormed = attrs.bornOrFormed.trim(),
+            bio = cleanAppleBio(rawBio),
+        )
+    }
+
+    suspend fun loadArtistSongs(id: String, offset: Int = 0, limit: Int = 100): ArtistSongsPage {
+        val storefront = activeStorefront()
+        val (raw, hasMore) = api.catalogArtistSongs(storefront, id, offset = offset, limit = limit)
+        val tracks = raw.mapNotNull { it.toTrack(storefront) }
+        return ArtistSongsPage(
+            tracks = tracks,
+            nextOffset = offset + raw.size,
+            hasMore = hasMore && raw.isNotEmpty(),
         )
     }
 
@@ -1534,4 +1563,35 @@ internal fun extractArtistSearchCandidates(rawArtist: String): List<String> {
         splitParts.forEach { add(it) }
         add(clean)
     }.distinctBy { it.lowercase() }
+}
+
+/**
+ * Strips Apple Music's HTML editorial markup (`<p>`, `<br>`, `<i>`, entities) into clean
+ * readable plain text paragraphs for the Artist bio card.
+ */
+internal fun cleanAppleBio(raw: String): String {
+    if (raw.isBlank()) return ""
+    val withBreaks = raw
+        .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+        .replace(Regex("</p\\s*>", RegexOption.IGNORE_CASE), "\n\n")
+        .replace(Regex("<[^>]+>"), "")
+    val decoded = withBreaks
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace("&mdash;", "—")
+        .replace("&ndash;", "–")
+        .replace("&rsquo;", "’")
+        .replace("&lsquo;", "‘")
+        .replace("&rdquo;", "”")
+        .replace("&ldquo;", "“")
+    return decoded
+        .lines()
+        .joinToString("\n") { it.trim().replace(Regex("[ \\t]{2,}"), " ") }
+        .replace(Regex("\n{3,}"), "\n\n")
+        .trim()
 }
