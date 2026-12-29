@@ -1,11 +1,12 @@
 package com.sonora.music.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import com.sonora.music.core.downloadIndex
-import androidx.activity.compose.BackHandler
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -20,8 +21,16 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.sonora.music.core.downloadIndex
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -139,6 +148,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.Artist
@@ -176,6 +186,7 @@ fun NowPlayingScreen(
     onLocateInPlaylist: (Playlist, Track) -> Unit,
     onOpenArtist: (Artist) -> Unit = {},
     onBack: () -> Unit,
+    onSwipeDismissed: () -> Unit = onBack,
 ) {
     val state by playback.state.collectAsStateWithLifecycle()
     val offline by downloads.downloads.collectAsStateWithLifecycle()
@@ -184,13 +195,14 @@ fun NowPlayingScreen(
     val now = state.nowPlaying
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val dismissThresholdPx = with(density) { 110.dp.toPx() }
-    val dismissFlingVelocityPx = with(density) { 700.dp.toPx() }
+    val dismissThresholdPx = with(density) { 104.dp.toPx() }
+    val dismissFlingVelocityPx = with(density) { 640.dp.toPx() }
     val minimumVisiblePx = with(density) { 96.dp.toPx() }
     var dismissDragOffset by remember { mutableFloatStateOf(0f) }
+    var dismissExitAlpha by remember { mutableFloatStateOf(1f) }
     var playerHeightPx by remember { mutableFloatStateOf(1f) }
     val dragShape = remember { RoundedCornerShape(28.dp) }
-    val currentOnBack by rememberUpdatedState(onBack)
+    val currentOnSwipeDismissed by rememberUpdatedState(onSwipeDismissed)
     val dismissState = remember {
         object {
             var settleJob: Job? = null
@@ -206,7 +218,22 @@ fun NowPlayingScreen(
         cancelDismissSettle()
         if (dismissDragOffset >= dismissThresholdPx || velocityY >= dismissFlingVelocityPx) {
             dismissState.dismissed = true
-            currentOnBack()
+            val startOffset = dismissDragOffset
+            val targetOffset = maxOf(
+                startOffset + with(density) { 180.dp.toPx() },
+                playerHeightPx * 0.45f,
+            )
+            dismissState.settleJob = scope.launch {
+                animate(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 175, easing = FastOutLinearInEasing),
+                ) { t, _ ->
+                    dismissDragOffset = startOffset + (targetOffset - startOffset) * t
+                    dismissExitAlpha = (1f - t).coerceIn(0f, 1f)
+                }
+                currentOnSwipeDismissed()
+            }
             return
         }
         dismissState.settleJob = scope.launch {
@@ -215,7 +242,7 @@ fun NowPlayingScreen(
                 targetValue = 0f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
+                    stiffness = Spring.StiffnessMedium,
                 ),
             ) { value, _ ->
                 dismissDragOffset = value
@@ -232,6 +259,10 @@ fun NowPlayingScreen(
     var lyricsData by remember(now?.track?.stableKey) { mutableStateOf<SongLyrics?>(null) }
     var lyricsSearched by remember(now?.track?.stableKey) { mutableStateOf(false) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
+    var renderedFeedback by remember { mutableStateOf<String?>(null) }
+    if (!actionFeedback.isNullOrBlank()) {
+        renderedFeedback = actionFeedback
+    }
     var findingInPlaylist by remember { mutableStateOf(false) }
     var resolvingArtist by remember(now?.track?.stableKey) { mutableStateOf(false) }
     var artistChoices by remember(now?.track?.stableKey) { mutableStateOf<List<Artist>>(emptyList()) }
@@ -582,13 +613,33 @@ fun NowPlayingScreen(
                                 modifier = Modifier.size(15.dp).padding(top = 1.dp),
                             )
                             Text(
-                                text = strings.outputDisclaimer,
+                                text = if (routeInfo?.isBluetoothA2dp == true) {
+                                    strings.outputBluetoothDisclaimer
+                                } else {
+                                    strings.outputDisclaimer
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
+            },
+            dismissButton = if (routeInfo?.isBluetoothA2dp == true) {
+                {
+                    TextButton(
+                        onClick = {
+                            try {
+                                context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                            } catch (_: Throwable) {
+                            }
+                        },
+                    ) {
+                        Text(strings.openBluetoothSettings)
+                    }
+                }
+            } else {
+                null
             },
             confirmButton = {
                 TextButton(onClick = { showQualityDialog = false }) { Text(strings.close) }
@@ -631,10 +682,10 @@ fun NowPlayingScreen(
             .graphicsLayer {
                 val dragProgress = (dismissDragOffset / playerHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                 translationY = dismissDragOffset
-                val scale = 1f - 0.04f * dragProgress
+                val scale = 1f - 0.045f * dragProgress
                 scaleX = scale
                 scaleY = scale
-                alpha = 1f - 0.12f * dragProgress
+                alpha = ((1f - 0.16f * dragProgress) * dismissExitAlpha).coerceIn(0f, 1f)
                 clip = dismissDragOffset > 0f
                 shape = dragShape
             },
@@ -651,7 +702,23 @@ fun NowPlayingScreen(
                 containerColor = if (useArtworkBg) Color.Transparent else MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {
+                    val headerDragState = rememberDraggableState { delta ->
+                        if (showLyrics || dismissState.dismissed) return@rememberDraggableState
+                        cancelDismissSettle()
+                        val maxOffset = (playerHeightPx - minimumVisiblePx).coerceAtLeast(1f)
+                        dismissDragOffset = (dismissDragOffset + delta).coerceIn(0f, maxOffset)
+                    }
                     TopAppBar(
+                        modifier = Modifier.draggable(
+                            state = headerDragState,
+                            orientation = Orientation.Vertical,
+                            enabled = !showLyrics && !dismissState.dismissed,
+                            onDragStopped = { velocity ->
+                                if (dismissDragOffset > 0f || velocity >= dismissFlingVelocityPx) {
+                                    triggerDismissSettle(velocity)
+                                }
+                            },
+                        ),
                         colors = if (useArtworkBg) {
                             TopAppBarDefaults.topAppBarColors(
                                 containerColor = Color.Transparent,
@@ -888,9 +955,10 @@ fun NowPlayingScreen(
                 var dragValue by remember(now.track.stableKey) { mutableFloatStateOf(0f) }
                 val sliderValue = if (dragging) dragValue else state.positionMs.toFloat().coerceIn(0f, duration.toFloat().coerceAtLeast(1f))
 
+                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                 AnimatedContent(
                     targetState = showLyrics,
-                    modifier = Modifier.fillMaxSize().padding(padding),
+                    modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
                         if (targetState) {
                             (slideInVertically(
@@ -977,29 +1045,6 @@ fun NowPlayingScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            if (!actionFeedback.isNullOrBlank()) {
-                                item {
-                                    Surface(
-                                        color = if (useArtworkBg) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = RoundedCornerShape(18.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                        ) {
-                                            Text(
-                                                text = actionFeedback.orEmpty(),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (useArtworkBg) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
                             item {
                                 Card(
                                     shape = RoundedCornerShape(36.dp),
@@ -1105,6 +1150,28 @@ fun NowPlayingScreen(
                                             )
                                         }
                                     }
+                                    val heartScale = remember(now.track.stableKey) { Animatable(1f) }
+                                    var prevFavTrackKey by remember { mutableStateOf<String?>(null) }
+                                    var prevFavState by remember { mutableStateOf(isCurrentFavorited) }
+                                    LaunchedEffect(now.track.stableKey, isCurrentFavorited) {
+                                        if (prevFavTrackKey == now.track.stableKey && prevFavState != isCurrentFavorited) {
+                                            heartScale.snapTo(if (isCurrentFavorited) 0.78f else 0.88f)
+                                            heartScale.animateTo(
+                                                targetValue = 1f,
+                                                animationSpec = spring(
+                                                    dampingRatio = if (isCurrentFavorited) 0.42f else Spring.DampingRatioNoBouncy,
+                                                    stiffness = Spring.StiffnessMedium,
+                                                ),
+                                            )
+                                        }
+                                        prevFavTrackKey = now.track.stableKey
+                                        prevFavState = isCurrentFavorited
+                                    }
+                                    val heartTint by animateColorAsState(
+                                        targetValue = if (isCurrentFavorited) FavoriteHeartColor else fgSecondary,
+                                        animationSpec = tween(220),
+                                        label = "nowPlayingHeartTint",
+                                    )
                                     IconButton(
                                         onClick = { toggleFavorite(now.track) },
                                         modifier = Modifier.size(40.dp),
@@ -1112,8 +1179,13 @@ fun NowPlayingScreen(
                                         Icon(
                                             imageVector = if (isCurrentFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                             contentDescription = if (isCurrentFavorited) strings.unfavoriteSong else strings.favoriteSong,
-                                            tint = if (isCurrentFavorited) FavoriteHeartColor else fgSecondary,
-                                            modifier = Modifier.size(24.dp),
+                                            tint = heartTint,
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .graphicsLayer {
+                                                    scaleX = heartScale.value
+                                                    scaleY = heartScale.value
+                                                },
                                         )
                                     }
                                 }
@@ -1246,6 +1318,61 @@ fun NowPlayingScreen(
                             item { Spacer(Modifier.height(12.dp)) }
                         }
                     }
+                }
+
+                // Floating animated feedback pill overlaid at the top so the player layout never jumps.
+                AnimatedVisibility(
+                    visible = !actionFeedback.isNullOrBlank(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 6.dp, start = 20.dp, end = 20.dp)
+                        .zIndex(12f),
+                    enter = slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                        initialOffsetY = { -it - 24 },
+                    ) + fadeIn(tween(180)) + scaleIn(
+                        initialScale = 0.92f,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                    ),
+                    exit = slideOutVertically(
+                        animationSpec = tween(190, easing = FastOutSlowInEasing),
+                        targetOffsetY = { -it / 2 - 12 },
+                    ) + fadeOut(tween(150)) + scaleOut(
+                        targetScale = 0.95f,
+                        animationSpec = tween(160),
+                    ),
+                ) {
+                    val msg = renderedFeedback ?: return@AnimatedVisibility
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = if (useArtworkBg) Color(0xE0181820) else MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = if (useArtworkBg) Color.White else MaterialTheme.colorScheme.inverseOnSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (useArtworkBg) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.12f),
+                        ),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .widthIn(max = 360.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { actionFeedback = null },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
                 }
             }
         }

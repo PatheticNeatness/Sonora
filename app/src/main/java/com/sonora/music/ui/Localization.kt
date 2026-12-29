@@ -2879,6 +2879,30 @@ class SonoraStrings(
             "ko" -> "공간 음향"
             else -> "Spatial Audio"
         }
+
+    val outputBluetoothManagedBySystem: String
+        get() = when (languageCode) {
+            "ru" -> "Управляется Bluetooth (LDAC / LHDC / aptX / AAC)"
+            "fr" -> "Géré par Bluetooth (LDAC / LHDC / aptX / AAC)"
+            "ko" -> "Bluetooth에서 관리 (LDAC / LHDC / aptX / AAC)"
+            else -> "Managed by Bluetooth (LDAC / LHDC / aptX / AAC)"
+        }
+
+    val outputBluetoothDisclaimer: String
+        get() = when (languageCode) {
+            "ru" -> "Android скрывает активный Bluetooth-кодек и разрядность от приложений (показывая заглушку 16-bit / 48 kHz). Реальный кодек (LDAC / LHDC / aptX / AAC) задаётся в настройках Bluetooth; Sonora передаёт в микшер Float 32-bit PCM."
+            "fr" -> "Android masque aux apps le codec et la résolution Bluetooth A2DP actifs (en renvoyant un profil virtuel 16-bit / 48 kHz). Le vrai codec (LDAC / LHDC / aptX / AAC) se règle dans les paramètres Bluetooth ; Sonora envoie du PCM Float 32-bit au mixeur."
+            "ko" -> "Android는 앱에 실제 Bluetooth A2DP 코덱과 비트 심도를 공개하지 않고 가상의 16-bit / 48 kHz 값만 반환합니다. 실제 LDAC / LHDC / aptX / AAC 음질은 Bluetooth 설정에서 관리되며, Sonora는 시스템 믹서에 Float 32-bit PCM을 전송합니다."
+            else -> "Android hides the active Bluetooth A2DP codec and sample rate from apps (exposing only a virtual 16-bit / 48 kHz stub). Actual LDAC / LHDC / aptX / AAC quality is controlled in Bluetooth settings; Sonora sends Float 32-bit PCM to the system mixer."
+        }
+
+    val openBluetoothSettings: String
+        get() = when (languageCode) {
+            "ru" -> "Настройки Bluetooth"
+            "fr" -> "Paramètres Bluetooth"
+            "ko" -> "Bluetooth 설정"
+            else -> "Bluetooth settings"
+        }
 }
 
 val EnglishStrings = SonoraStrings(

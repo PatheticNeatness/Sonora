@@ -525,6 +525,37 @@ class PlaybackCoordinator(
         _state.update { it.copy(error = null, licenseConnectionError = false) }
     }
 
+    /** Stops active playback and clears the current track & queue (closing the miniplayer). */
+    fun stopAndClear() {
+        ++generation
+        activeLoadJob?.cancel()
+        activeLoadJob = null
+        stopProgressiveJob()
+        val c = controller
+        if (c != null) {
+            try {
+                c.stop()
+            } catch (_: Throwable) {
+            }
+            try {
+                c.clearMediaItems()
+            } catch (_: Throwable) {
+            }
+        }
+        loadedFullOnlineKey = null
+        loadedFullOnlineLossless = false
+        loadedOfflineKey = null
+        pendingSeekMs = null
+        pendingSeekRetryUsed = false
+        pendingSeekActive.value = false
+        _state.update { current ->
+            PlaybackUiState(
+                shuffle = current.shuffle,
+                repeatMode = current.repeatMode,
+            )
+        }
+    }
+
     private fun showLicenseConnectionError(track: Track) {
         _state.update {
             it.copy(

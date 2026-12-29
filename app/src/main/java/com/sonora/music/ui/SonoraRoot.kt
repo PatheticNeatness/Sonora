@@ -13,16 +13,20 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -80,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -344,11 +349,13 @@ fun SonoraRoot() {
     var showSettings by remember { mutableStateOf(false) }
     var showLogin by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
+    var skipNextNowPlayingExit by remember { mutableStateOf(false) }
     var nowPlayingPresentation by remember { mutableIntStateOf(0) }
     val focusManager = LocalFocusManager.current
     val openNowPlaying: () -> Unit = {
         if (container.playback.state.value.nowPlaying != null) {
             focusManager.clearFocus()
+            skipNextNowPlayingExit = false
             nowPlayingPresentation++
             showNowPlaying = true
         }
@@ -511,7 +518,10 @@ fun SonoraRoot() {
             }
         }
         BackHandler(enabled = showLogin) { showLogin = false }
-        BackHandler(enabled = nowPlayingOpen && !showLogin) { showNowPlaying = false }
+        BackHandler(enabled = nowPlayingOpen && !showLogin) {
+            skipNextNowPlayingExit = false
+            showNowPlaying = false
+        }
         BackHandler(enabled = showSettings && !nowPlayingOpen && !showLogin) { showSettings = false }
         BackHandler(enabled = route != Route.Tabs && !showSettings && !nowPlayingOpen && !showLogin) { route = Route.Tabs }
 
@@ -781,11 +791,29 @@ fun SonoraRoot() {
                 }
             }
 
+            val playerEnterEasing = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f) }
+            val playerExitEasing = remember { CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f) }
             AnimatedVisibility(
                 visible = nowPlayingOpen,
                 modifier = Modifier.fillMaxSize(),
-                enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn(),
-                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(),
+                enter = slideInVertically(tween(320, easing = playerEnterEasing)) { (it * 0.18f).toInt() } +
+                    scaleIn(
+                        initialScale = 0.94f,
+                        animationSpec = tween(320, easing = playerEnterEasing),
+                        transformOrigin = TransformOrigin(0.5f, 0.92f),
+                    ) +
+                    fadeIn(tween(220, easing = FastOutSlowInEasing)),
+                exit = if (skipNextNowPlayingExit) {
+                    ExitTransition.None
+                } else {
+                    slideOutVertically(tween(240, easing = playerExitEasing)) { (it * 0.20f).toInt() } +
+                        scaleOut(
+                            targetScale = 0.93f,
+                            animationSpec = tween(240, easing = playerExitEasing),
+                            transformOrigin = TransformOrigin(0.5f, 0.92f),
+                        ) +
+                        fadeOut(tween(190, easing = FastOutSlowInEasing))
+                },
             ) {
                 // Once Now Playing starts its exit transition, stop swallowing touches and
                 // hide its semantics so a rapid minimize never traps input behind the layer.
@@ -802,6 +830,7 @@ fun SonoraRoot() {
                         progressBarStyle = settings.nowPlayingProgressBarStyle,
                         onRequireSignIn = { showLogin = true },
                         onLocateInOrigin = { origin, track ->
+                            skipNextNowPlayingExit = false
                             showNowPlaying = false
                             when (origin) {
                                 is PlaybackOrigin.PlaylistOrigin -> {
@@ -827,14 +856,23 @@ fun SonoraRoot() {
                             }
                         },
                         onLocateInPlaylist = { playlist, track ->
+                            skipNextNowPlayingExit = false
                             showNowPlaying = false
                             route = Route.PlaylistRoute(playlist, focusTrackKey = track.stableKey)
                         },
                         onOpenArtist = { artist ->
+                            skipNextNowPlayingExit = false
                             showNowPlaying = false
                             route = Route.ArtistRoute(artist.id, artist.name)
                         },
-                        onBack = { showNowPlaying = false },
+                        onSwipeDismissed = {
+                            skipNextNowPlayingExit = true
+                            showNowPlaying = false
+                        },
+                        onBack = {
+                            skipNextNowPlayingExit = false
+                            showNowPlaying = false
+                        },
                     )
                     }
                 }
@@ -980,16 +1018,23 @@ private fun FloatingBottomChrome(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val chromeEnterEasing = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f) }
+    val chromeExitEasing = remember { CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f) }
     AnimatedVisibility(
         visible = chromeVisible.value && !hiddenByOverlay,
         modifier = modifier,
-        enter = slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
-            fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-        exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
-            fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+        enter = slideInVertically(tween(240, easing = chromeEnterEasing)) { it } +
+            fadeIn(tween(190, easing = FastOutSlowInEasing)),
+        exit = slideOutVertically(tween(170, easing = chromeExitEasing)) { it } +
+            fadeOut(tween(130, easing = FastOutSlowInEasing)),
     ) {
         val playbackState by playback.state.collectAsStateWithLifecycle()
-        val nowTrack = playbackState.nowPlaying?.track
+        var renderedPlaybackState by remember { mutableStateOf(playbackState) }
+        if (playbackState.nowPlaying != null) {
+            renderedPlaybackState = playbackState
+        }
+        val miniPlayerVisible = playbackState.nowPlaying != null
+        val nowTrack = renderedPlaybackState.nowPlaying?.track
         val isArtworkMode = chromeBarTintMode == ChromeBarTintMode.ARTWORK
         Column(
             modifier = Modifier
@@ -1004,25 +1049,33 @@ private fun FloatingBottomChrome(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            MiniPlayerBar(
-                state = playbackState,
-                onOpen = onOpenNowPlaying,
-                onTogglePlay = { playback.togglePlayPause() },
-                onNext = { playback.next() },
-                onPrevious = { playback.previous() },
-                onToggleShuffle = { playback.toggleShuffle() },
-                onCycleRepeat = { playback.cycleRepeat() },
-                buttons = miniPlayerButtons,
-                isFavorited = nowTrack != null && nowTrack.stableKey in favoriteKeys,
-                onToggleFavorite = nowTrack?.let { track -> { onToggleFavorite(track) } },
-                tintMode = chromeBarTintMode,
-                artworkBackground = isArtworkMode,
-                artworkIntensityPercent = miniPlayerArtworkIntensityPercent,
-                animateArtworkBackground = miniPlayerAnimateBackground,
-                barEffect = chromeBarEffect,
-                outlineEnabled = miniPlayerOutlineEnabled,
-                outlineIntensityPercent = chromeOutlineIntensityPercent,
-            )
+            AnimatedVisibility(
+                visible = miniPlayerVisible,
+                enter = expandVertically(tween(220, easing = chromeEnterEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(190, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+            ) {
+                MiniPlayerBar(
+                    state = renderedPlaybackState,
+                    onOpen = onOpenNowPlaying,
+                    onTogglePlay = { playback.togglePlayPause() },
+                    onNext = { playback.next() },
+                    onPrevious = { playback.previous() },
+                    onToggleShuffle = { playback.toggleShuffle() },
+                    onCycleRepeat = { playback.cycleRepeat() },
+                    buttons = miniPlayerButtons,
+                    isFavorited = nowTrack != null && nowTrack.stableKey in favoriteKeys,
+                    onToggleFavorite = nowTrack?.let { track -> { onToggleFavorite(track) } },
+                    tintMode = chromeBarTintMode,
+                    artworkBackground = isArtworkMode,
+                    artworkIntensityPercent = miniPlayerArtworkIntensityPercent,
+                    animateArtworkBackground = miniPlayerAnimateBackground,
+                    barEffect = chromeBarEffect,
+                    outlineEnabled = miniPlayerOutlineEnabled,
+                    outlineIntensityPercent = chromeOutlineIntensityPercent,
+                    active = miniPlayerVisible,
+                    onDismiss = { playback.stopAndClear() },
+                )
+            }
             SonoraPillNav(
                 tabs = tabs,
                 selectedIndex = selectedTab,

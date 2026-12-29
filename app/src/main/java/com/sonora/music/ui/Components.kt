@@ -1,19 +1,26 @@
 package com.sonora.music.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -32,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowCircleDown
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -80,6 +88,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -93,6 +102,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -100,7 +110,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -1135,10 +1147,14 @@ fun MiniPlayerBar(
     barEffect: ChromeBarEffect = ChromeBarEffect.FLUID,
     outlineEnabled: Boolean = false,
     outlineIntensityPercent: Int = 40,
+    active: Boolean = true,
+    onDismiss: (() -> Unit)? = null,
 ) {
     val now: NowPlaying = state.nowPlaying ?: return
     val view = LocalView.current
     val strings = LocalStrings.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val baseChromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
         container = scheme.surfaceContainerHigh,
@@ -1168,19 +1184,118 @@ fun MiniPlayerBar(
     val secondaryColor by animateColorAsState(effectiveColors.secondaryContent, tween(280), label = "miniSecondaryColor")
     val progressColor = if (useArtworkTint) contentColor.copy(alpha = 0.88f) else scheme.primary
 
-    Surface(
+    var barWidthPx by remember { mutableFloatStateOf(1f) }
+    val swipeOffsetX = remember { Animatable(0f) }
+    var dismissed by remember { mutableStateOf(false) }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val maxRightOvershootPx = with(density) { 22.dp.toPx() }
+    val minDismissThresholdPx = with(density) { 96.dp.toPx() }
+    val flingDismissVelocityPx = with(density) { 580.dp.toPx() }
+
+    LaunchedEffect(now.track.stableKey, active) {
+        if (active) {
+            dismissed = false
+            if (swipeOffsetX.value != 0f) swipeOffsetX.snapTo(0f)
+        }
+    }
+
+    val swipeProgress = (-swipeOffsetX.value / barWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val dragState = rememberDraggableState { delta ->
+        if (dismissed || currentOnDismiss == null) return@rememberDraggableState
+        scope.launch {
+            val cur = swipeOffsetX.value
+            val next = if (cur + delta <= 0f) {
+                (cur + delta).coerceAtLeast(-barWidthPx)
+            } else {
+                (cur + delta * 0.14f).coerceAtMost(maxRightOvershootPx)
+            }
+            swipeOffsetX.snapTo(next)
+        }
+    }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .clickable(onClick = onOpen),
-        color = if (useArtworkTint) Color.Transparent else effectiveColors.container,
-        contentColor = contentColor,
-        border = outlineSpec?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) },
-        shape = RoundedCornerShape(24.dp),
-        tonalElevation = if (useArtworkTint) 0.dp else 3.dp,
-        shadowElevation = if (isTranslucent) 0.dp else 2.dp,
+            .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1).toFloat() },
+        contentAlignment = Alignment.Center,
     ) {
+        if (swipeOffsetX.value < -6f && onDismiss != null) {
+            val hintProgress = ((-swipeOffsetX.value) / minDismissThresholdPx).coerceIn(0f, 1f)
+            Surface(
+                shape = CircleShape,
+                color = scheme.errorContainer.copy(alpha = 0.90f * hintProgress),
+                contentColor = scheme.onErrorContainer,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 26.dp)
+                    .size(36.dp)
+                    .graphicsLayer {
+                        val s = 0.72f + 0.28f * hintProgress
+                        scaleX = s
+                        scaleY = s
+                        alpha = hintProgress
+                    },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = strings.close,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .graphicsLayer {
+                    translationX = swipeOffsetX.value
+                    alpha = (1f - 0.65f * swipeProgress).coerceIn(0f, 1f)
+                    val s = 1f - 0.025f * swipeProgress
+                    scaleX = s
+                    scaleY = s
+                }
+                .draggable(
+                    state = dragState,
+                    orientation = Orientation.Horizontal,
+                    enabled = onDismiss != null && !dismissed,
+                    onDragStopped = { velocity ->
+                        if (dismissed || currentOnDismiss == null) return@draggable
+                        val threshold = minOf(barWidthPx * 0.28f, minDismissThresholdPx)
+                        val shouldDismiss = -swipeOffsetX.value >= threshold ||
+                            (swipeOffsetX.value < -12f && velocity <= -flingDismissVelocityPx)
+                        scope.launch {
+                            if (shouldDismiss) {
+                                dismissed = true
+                                view.performSoftHaptic()
+                                swipeOffsetX.animateTo(
+                                    targetValue = -barWidthPx,
+                                    animationSpec = tween(175, easing = FastOutLinearInEasing),
+                                )
+                                currentOnDismiss?.invoke()
+                            } else {
+                                swipeOffsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                )
+                            }
+                        }
+                    },
+                )
+                .clip(RoundedCornerShape(24.dp))
+                .clickable(enabled = !dismissed && kotlin.math.abs(swipeOffsetX.value) < 6f, onClick = onOpen),
+            color = if (useArtworkTint) Color.Transparent else effectiveColors.container,
+            contentColor = contentColor,
+            border = outlineSpec?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) },
+            shape = RoundedCornerShape(24.dp),
+            tonalElevation = if (useArtworkTint) 0.dp else 3.dp,
+            shadowElevation = if (isTranslucent) 0.dp else 2.dp,
+        ) {
         Box {
             if (useArtworkTint) {
                 MiniPlayerArtworkBackground(
@@ -1361,6 +1476,7 @@ fun MiniPlayerBar(
                     )
                 }
             }
+        }
         }
     }
 }

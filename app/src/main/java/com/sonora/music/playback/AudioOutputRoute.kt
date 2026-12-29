@@ -17,7 +17,25 @@ internal data class ActiveOutputRouteInfo(
     val supportedCodecsSummary: String? = null,
     val hardwareCapabilitiesSummary: String? = null,
     val isBitPerfect: Boolean = false,
+    val isBluetoothA2dp: Boolean = false,
 )
+
+/**
+ * Android's `AudioDeviceInfo` for Bluetooth A2DP reports a virtual 16-bit / 48 kHz HAL stub
+ * regardless of the real system-negotiated A2DP codec (LDAC 24-bit/96 kHz, LHDC, aptX, AAC).
+ * Detecting this placeholder avoids showing misleading "PCM 16-bit · 48 kHz" claims to the user.
+ */
+internal fun isBluetoothA2dpPlaceholder(
+    encodings: IntArray,
+    sampleRates: IntArray,
+): Boolean {
+    val nonZeroEncodings = encodings.filter { it != AudioFormat.ENCODING_INVALID }
+    val onlyBasicPcm16 = nonZeroEncodings.isEmpty() ||
+        nonZeroEncodings.all { it == AudioFormat.ENCODING_PCM_16BIT }
+    val positiveRates = sampleRates.filter { it > 0 }
+    val onlyStubRate = positiveRates.isEmpty() || positiveRates.all { it <= 48_000 }
+    return onlyBasicPcm16 && onlyStubRate
+}
 
 internal data class MixerCandidate(
     val encoding: Int,
@@ -418,11 +436,15 @@ internal fun detectActiveAudioOutputRoute(
     val rateArr = allRates.toIntArray()
     val channelArr = allChannelCounts.toIntArray()
 
+    val isA2dpStub = isBluetoothA2dp && activeMixerSummary == null &&
+        isBluetoothA2dpPlaceholder(encodingArr, rateArr)
+
     val profileSummary = activeMixerSummary ?: formatOutputRouteCapabilities(encodingArr, rateArr)
-    val routeFormatSummary = if (isBluetooth && !profileSummary.isNullOrBlank()) {
-        "$profileSummary (${strings.outputBluetoothHalSuffix})"
-    } else {
-        profileSummary
+    val routeFormatSummary = when {
+        isA2dpStub -> strings.outputBluetoothManagedBySystem
+        isBluetooth && !profileSummary.isNullOrBlank() ->
+            "$profileSummary (${strings.outputBluetoothHalSuffix})"
+        else -> profileSummary
     }
 
     val spatialAudioActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
@@ -432,14 +454,18 @@ internal fun detectActiveAudioOutputRoute(
         }.getOrDefault(false)
     } else false
 
-    val supportedCodecsSummary = formatSupportedHardwareCodecs(
-        encodings = encodingArr,
-        isBluetoothA2dp = isBluetoothA2dp,
-        isBleAudio = isBleAudio,
-        bluetoothA2dpNote = strings.outputBluetoothCodecsSystemNote,
-    )
+    val supportedCodecsSummary = if (isA2dpStub) {
+        null
+    } else {
+        formatSupportedHardwareCodecs(
+            encodings = encodingArr,
+            isBluetoothA2dp = isBluetoothA2dp,
+            isBleAudio = isBleAudio,
+            bluetoothA2dpNote = strings.outputBluetoothCodecsSystemNote,
+        )
+    }
     val hardwareCapabilitiesSummary = formatHardwareCapabilitiesSummary(
-        sampleRates = rateArr,
+        sampleRates = if (isA2dpStub) intArrayOf() else rateArr,
         channelCounts = channelArr,
         strings = strings,
         bitPerfectCapable = bitPerfectCapable && !isBitPerfect,
@@ -452,6 +478,7 @@ internal fun detectActiveAudioOutputRoute(
         supportedCodecsSummary = supportedCodecsSummary,
         hardwareCapabilitiesSummary = hardwareCapabilitiesSummary,
         isBitPerfect = isBitPerfect,
+        isBluetoothA2dp = isBluetoothA2dp,
     )
 }
 

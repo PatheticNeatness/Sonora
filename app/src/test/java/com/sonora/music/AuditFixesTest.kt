@@ -52,6 +52,7 @@ import com.sonora.music.playback.MixerCandidate
 import com.sonora.music.playback.PlaybackUiState
 import com.sonora.music.playback.formatHardwareCapabilitiesSummary
 import com.sonora.music.playback.formatSupportedHardwareCodecs
+import com.sonora.music.playback.isBluetoothA2dpPlaceholder
 import com.sonora.music.playback.selectPreferredMixerCandidate
 import com.sonora.music.ui.AppNoticeBus
 import com.sonora.music.ui.ArtworkColorPalette
@@ -1044,10 +1045,42 @@ class AuditFixesTest {
         )
         assertEquals("44.1 kHz – 192 kHz · Stereo · Bit-Perfect", hwCaps)
 
+        // Android Bluetooth A2DP virtual 16-bit / 48 kHz placeholder detection
+        assertTrue(
+            isBluetoothA2dpPlaceholder(
+                intArrayOf(android.media.AudioFormat.ENCODING_PCM_16BIT),
+                intArrayOf(48_000),
+            ),
+        )
+        assertTrue(isBluetoothA2dpPlaceholder(intArrayOf(), intArrayOf()))
+        assertFalse(
+            isBluetoothA2dpPlaceholder(
+                intArrayOf(android.media.AudioFormat.ENCODING_PCM_16BIT, android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED),
+                intArrayOf(48_000),
+            ),
+        )
+        assertFalse(
+            isBluetoothA2dpPlaceholder(
+                intArrayOf(android.media.AudioFormat.ENCODING_PCM_16BIT),
+                intArrayOf(48_000, 96_000),
+            ),
+        )
+        assertEquals(
+            "Stereo",
+            formatHardwareCapabilitiesSummary(
+                sampleRates = intArrayOf(),
+                channelCounts = intArrayOf(2),
+                strings = EnglishStrings,
+            ),
+        )
+
         val allStrings = listOf(EnglishStrings, RussianStrings, FrenchStrings, KoreanStrings)
         for (s in allStrings) {
             assertTrue(s.outputBluetoothHalSuffix.isNotBlank())
             assertTrue(s.outputBluetoothCodecsSystemNote.isNotBlank())
+            assertTrue(s.outputBluetoothManagedBySystem.isNotBlank())
+            assertTrue(s.outputBluetoothDisclaimer.isNotBlank())
+            assertTrue(s.openBluetoothSettings.isNotBlank())
             assertTrue(s.qualitySupportedCodecsLabel.isNotBlank())
             assertTrue(s.qualityHardwareCapsLabel.isNotBlank())
             assertTrue(s.outputDeviceUsbHeadset.isNotBlank())
