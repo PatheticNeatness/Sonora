@@ -1,0 +1,23 @@
+name: Attach verified Sonora v1.13.0 APK
+on:
+  push:
+    branches: [release-upload-v1.13.0]
+    paths: [Sonora-v1.13.0-release.apk]
+permissions:
+  contents: write
+jobs:
+  upload:
+    if: github.repository == 'PatheticNeatness/Sonora'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the signed package and upload to the existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Sonora-v1.13.0-release.apk
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/$apk?ref=$GITHUB_SHA" > "$apk"
+          echo "f9e123c34972c7257a2c012e35e519dd150f52b9f38eebb1c13bbc41f138cc4d  $apk" | sha256sum --check
+          gh api "repos/$GITHUB_REPOSITORY/releases/502472648" | jq -e '.draft and .tag_name == "v1.13.0" and .target_commitish == "ec1e2bdc3a047427f401e2bda2e8e94062e158d6"'
+          gh release upload v1.13.0 "$apk" --repo "$GITHUB_REPOSITORY"
