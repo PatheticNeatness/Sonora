@@ -18,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -26,6 +29,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -120,6 +124,11 @@ class MusicRepository(
     private val playlistTrackCountMemo = mutableMapOf<String, PlaylistTrackCountMemoEntry>()
     private val cacheLock = Any()
     private val playlistRemovalLock = Mutex()
+    private val favoritesRefreshLock = Mutex()
+    private val _favoriteTrackKeys = MutableStateFlow<Set<String>>(emptySet())
+    val favoriteTrackKeys: StateFlow<Set<String>> = _favoriteTrackKeys.asStateFlow()
+    private var favoritesSessionHash: Int? = null
+    private val checkedFavoriteKeys = mutableSetOf<String>()
     private val creditsJson = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
     private val creditsDiskCache = diskCache?.subCache("credits", maxFiles = 200)
 
@@ -396,6 +405,9 @@ class MusicRepository(
             releaseCache.clear()
             playlistArtworkMemo.clear()
             playlistTrackCountMemo.clear()
+            favoritesSessionHash = null
+            checkedFavoriteKeys.clear()
+            ensureFavoritesLoadedLocked(sessionHash())
         }
     }
 
@@ -803,6 +815,118 @@ class MusicRepository(
         diskCache?.deleteByPrefix("library_")
     }
 
+    private fun ensureFavoritesLoadedLocked(hash: Int) {
+        if (favoritesSessionHash == hash) return
+        favoritesSessionHash = hash
+        checkedFavoriteKeys.clear()
+        if (hash == 0) {
+            _favoriteTrackKeys.value = emptySet()
+            return
+        }
+        val persisted = diskCache?.read("favorites_v1_$hash", SetSerializer(String.serializer()))?.value.orEmpty()
+        _favoriteTrackKeys.value = persisted
+    }
+
+    /**
+     * Fetches Apple Music favorite/loved status for [tracks] in batches and updates [favoriteTrackKeys].
+     * Already-checked keys in the current session are skipped unless [force] is true.
+     */
+    suspend fun refreshSongFavorites(tracks: List<Track>, force: Boolean = false) = withContext(Dispatchers.IO) {
+        val hash = sessionHash()
+        if (hash == 0) {
+            synchronized(cacheLock) { ensureFavoritesLoadedLocked(0) }
+            return@withContext
+        }
+        if (tracks.isEmpty()) {
+            synchronized(cacheLock) { ensureFavoritesLoadedLocked(hash) }
+            return@withContext
+        }
+        favoritesRefreshLock.withLock {
+            val toQuery = synchronized(cacheLock) {
+                ensureFavoritesLoadedLocked(hash)
+                tracks.distinctBy { it.stableKey }.filter { track ->
+                    track.stableKey.isNotBlank() && (force || track.stableKey !in checkedFavoriteKeys)
+                }
+            }
+            if (toQuery.isEmpty()) return@withLock
+
+            val catalogIds = toQuery.mapNotNull { it.playableCatalogId }.distinct()
+            val libraryOnlyIds = toQuery.filter { it.playableCatalogId == null }
+                .mapNotNull { it.libraryId }
+                .distinct()
+
+            val catalogRatings = if (catalogIds.isNotEmpty()) {
+                runCatching { api.songRatings(catalogIds, library = false) }.getOrNull()
+            } else emptyMap()
+            val libraryRatings = if (libraryOnlyIds.isNotEmpty()) {
+                runCatching { api.songRatings(libraryOnlyIds, library = true) }.getOrNull()
+            } else emptyMap()
+
+            if (catalogRatings == null && libraryRatings == null) return@withLock
+
+            val updated = synchronized(cacheLock) {
+                if (sessionHash() != hash) return@synchronized null
+                val next = _favoriteTrackKeys.value.toMutableSet()
+                for (track in toQuery) {
+                    val catId = track.playableCatalogId
+                    val libId = track.libraryId
+                    val rating = when {
+                        catId != null && catalogRatings != null -> catalogRatings[catId]
+                        catId == null && libId != null && libraryRatings != null -> libraryRatings[libId]
+                        else -> continue
+                    }
+                    checkedFavoriteKeys += track.stableKey
+                    if (rating == 1) next += track.stableKey else next -= track.stableKey
+                }
+                val finalSet = next.toSet()
+                val changed = finalSet != _favoriteTrackKeys.value
+                _favoriteTrackKeys.value = finalSet
+                if (changed) finalSet else null
+            }
+            if (updated != null) {
+                diskCache?.write("favorites_v1_$hash", updated, SetSerializer(String.serializer()))
+            }
+        }
+    }
+
+    /**
+     * Marks or unmarks [track] as Favorite (Loved) on Apple Music, optimistically updating
+     * [favoriteTrackKeys] and rolling back if the request fails.
+     */
+    suspend fun setSongFavorite(track: Track, favorited: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val hash = sessionHash()
+        check(hash != 0) { "Sign in with your Apple ID to favorite songs." }
+        val key = track.stableKey
+        val previous = synchronized(cacheLock) {
+            ensureFavoritesLoadedLocked(hash)
+            val prev = _favoriteTrackKeys.value
+            _favoriteTrackKeys.value = if (favorited) prev + key else prev - key
+            prev
+        }
+        try {
+            api.setSongFavorite(track, favorited)
+            val persisted = synchronized(cacheLock) {
+                if (sessionHash() != hash) return@synchronized null
+                checkedFavoriteKeys += key
+                val next = if (favorited) _favoriteTrackKeys.value + key else _favoriteTrackKeys.value - key
+                _favoriteTrackKeys.value = next
+                // Let library & Favorite Songs playlist refresh cleanly on next view.
+                libraryCache.clear()
+                releaseCache.keys.filter { it.contains(":playlist:true:") }.toList().forEach { releaseCache.remove(it) }
+                next
+            }
+            if (persisted != null) {
+                diskCache?.write("favorites_v1_$hash", persisted, SetSerializer(String.serializer()))
+            }
+            favorited
+        } catch (error: Throwable) {
+            synchronized(cacheLock) {
+                if (sessionHash() == hash) _favoriteTrackKeys.value = previous
+            }
+            throw error
+        }
+    }
+
     suspend fun removeSongFromLibrary(track: Track): Unit = withContext(Dispatchers.IO) {
         api.removeSongFromLibrary(track)
         synchronized(cacheLock) {
@@ -920,6 +1044,28 @@ class MusicRepository(
         }
         diskCache?.deleteByPrefix("library_")
         diskCache?.deleteByPrefix("home_")
+    }
+
+    /** Clears in-memory caches and reloads disk-backed memos after restoring a backup archive. */
+    fun reloadMemoryCachesFromDisk() {
+        synchronized(cacheLock) {
+            homeCache.clear()
+            chartsCache.clear()
+            libraryCache.clear()
+            releaseCache.clear()
+            creditsCache.clear()
+            playlistArtworkMemo.clear()
+            playlistTrackCountMemo.clear()
+            favoritesSessionHash = null
+            checkedFavoriteKeys.clear()
+            ensureFavoritesLoadedLocked(sessionHash())
+        }
+        diskCache?.read(ARTWORK_MEMO_KEY, MapSerializer(String.serializer(), String.serializer()))
+            ?.value
+            ?.let { saved -> synchronized(cacheLock) { playlistArtworkMemo.putAll(saved) } }
+        diskCache?.read(TRACK_COUNT_MEMO_KEY, MapSerializer(String.serializer(), PlaylistTrackCountMemoEntry.serializer()))
+            ?.value
+            ?.let { saved -> synchronized(cacheLock) { playlistTrackCountMemo.putAll(saved) } }
     }
 
     /** Prefer a cached hit, but only report absence after checking the current library. */

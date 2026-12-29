@@ -217,6 +217,8 @@ fun SearchScreen(
                     downloads = downloads,
                     offline = offline,
                     active = active,
+                    signedIn = signedIn,
+                    onSignIn = onSignIn,
                     onOpenPlaylist = { focusManager.clearFocus(); onOpenPlaylist(it) },
                     onOpenAlbum = { focusManager.clearFocus(); onOpenAlbum(it) },
                     onOpenArtist = { focusManager.clearFocus(); onOpenArtist(it) },
@@ -246,6 +248,8 @@ private fun SearchResults(
     downloads: DownloadRepository,
     offline: List<com.sonora.music.core.OfflineTrack>,
     active: Map<String, com.sonora.music.download.DownloadProgress>,
+    signedIn: Boolean,
+    onSignIn: () -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
     onOpenArtist: (Artist) -> Unit,
@@ -254,10 +258,19 @@ private fun SearchResults(
 ) {
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val strings = LocalStrings.current
+    val scope = rememberCoroutineScope()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
+    val favoriteKeys by repo.favoriteTrackKeys.collectAsStateWithLifecycle()
+    val toggleFavorite = rememberFavoriteToggle(repo, signedIn, onSignIn)
+
+    LaunchedEffect(data.songs, signedIn) {
+        if (signedIn && data.songs.isNotEmpty()) {
+            repo.refreshSongFavorites(data.songs.take(15))
+        }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 8.dp, bottom = bottomOverlayPadding + 16.dp),
@@ -283,6 +296,9 @@ private fun SearchResults(
                     onRemoveDownload = { downloads.remove(track) },
                     onArtworkLookup = { onArtworkLookup(track) },
                     onFixLicense = { onFixLicense(track) },
+                    isFavorited = track.stableKey in favoriteKeys,
+                    onToggleFavorite = { toggleFavorite(track) },
+                    onMenuOpened = { if (signedIn) scope.launch { repo.refreshSongFavorites(listOf(track)) } },
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }

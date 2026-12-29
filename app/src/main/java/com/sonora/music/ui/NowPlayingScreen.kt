@@ -63,6 +63,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Explicit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
@@ -222,6 +224,20 @@ fun NowPlayingScreen(
     var lyricsSearched by remember(now?.track?.stableKey) { mutableStateOf(false) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
     var findingInPlaylist by remember { mutableStateOf(false) }
+    val favoriteKeys by repo.favoriteTrackKeys.collectAsStateWithLifecycle()
+    val isCurrentFavorited = now != null && now.track.stableKey in favoriteKeys
+    val toggleFavorite = rememberFavoriteToggle(
+        repo = repo,
+        signedIn = signedIn,
+        onSignIn = onRequireSignIn,
+        onFeedback = { actionFeedback = it },
+    )
+
+    LaunchedEffect(now?.track?.stableKey, signedIn) {
+        if (signedIn && now != null) {
+            repo.refreshSongFavorites(listOf(now.track))
+        }
+    }
 
     BackHandler(enabled = showLyrics) { showLyrics = false }
 
@@ -578,6 +594,13 @@ fun NowPlayingScreen(
                                                 }
                                             },
                                         )
+                                        FavoriteMenuItem(
+                                            isFavorited = isCurrentFavorited,
+                                            onClick = {
+                                                showMenu = false
+                                                toggleFavorite(now.track)
+                                            },
+                                        )
                                         DropdownMenuItem(
                                             text = { Text(strings.addToLibrary) },
                                             leadingIcon = { Icon(Icons.Rounded.LibraryAdd, contentDescription = null) },
@@ -882,24 +905,41 @@ fun NowPlayingScreen(
                             item {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text(
-                                        text = now.track.title,
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = fgPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    if (now.track.isExplicit) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text(
+                                            text = now.track.title,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = fgPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (now.track.isExplicit) {
+                                            Icon(
+                                                Icons.Rounded.Explicit,
+                                                contentDescription = "Explicit",
+                                                tint = fgSecondary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { toggleFavorite(now.track) },
+                                        modifier = Modifier.size(40.dp),
+                                    ) {
                                         Icon(
-                                            Icons.Rounded.Explicit,
-                                            contentDescription = "Explicit",
-                                            tint = fgSecondary,
-                                            modifier = Modifier.size(20.dp),
+                                            imageVector = if (isCurrentFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            contentDescription = if (isCurrentFavorited) strings.unfavoriteSong else strings.favoriteSong,
+                                            tint = if (isCurrentFavorited) FavoriteHeartColor else fgSecondary,
+                                            modifier = Modifier.size(24.dp),
                                         )
                                     }
                                 }

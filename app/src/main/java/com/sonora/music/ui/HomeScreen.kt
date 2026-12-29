@@ -1,6 +1,12 @@
 package com.sonora.music.ui
 
 import com.sonora.music.core.downloadIndex
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,22 +15,27 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -34,6 +45,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,17 +54,21 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,8 +83,11 @@ import com.sonora.music.data.HomeData
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(
     repo: MusicRepository,
@@ -101,7 +120,17 @@ fun HomeScreen(
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
     val signedIn = session != null
+    val scope = rememberCoroutineScope()
+    val favoriteKeys by repo.favoriteTrackKeys.collectAsStateWithLifecycle()
+    val toggleFavorite = rememberFavoriteToggle(repo, signedIn, onSignIn)
     val hasPersonalizedHome = signedIn && !data?.shelves.isNullOrEmpty()
+
+    LaunchedEffect(data, signedIn) {
+        val home = data ?: return@LaunchedEffect
+        if (!signedIn) return@LaunchedEffect
+        val visibleTracks = home.topSongs.take(10) + home.recentlyPlayed.take(10)
+        if (visibleTracks.isNotEmpty()) repo.refreshSongFavorites(visibleTracks)
+    }
 
     LaunchedEffect(refreshTick, session?.mediaUserToken, storefront) {
         val force = refreshTick > 0
@@ -130,11 +159,53 @@ fun HomeScreen(
     }
 
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
+    val listTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
+    val listState = rememberLazyListState()
+    val topBarVisible = remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        topBarVisible.value = true
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling) {
+                    if (listState.canScrollBackward && topBarVisible.value && !showMenu) {
+                        topBarVisible.value = false
+                    }
+                } else if (!topBarVisible.value) {
+                    delay(180L)
+                    if (!listState.isScrollInProgress) {
+                        topBarVisible.value = true
+                    }
+                }
+            }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
+            AnimatedVisibility(
+                visible = topBarVisible.value,
+                enter = slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to MaterialTheme.colorScheme.background,
+                            0.72f to MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            ) {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent,
+                ),
                 title = {
                     Column {
                         Text("Sonora", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -280,14 +351,16 @@ fun HomeScreen(
                     }
                 },
             )
+            }
+            }
         },
     ) { padding ->
         val home = data
         when {
-            loading && home == null -> Box(Modifier.fillMaxSize().padding(padding)) {
+            loading && home == null -> Box(Modifier.fillMaxSize()) {
                 AppLoading(label = strings.loadingHome, modifier = Modifier.align(Alignment.Center))
             }
-            error != null && home == null -> Box(Modifier.fillMaxSize().padding(padding)) {
+            error != null && home == null -> Box(Modifier.fillMaxSize()) {
                 ErrorState(
                     message = error.orEmpty(),
                     onRetry = { refreshTick++ },
@@ -295,14 +368,18 @@ fun HomeScreen(
                 )
             }
             home == null -> Unit
-            else -> PullToRefreshBox(
+            else -> HapticPullToRefreshBox(
                 isRefreshing = syncing,
                 onRefresh = { if (!syncing) refreshTick++ },
-                modifier = Modifier.fillMaxSize().padding(padding),
+                modifier = Modifier.fillMaxSize(),
             ) {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = bottomOverlayPadding + 16.dp),
+                    contentPadding = PaddingValues(
+                        top = maxOf(listTopPadding, padding.calculateTopPadding()) + 4.dp,
+                        bottom = bottomOverlayPadding + padding.calculateBottomPadding() + 16.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (!signedIn) {
@@ -355,6 +432,8 @@ fun HomeScreen(
                                 track = offlineDisplayTrack(topSongs.first(), offlineByKey),
                                 downloadState = computeDownloadState(topSongs.first(), offlineByKey, active),
                                 downloadProgress = computeDownloadProgress(topSongs.first(), active),
+                                isFavorited = topSongs.first().stableKey in favoriteKeys,
+                                onToggleFavorite = { toggleFavorite(topSongs.first()) },
                                 onPlay = { playback.playQueue(topSongs, 0) },
                                 onDownload = { handleTrackDownload(topSongs.first(), downloads, offline, active) },
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -386,6 +465,9 @@ fun HomeScreen(
                                 onRemoveDownload = { downloads.remove(track) },
                                 onArtworkLookup = { artworkLookupTrack = track },
                                 onFixLicense = { checkLicenses { listOf(track) } },
+                                isFavorited = track.stableKey in favoriteKeys,
+                                onToggleFavorite = { toggleFavorite(track) },
+                                onMenuOpened = { if (signedIn) scope.launch { repo.refreshSongFavorites(listOf(track)) } },
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
                         }
@@ -440,6 +522,9 @@ fun HomeScreen(
                                 onRemoveDownload = { downloads.remove(track) },
                                 onArtworkLookup = { artworkLookupTrack = track },
                                 onFixLicense = { checkLicenses { listOf(track) } },
+                                isFavorited = track.stableKey in favoriteKeys,
+                                onToggleFavorite = { toggleFavorite(track) },
+                                onMenuOpened = { if (signedIn) scope.launch { repo.refreshSongFavorites(listOf(track)) } },
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
                         }
@@ -490,6 +575,8 @@ fun HeroSongCard(
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
     downloadProgress: Float? = null,
+    isFavorited: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     Card(
@@ -536,6 +623,15 @@ fun HeroSongCard(
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(strings.playFullChart)
+                }
+                if (onToggleFavorite != null) {
+                    IconButton(onClick = onToggleFavorite) {
+                        Icon(
+                            imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = if (isFavorited) strings.unfavoriteSong else strings.favoriteSong,
+                            tint = if (isFavorited) FavoriteHeartColor else MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
                 }
                 TrackDownloadButton(state = downloadState, onClick = onDownload, progress = downloadProgress)
             }

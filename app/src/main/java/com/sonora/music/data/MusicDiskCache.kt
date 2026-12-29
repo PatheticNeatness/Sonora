@@ -76,6 +76,8 @@ class MusicDiskCache(
     fun subCache(subdir: String, maxFiles: Int = 200): MusicDiskCache =
         MusicDiskCache(File(rootDir, safeFileKey(subdir)), maxFiles = maxFiles)
 
+    fun rootDirectory(): File = rootDir
+
     fun clearAll() = synchronized(ioLock) {
         rootDir.listFiles()?.forEach { file ->
             if (file.isDirectory) file.deleteRecursively() else file.delete()

@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -57,6 +58,9 @@ data class AppSettings(
     val showDownloadQualityBadge: Boolean = true,
     val nowPlayingArtworkBackground: Boolean = true,
     val nowPlayingAnimateBackground: Boolean = true,
+    val miniPlayerArtworkBackground: Boolean = false,
+    val miniPlayerArtworkIntensityPercent: Int = 75,
+    val miniPlayerAnimateBackground: Boolean = true,
     val nowPlayingProgressBarStyle: PlayerProgressBarStyle = PlayerProgressBarStyle.SLIDER,
     val appIcon: AppIconOption = AppIconOption.DEFAULT,
     val checkUpdatesOnStartup: Boolean = true,
@@ -69,6 +73,48 @@ data class AppSettings(
     val libraryAlbumSort: AlbumSortOption = AlbumSortOption.RECENTLY_ADDED,
     val pinnedPlaylistIds: List<String> = emptyList(),
     val recentlyAddedGrid: Boolean = false,
+)
+
+@Serializable
+data class AppPrefsBackup(
+    val themeMode: String = ThemeMode.SYSTEM.name,
+    val language: String = AppLanguage.SYSTEM.name,
+    val dynamicColor: Boolean = true,
+    val dynamicColorStyle: String = DynamicColorStyle.EXPRESSIVE.name,
+    val expressiveSeedPalette: String = ExpressiveSeedPalette.SONORA.name,
+    val chromeDynamicColorEnabled: Boolean = false,
+    val chromeDynamicColorPercent: Int = 50,
+    val preferredStorefront: String = "",
+    val streamingQuality: String = AudioQuality.HIGH.name,
+    val downloadQuality: String = AudioQuality.HIGH.name,
+    val showDownloadQualityBadge: Boolean = true,
+    val nowPlayingArtworkBackground: Boolean = true,
+    val nowPlayingAnimateBackground: Boolean = true,
+    val miniPlayerArtworkBackground: Boolean = false,
+    val miniPlayerArtworkIntensityPercent: Int = 75,
+    val miniPlayerAnimateBackground: Boolean = true,
+    val nowPlayingProgressBarStyle: String = PlayerProgressBarStyle.SLIDER.name,
+    val appIcon: String = AppIconOption.DEFAULT.name,
+    val checkUpdatesOnStartup: Boolean = true,
+    val librarySongSort: String = SongSortOption.DEFAULT.name,
+    val playlistTrackSort: String = SongSortOption.DEFAULT.name,
+    val playlistStart: String = PlaylistStart.PLAYING.name,
+    val showPlaylistNumbers: Boolean = false,
+    val soundEnabled: Boolean = false,
+    val soundDetailRestoration: Boolean = false,
+    val soundPreset: String = SoundEnhancementPreset.CLARITY.name,
+    val soundBassBoostPercent: Int = 0,
+    val soundClarityPercent: Int = 0,
+    val soundStrengthPercent: Int = 100,
+    val soundRumbleCut: Boolean = true,
+    val soundAirLift: Boolean = true,
+    val soundHissReduction: Boolean = false,
+    val libraryPlaylistSort: String = PlaylistSortOption.RECENTLY_ADDED.name,
+    val libraryAlbumSort: String = AlbumSortOption.RECENTLY_ADDED.name,
+    val pinnedPlaylistIds: List<String> = emptyList(),
+    val recentlyAddedGrid: Boolean = false,
+    val recentSearches: List<String> = emptyList(),
+    val playlistPositions: Map<String, String> = emptyMap(),
 )
 
 class AppPrefs(context: Context) {
@@ -101,6 +147,9 @@ class AppPrefs(context: Context) {
             showDownloadQualityBadge = prefs.getBoolean(KEY_SHOW_DOWNLOAD_QUALITY_BADGE, true),
             nowPlayingArtworkBackground = prefs.getBoolean(KEY_NP_ARTWORK_BG, true),
             nowPlayingAnimateBackground = prefs.getBoolean(KEY_NP_ANIMATE_BG, true),
+            miniPlayerArtworkBackground = prefs.getBoolean(KEY_MINI_ARTWORK_BG, false),
+            miniPlayerArtworkIntensityPercent = prefs.getInt(KEY_MINI_ARTWORK_INTENSITY, 75).coerceIn(0, 100),
+            miniPlayerAnimateBackground = prefs.getBoolean(KEY_MINI_ANIMATE_BG, true),
             nowPlayingProgressBarStyle = readEnum(
                 KEY_NP_PROGRESS_BAR_STYLE,
                 PlayerProgressBarStyle.SLIDER,
@@ -216,6 +265,22 @@ class AppPrefs(context: Context) {
     fun setNowPlayingAnimateBackground(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_NP_ANIMATE_BG, enabled).apply()
         _settings.value = _settings.value.copy(nowPlayingAnimateBackground = enabled)
+    }
+
+    fun setMiniPlayerArtworkBackground(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MINI_ARTWORK_BG, enabled).apply()
+        _settings.value = _settings.value.copy(miniPlayerArtworkBackground = enabled)
+    }
+
+    fun setMiniPlayerArtworkIntensityPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        prefs.edit().putInt(KEY_MINI_ARTWORK_INTENSITY, clamped).apply()
+        _settings.value = _settings.value.copy(miniPlayerArtworkIntensityPercent = clamped)
+    }
+
+    fun setMiniPlayerAnimateBackground(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MINI_ANIMATE_BG, enabled).apply()
+        _settings.value = _settings.value.copy(miniPlayerAnimateBackground = enabled)
     }
 
     fun setNowPlayingProgressBarStyle(style: PlayerProgressBarStyle) {
@@ -360,6 +425,125 @@ class AppPrefs(context: Context) {
         prefs.edit().remove(KEY_RECENT_SEARCHES).apply()
     }
 
+    fun exportBackup(): AppPrefsBackup {
+        val current = _settings.value
+        val sound = current.soundEnhancement
+        val positions = buildMap {
+            for ((k, v) in prefs.all) {
+                if (k.startsWith("position_") && v is String && v.isNotBlank()) {
+                    put(k.removePrefix("position_"), v)
+                }
+            }
+        }
+        return AppPrefsBackup(
+            themeMode = current.themeMode.name,
+            language = current.language.name,
+            dynamicColor = current.dynamicColor,
+            dynamicColorStyle = current.dynamicColorStyle.name,
+            expressiveSeedPalette = current.expressiveSeedPalette.name,
+            chromeDynamicColorEnabled = current.chromeDynamicColorEnabled,
+            chromeDynamicColorPercent = current.chromeDynamicColorPercent,
+            preferredStorefront = current.preferredStorefront,
+            streamingQuality = current.streamingQuality.name,
+            downloadQuality = current.downloadQuality.name,
+            showDownloadQualityBadge = current.showDownloadQualityBadge,
+            nowPlayingArtworkBackground = current.nowPlayingArtworkBackground,
+            nowPlayingAnimateBackground = current.nowPlayingAnimateBackground,
+            miniPlayerArtworkBackground = current.miniPlayerArtworkBackground,
+            miniPlayerArtworkIntensityPercent = current.miniPlayerArtworkIntensityPercent,
+            miniPlayerAnimateBackground = current.miniPlayerAnimateBackground,
+            nowPlayingProgressBarStyle = current.nowPlayingProgressBarStyle.name,
+            appIcon = current.appIcon.name,
+            checkUpdatesOnStartup = current.checkUpdatesOnStartup,
+            librarySongSort = current.librarySongSort.name,
+            playlistTrackSort = current.playlistTrackSort.name,
+            playlistStart = current.playlistStart.name,
+            showPlaylistNumbers = current.showPlaylistNumbers,
+            soundEnabled = sound.enabled,
+            soundDetailRestoration = sound.detailRestoration,
+            soundPreset = sound.preset.name,
+            soundBassBoostPercent = sound.bassBoostPercent,
+            soundClarityPercent = sound.clarityPercent,
+            soundStrengthPercent = sound.strengthPercent,
+            soundRumbleCut = sound.rumbleCut,
+            soundAirLift = sound.airLift,
+            soundHissReduction = sound.hissReduction,
+            libraryPlaylistSort = current.libraryPlaylistSort.name,
+            libraryAlbumSort = current.libraryAlbumSort.name,
+            pinnedPlaylistIds = current.pinnedPlaylistIds,
+            recentlyAddedGrid = current.recentlyAddedGrid,
+            recentSearches = _recentSearches.value,
+            playlistPositions = positions,
+        )
+    }
+
+    fun importBackup(backup: AppPrefsBackup) {
+        val previousIcon = _settings.value.appIcon
+        val keptPositions = backup.playlistPositions.entries.take(MAX_SAVED_PLAYLIST_POSITIONS)
+        val editor = prefs.edit()
+        for (key in prefs.all.keys) {
+            if (key.startsWith("position_")) editor.remove(key)
+        }
+        editor
+            .putString(KEY_THEME, backup.themeMode)
+            .putString(KEY_LANGUAGE, backup.language)
+            .putBoolean(KEY_DYNAMIC, backup.dynamicColor)
+            .putString(KEY_DYNAMIC_STYLE, backup.dynamicColorStyle)
+            .putString(KEY_EXPRESSIVE_SEED, backup.expressiveSeedPalette)
+            .putBoolean(KEY_CHROME_DYNAMIC_ENABLED, backup.chromeDynamicColorEnabled)
+            .putInt(KEY_CHROME_DYNAMIC_PERCENT, backup.chromeDynamicColorPercent.coerceIn(0, 100))
+            .putString(KEY_STOREFRONT, backup.preferredStorefront.lowercase().takeIf { it.matches(Regex("^[a-z]{2}$")) } ?: "")
+            .putString(KEY_STREAMING_QUALITY, backup.streamingQuality)
+            .putString(KEY_DOWNLOAD_QUALITY, backup.downloadQuality)
+            .putBoolean(KEY_SHOW_DOWNLOAD_QUALITY_BADGE, backup.showDownloadQualityBadge)
+            .putBoolean(KEY_NP_ARTWORK_BG, backup.nowPlayingArtworkBackground)
+            .putBoolean(KEY_NP_ANIMATE_BG, backup.nowPlayingAnimateBackground)
+            .putBoolean(KEY_MINI_ARTWORK_BG, backup.miniPlayerArtworkBackground)
+            .putInt(KEY_MINI_ARTWORK_INTENSITY, backup.miniPlayerArtworkIntensityPercent.coerceIn(0, 100))
+            .putBoolean(KEY_MINI_ANIMATE_BG, backup.miniPlayerAnimateBackground)
+            .putString(KEY_NP_PROGRESS_BAR_STYLE, backup.nowPlayingProgressBarStyle)
+            .putString(KEY_APP_ICON, backup.appIcon)
+            .putBoolean(KEY_CHECK_UPDATES_STARTUP, backup.checkUpdatesOnStartup)
+            .putString(KEY_LIBRARY_SONG_SORT, backup.librarySongSort)
+            .putString(KEY_PLAYLIST_TRACK_SORT, backup.playlistTrackSort)
+            .putString(KEY_PLAYLIST_START, backup.playlistStart)
+            .putBoolean(KEY_PLAYLIST_NUMBERS, backup.showPlaylistNumbers)
+            .putBoolean(KEY_SOUND_ENHANCED, backup.soundEnabled)
+            .putBoolean(KEY_SOUND_DETAIL_RESTORATION, backup.soundDetailRestoration)
+            .putString(KEY_SOUND_PRESET, backup.soundPreset)
+            .putInt(KEY_SOUND_BASS, backup.soundBassBoostPercent.coerceIn(-100, 100))
+            .putInt(KEY_SOUND_CLARITY, backup.soundClarityPercent.coerceIn(-100, 100))
+            .putInt(KEY_STRENGTH, backup.soundStrengthPercent.coerceIn(0, 100))
+            .putBoolean(KEY_RUMBLE, backup.soundRumbleCut)
+            .putBoolean(KEY_AIR, backup.soundAirLift)
+            .putBoolean(KEY_HISS, backup.soundHissReduction)
+            .putString(KEY_LIBRARY_PLAYLIST_SORT, backup.libraryPlaylistSort)
+            .putString(KEY_LIBRARY_ALBUM_SORT, backup.libraryAlbumSort)
+            .putBoolean(KEY_RECENTLY_ADDED_GRID, backup.recentlyAddedGrid)
+        val pinned = backup.pinnedPlaylistIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (pinned.isEmpty()) editor.remove(KEY_PINNED_PLAYLISTS) else editor.putString(KEY_PINNED_PLAYLISTS, pinned.joinToString("\u001f"))
+        val searches = backup.recentSearches.map { it.trim() }.filter { it.length >= 2 }.distinct().take(8)
+        if (searches.isEmpty()) editor.remove(KEY_RECENT_SEARCHES) else editor.putString(KEY_RECENT_SEARCHES, searches.joinToString("\u001f"))
+        if (keptPositions.isEmpty()) {
+            editor.remove(KEY_POSITION_KEYS)
+        } else {
+            editor.putString(KEY_POSITION_KEYS, keptPositions.joinToString("\u001f") { it.key })
+            for ((posKey, posValue) in keptPositions) {
+                editor.putString("position_$posKey", posValue)
+            }
+        }
+        editor.apply()
+        val updated = readSettings()
+        _settings.value = updated
+        _recentSearches.value = readRecentSearches()
+        if (updated.appIcon != previousIcon) {
+            try {
+                AppIconManager.apply(appContext, updated.appIcon)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun readRecentSearches(): List<String> =
         prefs.getString(KEY_RECENT_SEARCHES, "")
             .orEmpty()
@@ -389,6 +573,9 @@ class AppPrefs(context: Context) {
         const val KEY_SHOW_DOWNLOAD_QUALITY_BADGE = "show_download_quality_badge"
         const val KEY_NP_ARTWORK_BG = "np_artwork_bg"
         const val KEY_NP_ANIMATE_BG = "np_animate_bg"
+        const val KEY_MINI_ARTWORK_BG = "mini_artwork_bg"
+        const val KEY_MINI_ARTWORK_INTENSITY = "mini_artwork_intensity"
+        const val KEY_MINI_ANIMATE_BG = "mini_animate_bg"
         const val KEY_NP_PROGRESS_BAR_STYLE = "np_progress_bar_style"
         const val KEY_APP_ICON = "app_icon"
         const val KEY_CHECK_UPDATES_STARTUP = "check_updates_on_startup"

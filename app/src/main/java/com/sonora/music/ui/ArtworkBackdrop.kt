@@ -365,6 +365,144 @@ fun ArtworkMeshBackground(
     }
 }
 
+/**
+ * Computes high-contrast foreground & border colors for the miniplayer when tinted by the playing
+ * track's artwork palette at [intensityPercent] (0–100%).
+ */
+internal fun miniPlayerArtworkColors(
+    base: ChromeBarColors,
+    palette: ArtworkColorPalette,
+    enabled: Boolean,
+    intensityPercent: Int,
+): ChromeBarColors {
+    val fraction = if (enabled) intensityPercent.coerceIn(0, 100) / 100f else 0f
+    if (fraction <= 0f) return base
+    val targetBg = lerp(palette.base, palette.primary, 0.52f)
+    val blendedBg = lerp(base.container, targetBg, fraction)
+    val baseLum = 0.2126f * base.container.red + 0.7152f * base.container.green + 0.0722f * base.container.blue
+    val blendedLum = 0.2126f * blendedBg.red + 0.7152f * blendedBg.green + 0.0722f * blendedBg.blue
+    val useLightText = blendedLum < 0.44f
+    val content = when {
+        useLightText && baseLum < 0.44f -> lerp(base.content, Color.White, fraction)
+        useLightText -> Color.White
+        else -> base.content
+    }
+    val secondary = when {
+        useLightText && baseLum < 0.44f -> lerp(base.secondaryContent, Color.White.copy(alpha = 0.78f), fraction)
+        useLightText -> Color.White.copy(alpha = 0.78f)
+        else -> base.secondaryContent
+    }
+    val borderTint = lerp(palette.primary, palette.accent, 0.5f)
+    return ChromeBarColors(
+        container = blendedBg,
+        content = content,
+        secondaryContent = secondary,
+        border = borderTint.copy(alpha = 0.14f + 0.26f * fraction),
+    )
+}
+
+/**
+ * Compact Apple Music-style ambient mesh background tailored for the floating miniplayer pill.
+ * Blends from [baseContainer] toward the cover's extracted [palette] according to [intensity] (0f..1f),
+ * and optionally drifts and morphs slowly within the cover's color range when [animate] is true.
+ */
+@Composable
+fun MiniPlayerArtworkBackground(
+    palette: ArtworkColorPalette,
+    baseContainer: Color,
+    intensity: Float,
+    animate: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = intensity.coerceIn(0f, 1f)
+    val base by animateColorAsState(palette.base, tween(700), label = "miniBgBase")
+    val primary by animateColorAsState(palette.primary, tween(700), label = "miniBgPrimary")
+    val secondary by animateColorAsState(palette.secondary, tween(700), label = "miniBgSecondary")
+    val accent by animateColorAsState(palette.accent, tween(700), label = "miniBgAccent")
+
+    val phaseA: Float
+    val phaseB: Float
+    if (animate && clamped > 0.001f) {
+        val transition = rememberInfiniteTransition(label = "miniBgFlow")
+        phaseA = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 16_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "miniPhaseA",
+        ).value
+        phaseB = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 24_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "miniPhaseB",
+        ).value
+    } else {
+        phaseA = 0.55f
+        phaseB = 2.15f
+    }
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        drawRect(color = baseContainer)
+        if (clamped <= 0.001f) return@Canvas
+
+        val w = size.width
+        val h = size.height
+        val t1 = sin(phaseA) * 0.5f + 0.5f
+        val t2 = cos(phaseB) * 0.5f + 0.5f
+
+        val blob1Color = lerp(primary, accent, t1 * 0.65f)
+        val blob2Color = lerp(secondary, primary, t2 * 0.65f)
+        val leftTint = lerp(base, blob1Color, 0.42f).copy(alpha = clamped)
+        val midTint = lerp(base, secondary, 0.28f).copy(alpha = clamped)
+        val rightTint = lerp(base, blob2Color, 0.38f).copy(alpha = clamped)
+
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(leftTint, midTint, rightTint),
+            ),
+        )
+
+        val r1 = max(w * 0.58f, h * 1.8f)
+        val c1 = Offset(
+            x = w * (0.20f + 0.24f * cos(phaseA)),
+            y = h * (0.30f + 0.32f * sin(phaseB)),
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(blob1Color.copy(alpha = 0.84f * clamped), blob1Color.copy(alpha = 0f)),
+                center = c1,
+                radius = r1,
+            ),
+            radius = r1,
+            center = c1,
+        )
+
+        val r2 = max(w * 0.54f, h * 1.7f)
+        val c2 = Offset(
+            x = w * (0.78f + 0.18f * sin(phaseB)),
+            y = h * (0.68f + 0.28f * cos(phaseA)),
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(blob2Color.copy(alpha = 0.78f * clamped), blob2Color.copy(alpha = 0f)),
+                center = c2,
+                radius = r2,
+            ),
+            radius = r2,
+            center = c2,
+        )
+
+        // Subtle scrim keeps song title, artist, and controls crisp across bright covers.
+        drawRect(color = Color.Black.copy(alpha = 0.16f * clamped))
+    }
+}
+
 private fun circularBucketDistance(a: Int, b: Int): Int {
     val diff = abs(a - b)
     return min(diff, 12 - diff)

@@ -147,6 +147,38 @@ class PlaylistOverridesStore(context: Context) {
         updateLocked { state -> state.copy(hiddenIds = emptySet()) }
     }
 
+    fun coversDirectory(): File = coversDir
+
+    /**
+     * Merges restored playlist metadata, hidden IDs, and local cover files from a backup archive.
+     * Local cover URIs are rewritten to point inside this installation's [coversDir].
+     */
+    fun importBackup(
+        incoming: PlaylistOverridesData,
+        restoredCoverFiles: Map<String, File>,
+    ): Int {
+        coversDir.mkdirs()
+        val now = System.currentTimeMillis()
+        val normalizedOverrides = incoming.overrides.mapValues { (playlistId, ov) ->
+            val localFile = restoredCoverFiles[playlistId]?.takeIf { it.isFile }
+                ?: restoredCoverFiles[safeName(playlistId)]?.takeIf { it.isFile }
+            val resolvedUri = if (localFile != null) {
+                "${Uri.fromFile(localFile)}?v=$now"
+            } else {
+                ov.coverUri?.takeUnless { it.startsWith("file:", ignoreCase = true) }
+            }
+            ov.copy(coverUri = resolvedUri)
+        }.filterValues { it.coverUri != null || it.title != null || it.description != null }
+
+        updateLocked { state ->
+            state.copy(
+                overrides = state.overrides + normalizedOverrides,
+                hiddenIds = state.hiddenIds + incoming.hiddenIds,
+            )
+        }
+        return normalizedOverrides.size
+    }
+
     private fun centerCropAndScale(source: Bitmap, targetSize: Int): Bitmap {
         val side = min(source.width, source.height).coerceAtLeast(1)
         val x = (source.width - side) / 2

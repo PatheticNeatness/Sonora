@@ -1859,6 +1859,498 @@ class SonoraStrings(
         "ko" -> "$upToDate (v$version)"
         else -> "$upToDate (v$version)"
     }
+
+    val settingsCategoryBackup: String
+        get() = when (languageCode) {
+            "ru" -> "Резервная копия"
+            "fr" -> "Sauvegarde et restauration"
+            "ko" -> "백업 및 복원"
+            else -> "Backup & Restore"
+        }
+
+    val backupHubSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Экспорт и импорт настроек, профиля, плейлистов и треков"
+            "fr" -> "Exporter et importer réglages, profil, playlists et titres"
+            "ko" -> "설정, 프로필, 플레이리스트 및 다운로드 내보내기/가져오기"
+            else -> "Export & import settings, profile, playlists & downloads"
+        }
+
+    val backupExportSectionTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Экспорт резервной копии"
+            "fr" -> "Exporter une sauvegarde"
+            "ko" -> "백업 내보내기"
+            else -> "Export backup"
+        }
+
+    val backupExportSectionSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Сохраните переносимый архив .zip, чтобы перенести Sonora на другое устройство или переустановить без потери данных."
+            "fr" -> "Enregistrez une archive .zip portable pour transférer Sonora vers un autre appareil ou réinstaller sans perte."
+            "ko" -> "다른 기기로 옮기거나 안전하게 재설치할 수 있도록 휴대용 .zip 백업 파일을 저장합니다."
+            else -> "Save a portable .zip archive to move Sonora to another device or reinstall safely."
+        }
+
+    val backupOptionSettingsTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Настройки приложения"
+            "fr" -> "Réglages de l’application"
+            "ko" -> "앱 설정 및 환경설정"
+            else -> "App settings & preferences"
+        }
+
+    val backupOptionSettingsSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Тема, цвета, язык, качество аудио, улучшение звука, сортировки, закреплённые плейлисты и недавние запросы"
+            "fr" -> "Thème, couleurs, langue, qualité audio, amélioration du son, tris, playlists épinglées et recherches récentes"
+            "ko" -> "테마, 색상, 언어, 오디오 품질, 사운드 향상, 정렬 기준, 고정된 플레이리스트 및 최근 검색"
+            else -> "Theme, colors, language, audio quality, sound enhancer, sort orders, pinned playlists & recent searches"
+        }
+
+    val backupOptionPlaylistsTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Плейлисты, обложки и кэш списков"
+            "fr" -> "Playlists, pochettes et listes en cache"
+            "ko" -> "플레이리스트, 커버 및 캐시된 목록"
+            else -> "Playlists, covers & cached lists"
+        }
+
+    val backupOptionPlaylistsSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Собственные обложки, локальные правки, скрытые плейлисты и кэшированные списки медиатеки и плейлистов"
+            "fr" -> "Pochettes personnalisées, modifications locales, playlists masquées et instantanés en cache"
+            "ko" -> "사용자 지정 커버, 로컬 편집, 숨겨진 플레이리스트 및 캐시된 보관함/플레이리스트 목록"
+            else -> "Custom playlist covers, local edits, hidden playlists & cached library/playlist snapshots"
+        }
+
+    val backupOptionSessionTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Профиль Apple Music (веб-сессия)"
+            "fr" -> "Profil web Apple Music"
+            "ko" -> "Apple Music 웹 프로필"
+            else -> "Apple Music web profile"
+        }
+
+    fun backupOptionSessionSubtitleSignedIn(storefront: String): String = when (languageCode) {
+        "ru" -> "Включить активную веб-сессию (${storefront.uppercase()})"
+        "fr" -> "Inclure la session web connectée (${storefront.uppercase()})"
+        "ko" -> "로그인된 웹 세션 포함 (${storefront.uppercase()})"
+        else -> "Include signed-in web session (${storefront.uppercase()})"
+    }
+
+    val backupOptionSessionSubtitleSignedOut: String
+        get() = when (languageCode) {
+            "ru" -> "Сначала войдите в Apple Music, чтобы добавить профиль в копию"
+            "fr" -> "Connectez-vous d’abord à Apple Music pour inclure votre profil"
+            "ko" -> "프로필을 포함하려면 먼저 Apple Music에 로그인하세요"
+            else -> "Sign in to Apple Music first to include your profile"
+        }
+
+    val backupSessionPrivacyWarning: String
+        get() = when (languageCode) {
+            "ru" -> "Храните архив в надёжном месте — он содержит токен веб-сессии Apple Music. Вход Native FairPlay привязан к устройству и после переноса потребует повторного входа."
+            "fr" -> "Gardez cette archive privée : elle contient votre session web Apple Music. La connexion Native FairPlay est liée à l’appareil et devra être refaite."
+            "ko" -> "내보낸 파일에는 Apple Music 웹 세션 토큰이 포함되므로 안전하게 보관하세요. Native FairPlay 로그인은 기기에 종속되어 새 설치에서 다시 로그인해야 합니다."
+            else -> "Keep the exported archive private — it contains your signed-in Apple Music web session. Native FairPlay sign-in is device-bound and must be signed in again after moving."
+        }
+
+    val backupOptionOfflineTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Загруженные треки и ссылки"
+            "fr" -> "Titres téléchargés et liens"
+            "ko" -> "다운로드한 노래 및 링크"
+            else -> "Downloaded songs & links"
+        }
+
+    fun backupOptionOfflineSubtitle(totalCount: Int): String = when (languageCode) {
+        "ru" -> if (totalCount == 0) {
+            "На этом устройстве пока нет загруженных треков"
+        } else {
+            "Ссылки, метаданные, тексты и сведения для ${trackCountText(totalCount)}"
+        }
+        "fr" -> if (totalCount == 0) {
+            "Aucun titre téléchargé sur cet appareil pour l’instant"
+        } else {
+            "Liens, métadonnées, paroles et crédits pour ${trackCountText(totalCount)}"
+        }
+        "ko" -> if (totalCount == 0) {
+            "이 기기에 다운로드된 노래가 아직 없습니다"
+        } else {
+            "${trackCountText(totalCount)}의 링크, 메타데이터, 가사 및 크레딧 내보내기"
+        }
+        else -> if (totalCount == 0) {
+            "No downloaded songs on this device yet"
+        } else {
+            "Export links, metadata, lyrics & credits for ${trackCountText(totalCount)}"
+        }
+    }
+
+    val backupOptionOfflineAudioTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Включить офлайн-аудиофайлы"
+            "fr" -> "Inclure les fichiers audio hors ligne"
+            "ko" -> "오프라인 오디오 파일 포함"
+            else -> "Include offline audio files"
+        }
+
+    fun backupOptionOfflineAudioSubtitle(
+        portableCount: Int,
+        portableSize: String,
+        deviceBoundCount: Int,
+    ): String = when (languageCode) {
+        "ru" -> buildString {
+            if (portableCount > 0) {
+                append("${trackCountText(portableCount)} · $portableSize — готовы к воспроизведению сразу после импорта")
+            } else {
+                append("Нет переносимых аудиофайлов — будут экспортированы только ссылки")
+            }
+            if (deviceBoundCount > 0) {
+                append(". Ещё $deviceBoundCount с DRM-лицензией сохранятся как ссылки для докачки в 1 нажатие")
+            }
+        }
+        "fr" -> buildString {
+            if (portableCount > 0) {
+                append("${trackCountText(portableCount)} · $portableSize — lisibles immédiatement après import")
+            } else {
+                append("Aucun fichier audio portable — seuls les liens seront exportés")
+            }
+            if (deviceBoundCount > 0) {
+                append(". $deviceBoundCount autre(s) protégé(s) par DRM seront exportés comme liens à retélécharger en 1 clic")
+            }
+        }
+        "ko" -> buildString {
+            if (portableCount > 0) {
+                append("${trackCountText(portableCount)} · $portableSize — 가져온 직후 바로 재생 가능")
+            } else {
+                append("이동 가능한 오디오 파일 없음 — 링크만 내보냅니다")
+            }
+            if (deviceBoundCount > 0) {
+                append(". DRM 보호된 ${deviceBoundCount}곡은 한 번의 탭으로 다시 다운로드할 수 있게 링크로 저장됩니다")
+            }
+        }
+        else -> buildString {
+            if (portableCount > 0) {
+                append("${trackCountText(portableCount)} · $portableSize — playable immediately after import")
+            } else {
+                append("No portable audio files found — track links will still be exported")
+            }
+            if (deviceBoundCount > 0) {
+                append(". $deviceBoundCount DRM-bound track${if (deviceBoundCount == 1) "" else "s"} will export as links for 1-tap re-download")
+            }
+        }
+    }
+
+    val backupExportButton: String
+        get() = when (languageCode) {
+            "ru" -> "Экспортировать (.zip)"
+            "fr" -> "Exporter la sauvegarde (.zip)"
+            "ko" -> "백업 내보내기 (.zip)"
+            else -> "Export backup (.zip)"
+        }
+
+    val backupExporting: String
+        get() = when (languageCode) {
+            "ru" -> "Создание резервной копии…"
+            "fr" -> "Exportation de la sauvegarde…"
+            "ko" -> "백업 내보내는 중…"
+            else -> "Exporting backup…"
+        }
+
+    fun backupExportSuccess(sizeLabel: String, trackCount: Int, audioCount: Int): String = when (languageCode) {
+        "ru" -> buildString {
+            append("Резервная копия сохранена ($sizeLabel)")
+            if (trackCount > 0) {
+                append(" · треков: $trackCount")
+                if (audioCount > 0) append(" (с аудио: $audioCount)")
+            }
+        }
+        "fr" -> buildString {
+            append("Sauvegarde enregistrée ($sizeLabel)")
+            if (trackCount > 0) {
+                append(" · $trackCount titre${if (trackCount == 1) "" else "s"}")
+                if (audioCount > 0) append(" ($audioCount avec audio)")
+            }
+        }
+        "ko" -> buildString {
+            append("백업이 저장되었습니다 ($sizeLabel)")
+            if (trackCount > 0) {
+                append(" · ${trackCount}곡")
+                if (audioCount > 0) append(" (오디오 포함 ${audioCount}곡)")
+            }
+        }
+        else -> buildString {
+            append("Backup saved ($sizeLabel)")
+            if (trackCount > 0) {
+                append(" · $trackCount track${if (trackCount == 1) "" else "s"}")
+                if (audioCount > 0) append(" ($audioCount with audio)")
+            }
+        }
+    }
+
+    val backupImportSectionTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Восстановление из копии"
+            "fr" -> "Restaurer depuis une sauvegarde"
+            "ko" -> "백업에서 복원"
+            else -> "Restore from backup"
+        }
+
+    val backupImportSectionSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Выберите архив Sonora (.zip), чтобы сначала посмотреть его содержимое, а затем восстановить."
+            "fr" -> "Sélectionnez une archive Sonora (.zip) pour vérifier son contenu avant de restaurer."
+            "ko" -> "Sonora .zip 백업 파일을 선택해 내용을 먼저 확인한 뒤 복원할 수 있습니다."
+            else -> "Pick a Sonora .zip backup to preview its contents before restoring."
+        }
+
+    val backupImportButton: String
+        get() = when (languageCode) {
+            "ru" -> "Выбрать файл копии"
+            "fr" -> "Choisir un fichier de sauvegarde"
+            "ko" -> "백업 파일 선택"
+            else -> "Choose backup file"
+        }
+
+    val backupInspecting: String
+        get() = when (languageCode) {
+            "ru" -> "Чтение архива…"
+            "fr" -> "Lecture de l’archive…"
+            "ko" -> "백업 파일 읽는 중…"
+            else -> "Reading backup archive…"
+        }
+
+    val backupImporting: String
+        get() = when (languageCode) {
+            "ru" -> "Восстановление данных…"
+            "fr" -> "Restauration en cours…"
+            "ko" -> "백업 복원 중…"
+            else -> "Restoring backup…"
+        }
+
+    val backupConfirmTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Восстановить эту копию?"
+            "fr" -> "Restaurer cette sauvegarde ?"
+            "ko" -> "이 백업을 복원할까요?"
+            else -> "Restore this backup?"
+        }
+
+    val backupConfirmButton: String
+        get() = when (languageCode) {
+            "ru" -> "Восстановить"
+            "fr" -> "Restaurer"
+            "ko" -> "복원"
+            else -> "Restore"
+        }
+
+    fun backupManifestCreated(appVersion: String, dateText: String): String = when (languageCode) {
+        "ru" -> "Создано в Sonora v$appVersion · $dateText"
+        "fr" -> "Créée avec Sonora v$appVersion · $dateText"
+        "ko" -> "Sonora v${appVersion}에서 생성됨 · $dateText"
+        else -> "Created with Sonora v$appVersion · $dateText"
+    }
+
+    fun backupManifestSessionLine(storefront: String?): String = when (languageCode) {
+        "ru" -> if (!storefront.isNullOrBlank()) "Веб-профиль Apple Music (${storefront.uppercase()})" else "Веб-профиль Apple Music"
+        "fr" -> if (!storefront.isNullOrBlank()) "Profil web Apple Music (${storefront.uppercase()})" else "Profil web Apple Music"
+        "ko" -> if (!storefront.isNullOrBlank()) "Apple Music 웹 프로필 (${storefront.uppercase()})" else "Apple Music 웹 프로필"
+        else -> if (!storefront.isNullOrBlank()) "Apple Music web profile (${storefront.uppercase()})" else "Apple Music web profile"
+    }
+
+    fun backupManifestPlaylistsLine(overrides: Int, covers: Int, caches: Int): String = when (languageCode) {
+        "ru" -> "Плейлисты и кэш (обложек: $covers, кэш-снимков: $caches${if (overrides > 0) ", правок: $overrides" else ""})"
+        "fr" -> "Playlists et cache ($covers pochette${if (covers == 1) "" else "s"}, $caches cache${if (caches == 1) "" else "s"}${if (overrides > 0) ", $overrides modif." else ""})"
+        "ko" -> "플레이리스트 및 캐시 (커버 ${covers}개, 캐시 ${caches}개${if (overrides > 0) ", 편집 ${overrides}개" else ""})"
+        else -> "Playlists & cache ($covers cover${if (covers == 1) "" else "s"}, $caches cached snapshot${if (caches == 1) "" else "s"}${if (overrides > 0) ", $overrides custom edit${if (overrides == 1) "" else "s"}" else ""})"
+    }
+
+    fun backupManifestOfflineLine(total: Int, portableAudio: Int, portableSize: String): String = when (languageCode) {
+        "ru" -> if (portableAudio > 0) {
+            "Офлайн-треки: ${trackCountText(total)} ($portableAudio с аудио · $portableSize)"
+        } else {
+            "Ссылки на загруженные треки: ${trackCountText(total)}"
+        }
+        "fr" -> if (portableAudio > 0) {
+            "Titres hors ligne : ${trackCountText(total)} ($portableAudio avec audio · $portableSize)"
+        } else {
+            "Liens de titres téléchargés : ${trackCountText(total)}"
+        }
+        "ko" -> if (portableAudio > 0) {
+            "오프라인 노래: ${trackCountText(total)} (오디오 포함 ${portableAudio}곡 · $portableSize)"
+        } else {
+            "다운로드한 노래 링크: ${trackCountText(total)}"
+        }
+        else -> if (portableAudio > 0) {
+            "Offline songs: ${trackCountText(total)} ($portableAudio with audio · $portableSize)"
+        } else {
+            "Downloaded song links: ${trackCountText(total)}"
+        }
+    }
+
+    val backupConfirmMergeNote: String
+        get() = when (languageCode) {
+            "ru" -> "Уже загруженные на этом устройстве треки сохранятся. Настройки и веб-сессия (если есть в архиве) будут обновлены."
+            "fr" -> "Les titres déjà téléchargés sur cet appareil seront conservés. Les réglages et la session web (si inclus) seront mis à jour."
+            "ko" -> "이 기기에 이미 다운로드된 노래는 유지됩니다. 설정과 웹 세션(포함된 경우)은 백업 내용으로 업데이트됩니다."
+            else -> "Existing downloaded songs on this device are kept. Settings and the signed-in web session (if included) will be updated."
+        }
+
+    val backupRestoreCompleteTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Резервная копия восстановлена"
+            "fr" -> "Sauvegarde restaurée"
+            "ko" -> "백업 복원 완료"
+            else -> "Backup restored"
+        }
+
+    fun backupRestoreSummary(
+        settings: Boolean,
+        session: Boolean,
+        covers: Int,
+        caches: Int,
+        offlineAudio: Int,
+        pendingDownloadCount: Int,
+    ): String {
+        val parts = mutableListOf<String>()
+        when (languageCode) {
+            "ru" -> {
+                if (settings) parts += "настройки"
+                if (session) parts += "веб-профиль Apple Music"
+                if (covers > 0) parts += "обложки ($covers)"
+                if (caches > 0) parts += "кэш списков ($caches)"
+                if (offlineAudio > 0) parts += "офлайн-треки с аудио ($offlineAudio)"
+                if (pendingDownloadCount > 0) parts += "доступно для докачки: $pendingDownloadCount"
+            }
+            "fr" -> {
+                if (settings) parts += "réglages"
+                if (session) parts += "profil web Apple Music"
+                if (covers > 0) parts += "$covers pochette${if (covers == 1) "" else "s"}"
+                if (caches > 0) parts += "$caches cache${if (caches == 1) "" else "s"}"
+                if (offlineAudio > 0) parts += "$offlineAudio titre${if (offlineAudio == 1) "" else "s"} hors ligne"
+                if (pendingDownloadCount > 0) parts += "$pendingDownloadCount à retélécharger"
+            }
+            "ko" -> {
+                if (settings) parts += "설정"
+                if (session) parts += "Apple Music 웹 프로필"
+                if (covers > 0) parts += "커버 ${covers}개"
+                if (caches > 0) parts += "캐시 ${caches}개"
+                if (offlineAudio > 0) parts += "오프라인 오디오 ${offlineAudio}곡"
+                if (pendingDownloadCount > 0) parts += "다시 다운로드 필요 ${pendingDownloadCount}곡"
+            }
+            else -> {
+                if (settings) parts += "settings"
+                if (session) parts += "Apple Music web profile"
+                if (covers > 0) parts += "$covers cover${if (covers == 1) "" else "s"}"
+                if (caches > 0) parts += "$caches cached list${if (caches == 1) "" else "s"}"
+                if (offlineAudio > 0) parts += "$offlineAudio offline audio track${if (offlineAudio == 1) "" else "s"}"
+                if (pendingDownloadCount > 0) parts += "$pendingDownloadCount ready to re-download"
+            }
+        }
+        return if (parts.isEmpty()) {
+            when (languageCode) {
+                "ru" -> "Новых данных для восстановления не найдено (всё уже актуально)."
+                "fr" -> "Aucune nouvelle donnée à restaurer (tout est déjà à jour)."
+                "ko" -> "새로 복원할 데이터가 없습니다 (이미 최신 상태입니다)."
+                else -> "No new items needed restoring (everything was already up to date)."
+            }
+        } else {
+            parts.joinToString(" · ")
+        }
+    }
+
+    fun backupRedownloadButton(count: Int): String = when (languageCode) {
+        "ru" -> "Скачать заново (${trackCountText(count)})"
+        "fr" -> "Retélécharger ${trackCountText(count)}"
+        "ko" -> "${trackCountText(count)} 다시 다운로드"
+        else -> "Re-download ${trackCountText(count)}"
+    }
+
+    val backupFailedPrefix: String
+        get() = when (languageCode) {
+            "ru" -> "Ошибка экспорта"
+            "fr" -> "Échec de l’exportation"
+            "ko" -> "내보내기 실패"
+            else -> "Export failed"
+        }
+
+    val backupRestoreFailedPrefix: String
+        get() = when (languageCode) {
+            "ru" -> "Ошибка восстановления"
+            "fr" -> "Échec de la restauration"
+            "ko" -> "복원 실패"
+            else -> "Restore failed"
+        }
+
+    val miniPlayerArtworkBgTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Цвета обложки в миниплеере"
+            "fr" -> "Mini-lecteur aux couleurs de la pochette"
+            "ko" -> "미니 플레이어 앨범 아트 색상"
+            else -> "Artwork-matched miniplayer"
+        }
+
+    val miniPlayerArtworkBgSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Окрашивать миниплеер в оттенки обложки текущего трека, как в полноэкранном плеере"
+            "fr" -> "Teinter le mini-lecteur aux couleurs de la pochette du titre en cours"
+            "ko" -> "전체 화면 플레이어처럼 현재 곡의 커버 색상으로 미니 플레이어를 물들입니다"
+            else -> "Tint the miniplayer with colors from the playing song’s artwork, like the fullscreen player"
+        }
+
+    val miniPlayerArtworkIntensityLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Интенсивность оттенка миниплеера"
+            "fr" -> "Intensité de la teinte du mini-lecteur"
+            "ko" -> "미니 플레이어 색상 강도"
+            else -> "Miniplayer color intensity"
+        }
+
+    val miniPlayerAnimateBgTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Анимировать фон миниплеера"
+            "fr" -> "Animer le fond du mini-lecteur"
+            "ko" -> "미니 플레이어 배경 애니메이션"
+            else -> "Animate miniplayer background"
+        }
+
+    val miniPlayerAnimateBgSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Плавно переливать оттенки обложки внутри миниплеера"
+            "fr" -> "Faire onduler doucement les nuances de la pochette dans le mini-lecteur"
+            "ko" -> "앨범 커버 색상이 미니 플레이어 안에서 부드럽게 흐르도록 합니다"
+            else -> "Slowly drift and blend across the song cover’s colors inside the miniplayer"
+        }
+
+    val favoriteSong: String
+        get() = when (languageCode) {
+            "ru" -> "В «Любимые песни»"
+            "fr" -> "Ajouter aux Favoris"
+            "ko" -> "즐겨찾기에 추가"
+            else -> "Favorite"
+        }
+
+    val unfavoriteSong: String
+        get() = when (languageCode) {
+            "ru" -> "Убрать из «Любимых песен»"
+            "fr" -> "Retirer des Favoris"
+            "ko" -> "즐겨찾기에서 제거"
+            else -> "Remove Favorite"
+        }
+
+    fun favoritedSongNotice(title: String): String = when (languageCode) {
+        "ru" -> "Добавлено в «Любимые песни»: «$title»"
+        "fr" -> "Ajouté aux Favoris : « $title »"
+        "ko" -> "즐겨찾기에 추가됨: \"$title\""
+        else -> "Added to Favorite Songs: \"$title\""
+    }
+
+    fun unfavoritedSongNotice(title: String): String = when (languageCode) {
+        "ru" -> "Удалено из «Любимых песен»: «$title»"
+        "fr" -> "Retiré des Favoris : « $title »"
+        "ko" -> "즐겨찾기에서 제거됨: \"$title\""
+        else -> "Removed from Favorite Songs: \"$title\""
+    }
 }
 
 val EnglishStrings = SonoraStrings(

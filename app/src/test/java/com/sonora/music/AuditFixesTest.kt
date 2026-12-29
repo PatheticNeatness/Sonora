@@ -1,10 +1,15 @@
 package com.sonora.music
 
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
 import androidx.media3.common.Player
 import com.sonora.music.api.AppleAttributes
+import com.sonora.music.api.AppleMusicApi
 import com.sonora.music.api.AppleResource
 import com.sonora.music.core.Album
+import com.sonora.music.core.AppPrefsBackup
+import com.sonora.music.core.AppleSession
 import com.sonora.music.core.DynamicColorStyle
 import com.sonora.music.core.ExpressiveSeedPalette
 import com.sonora.music.core.OfflineKind
@@ -14,14 +19,29 @@ import com.sonora.music.core.Playlist
 import com.sonora.music.core.PlaylistSortOption
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
+import com.sonora.music.data.BACKUP_SCHEMA_VERSION
+import com.sonora.music.data.BackupExportSource
+import com.sonora.music.data.BackupManifest
+import com.sonora.music.data.BackupOptions
 import com.sonora.music.data.LibraryData
 import com.sonora.music.data.MusicDiskCache
+import com.sonora.music.data.PlaylistOverride
+import com.sonora.music.data.PlaylistOverridesData
+import com.sonora.music.data.backupJson
+import com.sonora.music.data.inspectBackupStream
+import com.sonora.music.data.isPortableOfflineTrack
+import com.sonora.music.data.localFileUri
+import com.sonora.music.data.readAndStageBackupArchive
 import com.sonora.music.data.reconcileLibrary
+import com.sonora.music.data.safeZipChild
 import com.sonora.music.data.toPlaylist
+import com.sonora.music.data.writeBackupArchive
 import com.sonora.music.download.planDownloads
 import com.sonora.music.download.preserveExtras
 import com.sonora.music.download.shouldPreserveOldCover
 import com.sonora.music.playback.PlaybackUiState
+import com.sonora.music.ui.ArtworkColorPalette
+import com.sonora.music.ui.ChromeBarColors
 import com.sonora.music.ui.EnglishStrings
 import com.sonora.music.ui.FrenchStrings
 import com.sonora.music.ui.KoreanStrings
@@ -30,6 +50,7 @@ import com.sonora.music.ui.buildRecentLibraryItems
 import com.sonora.music.ui.buildSeedColorScheme
 import com.sonora.music.ui.chromeBarColors
 import com.sonora.music.ui.collectionDownloads
+import com.sonora.music.ui.miniPlayerArtworkColors
 import com.sonora.music.ui.sortPlaylistsWithPinned
 import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertEquals
@@ -38,8 +59,14 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.serialization.encodeToString
 
 class AuditFixesTest {
 
@@ -340,5 +367,299 @@ class AuditFixesTest {
             assertTrue("every style label must be non-blank", labels.all { it.isNotBlank() })
             assertEquals("labels must be distinct per language", labels.size, labels.toSet().size)
         }
+    }
+
+    @Test
+    fun backupSafeZipChildRejectsZipSlipAndUnsafePaths() {
+        val root = Files.createTempDirectory("sonora-zipslip-test").toFile()
+        try {
+            assertNull(safeZipChild(root, "../evil.txt"))
+            assertNull(safeZipChild(root, "/etc/passwd"))
+            assertNull(safeZipChild(root, "offline/../../evil.txt"))
+            assertNull(safeZipChild(root, "offline\\..\\evil.txt"))
+            assertNull(safeZipChild(root, "C:\\Windows\\win.ini"))
+            assertNull(safeZipChild(root, "offline/./track/audio.m4a"))
+            assertNull(safeZipChild(root, ""))
+            assertNull(safeZipChild(root, "offline/track\u0000.m4a"))
+
+            val valid = safeZipChild(root, "offline/track_1/audio.flac")
+            assertNotNull(valid)
+            assertTrue(valid!!.canonicalPath.startsWith(root.canonicalPath + File.separator))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupArchiveRoundTripPreservesDataAndSplitsPortableVsDrmTracks() {
+        val root = Files.createTempDirectory("sonora-backup-roundtrip").toFile()
+        try {
+            val coversDir = File(root, "playlist_covers").apply { mkdirs() }
+            val coverFile = File(coversDir, "p.mix1.jpg").apply { writeBytes(byteArrayOf(11, 22, 33, 44)) }
+
+            val cacheDir = File(root, "music_cache").apply { mkdirs() }
+            val librarySnap = File(cacheDir, "library_v6_ru_123.json").apply { writeText("""{"savedAt":1,"value":{}}""") }
+            val creditsDir = File(cacheDir, "credits").apply { mkdirs() }
+            val creditSnap = File(creditsDir, "credits_100.json").apply { writeText("""{"savedAt":1,"value":{"trackKey":"100"}}""") }
+
+            val offlineRoot = File(root, "offline").apply { mkdirs() }
+            val portableDir = File(offlineRoot, "track_100").apply { mkdirs() }
+            val portableAudio = File(portableDir, "audio.flac").apply { writeBytes(ByteArray(4096) { (it % 127).toByte() }) }
+            val portableLyrics = File(portableDir, "lyrics.json").apply { writeText("""{"lines":["hello"]}""") }
+            val portableCredits = File(portableDir, "credits.json").apply { writeText("""{"trackKey":"100","title":"Song A"}""") }
+            val portableCover = File(portableDir, "cover_1200.jpg").apply { writeBytes(byteArrayOf(1, 2, 3, 4, 5)) }
+
+            val drmDir = File(offlineRoot, "track_200").apply { mkdirs() }
+            File(drmDir, "main.m3u8").apply { writeText("#EXTM3U\nseg0.m4s\n") }
+            File(drmDir, "seg0.m4s").apply { writeBytes(ByteArray(2048) { 9 }) }
+            File(drmDir, "lyrics.json").apply { writeText("""{"lines":["world"]}""") }
+            File(drmDir, "cover.jpg").apply { writeBytes(byteArrayOf(6, 7, 8)) }
+
+            val portableEntry = OfflineTrack(
+                track = Track(id = "100", title = "Song A", artist = "Artist A", catalogId = "100"),
+                kind = OfflineKind.FULL,
+                dirName = "track_100",
+                mainFile = portableAudio.name,
+                mainPssh = null,
+                bytes = portableAudio.length(),
+                hasLyrics = true,
+                artworkUri = localFileUri(portableCover, 1000L),
+                artworkQuality = 1200,
+            )
+            val drmEntry = OfflineTrack(
+                track = Track(id = "200", title = "Song B", artist = "Artist B", catalogId = "200"),
+                kind = OfflineKind.FULL,
+                dirName = "track_200",
+                mainFile = "main.m3u8",
+                mainPssh = "AAAAW3Bzc2gAAAAA",
+                mainKeySetId = "device-bound-keyset-id",
+                bytes = 2048L,
+                hasLyrics = true,
+                artworkUri = localFileUri(File(drmDir, "cover.jpg"), 1000L),
+            )
+            assertTrue(isPortableOfflineTrack(portableEntry))
+            assertFalse(isPortableOfflineTrack(drmEntry))
+
+            val prefsBackup = AppPrefsBackup(
+                themeMode = "DARK",
+                language = "RUSSIAN",
+                dynamicColor = true,
+                dynamicColorStyle = "VIBRANT",
+                expressiveSeedPalette = "CORAL",
+                chromeDynamicColorEnabled = true,
+                chromeDynamicColorPercent = 75,
+                preferredStorefront = "ru",
+                streamingQuality = "LOSSLESS",
+                downloadQuality = "HI_RES_LOSSLESS",
+                pinnedPlaylistIds = listOf("p.mix1", "p.mix2"),
+                recentSearches = listOf("Infected Mushroom", "Masterplan"),
+                playlistPositions = mapOf("ru:playlist:true:p.mix1:123" to "14:0:100"),
+            )
+            val session = AppleSession(
+                mediaUserToken = "test-mut-token",
+                developerToken = "test-dev-token",
+                storefront = "ru",
+                cookieJar = "media-user-token=test-mut-token",
+                canPlayCatalog = true,
+                subscriptionType = "active",
+                savedAt = 1798400000000L,
+            )
+            val overrides = PlaylistOverridesData(
+                overrides = mapOf("p.mix1" to PlaylistOverride(coverUri = localFileUri(coverFile, 1L), title = "Custom Mix")),
+                hiddenIds = setOf("p.hidden"),
+            )
+
+            val source = BackupExportSource(
+                appVersionName = "1.12.2",
+                appVersionCode = 74,
+                settings = prefsBackup,
+                session = session,
+                playlistOverrides = overrides,
+                playlistCoversDir = coversDir,
+                musicCacheDir = cacheDir,
+                offlineTracks = listOf(portableEntry, drmEntry),
+                offlineRootDir = offlineRoot,
+                createdAt = 1798450000000L,
+            )
+
+            val zipBuffer = ByteArrayOutputStream()
+            val exportResult = writeBackupArchive(
+                output = zipBuffer,
+                source = source,
+                options = BackupOptions(
+                    includeSettings = true,
+                    includePlaylists = true,
+                    includeSession = true,
+                    includeOfflineTracks = true,
+                    includeOfflineAudio = true,
+                ),
+            )
+            val archiveBytes = zipBuffer.toByteArray()
+            assertEquals(archiveBytes.size.toLong(), exportResult.archiveBytes)
+
+            val inspected = inspectBackupStream(ByteArrayInputStream(archiveBytes))
+            assertEquals(BACKUP_SCHEMA_VERSION, inspected.schemaVersion)
+            assertEquals("1.12.2", inspected.appVersionName)
+            assertTrue(inspected.includesSettings)
+            assertTrue(inspected.includesSession)
+            assertEquals("ru", inspected.sessionStorefront)
+            assertTrue(inspected.includesPlaylists)
+            assertEquals(1, inspected.playlistOverrideCount)
+            assertEquals(1, inspected.playlistCoverCount)
+            assertEquals(2, inspected.cacheSnapshotCount)
+            assertTrue(inspected.includesOfflineTracks)
+            assertEquals(2, inspected.offlineTrackCount)
+            assertEquals(1, inspected.portableAudioCount)
+            assertTrue(inspected.portableAudioBytes >= portableAudio.length())
+
+            val stagingDir = File(root, "staging")
+            val staged = readAndStageBackupArchive(
+                input = ByteArrayInputStream(archiveBytes),
+                stagingDir = stagingDir,
+                totalArchiveBytes = archiveBytes.size.toLong(),
+            )
+            assertEquals(prefsBackup, staged.settings)
+            assertEquals(session, staged.session)
+            assertEquals(overrides, staged.playlistOverrides)
+            assertEquals(coverFile.readBytes().toList(), File(staged.stagedCoversDir, "p.mix1.jpg").readBytes().toList())
+            assertEquals(librarySnap.readText(), File(staged.stagedCacheDir, librarySnap.name).readText())
+            assertEquals(creditSnap.readText(), File(File(staged.stagedCacheDir, "credits"), creditSnap.name).readText())
+
+            assertEquals(2, staged.offlineEntries.size)
+            val restoredPortable = staged.offlineEntries.first { it.offlineTrack.track.id == "100" }
+            assertTrue(restoredPortable.audioIncluded)
+            assertEquals("cover_1200.jpg", restoredPortable.artworkFileName)
+            assertNull(restoredPortable.offlineTrack.mainKeySetId)
+            val stagedPortableDir = File(staged.stagedOfflineDir, restoredPortable.archiveDirName)
+            assertEquals(portableAudio.readBytes().toList(), File(stagedPortableDir, "audio.flac").readBytes().toList())
+            assertEquals(portableLyrics.readText(), File(stagedPortableDir, "lyrics.json").readText())
+            assertEquals(portableCredits.readText(), File(stagedPortableDir, "credits.json").readText())
+            assertTrue(File(stagedPortableDir, "cover_1200.jpg").isFile)
+
+            val restoredDrm = staged.offlineEntries.first { it.offlineTrack.track.id == "200" }
+            assertFalse(restoredDrm.audioIncluded)
+            assertNull("Widevine keySetId must never be exported", restoredDrm.offlineTrack.mainKeySetId)
+            val stagedDrmDir = File(staged.stagedOfflineDir, restoredDrm.archiveDirName)
+            assertFalse("DRM audio playlist should not be copied", File(stagedDrmDir, "main.m3u8").exists())
+            assertFalse("DRM audio segment should not be copied", File(stagedDrmDir, "seg0.m4s").exists())
+            assertTrue("Lyrics should still be bundled", File(stagedDrmDir, "lyrics.json").isFile)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupImportRejectsArchiveContainingZipSlipEntry() {
+        val root = Files.createTempDirectory("sonora-zipslip-archive").toFile()
+        try {
+            val baos = ByteArrayOutputStream()
+            ZipOutputStream(baos).use { zos ->
+                zos.putNextEntry(ZipEntry("manifest.json"))
+                zos.write(backupJson.encodeToString(BackupManifest(schemaVersion = BACKUP_SCHEMA_VERSION)).encodeToByteArray())
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("offline/../../escaped.txt"))
+                zos.write("pwned".encodeToByteArray())
+                zos.closeEntry()
+            }
+            val stagingDir = File(root, "staging")
+            var threw = false
+            try {
+                readAndStageBackupArchive(ByteArrayInputStream(baos.toByteArray()), stagingDir)
+            } catch (_: IOException) {
+                threw = true
+            }
+            assertTrue("Expected IOException for Zip-Slip entry", threw)
+            assertFalse(File(root, "escaped.txt").exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupLocalizationStringsExistAcrossAllFourLanguages() {
+        val allStrings = listOf(EnglishStrings, RussianStrings, FrenchStrings, KoreanStrings)
+        for (s in allStrings) {
+            assertTrue(s.settingsCategoryBackup.isNotBlank())
+            assertTrue(s.backupExportButton.isNotBlank())
+            assertTrue(s.backupImportButton.isNotBlank())
+            assertTrue(s.backupSessionPrivacyWarning.isNotBlank())
+            assertTrue(s.backupExportSuccess("12.4 MB", 10, 8).isNotBlank())
+            assertTrue(s.backupRestoreSummary(true, true, 2, 5, 8, 2).isNotBlank())
+            assertTrue(s.backupRedownloadButton(3).isNotBlank())
+        }
+        assertEquals(4, allStrings.map { it.settingsCategoryBackup }.toSet().size)
+    }
+
+    @Test
+    fun miniPlayerArtworkColorsMaintainsContrastAcrossIntensitiesAndThemes() {
+        val palette = ArtworkColorPalette(
+            base = Color(0xFF1A1026),
+            primary = Color(0xFF7A2E62),
+            secondary = Color(0xFF1F4C73),
+            accent = Color(0xFFA8425E),
+        )
+        val lightScheme = lightColorScheme()
+        val lightBase = ChromeBarColors(
+            container = lightScheme.surfaceContainerHigh,
+            content = lightScheme.onSurface,
+            secondaryContent = lightScheme.onSurfaceVariant,
+            border = null,
+        )
+        assertEquals(lightBase, miniPlayerArtworkColors(lightBase, palette, enabled = false, intensityPercent = 80))
+        assertEquals(lightBase, miniPlayerArtworkColors(lightBase, palette, enabled = true, intensityPercent = 0))
+
+        // Low tint on a light theme keeps dark readable text; high tint flips cleanly to crisp white.
+        val lightLow = miniPlayerArtworkColors(lightBase, palette, enabled = true, intensityPercent = 15)
+        assertEquals(lightBase.content, lightLow.content)
+        assertNotNull(lightLow.border)
+
+        val lightHigh = miniPlayerArtworkColors(lightBase, palette, enabled = true, intensityPercent = 85)
+        assertEquals(Color.White, lightHigh.content)
+        assertTrue(lightHigh.border!!.alpha > lightLow.border!!.alpha)
+
+        val darkScheme = darkColorScheme()
+        val darkBase = ChromeBarColors(
+            container = darkScheme.surfaceContainerHigh,
+            content = darkScheme.onSurface,
+            secondaryContent = darkScheme.onSurfaceVariant,
+            border = null,
+        )
+        val darkFull = miniPlayerArtworkColors(darkBase, palette, enabled = true, intensityPercent = 100)
+        assertEquals(Color.White, darkFull.content)
+        assertNotNull(darkFull.border)
+    }
+
+    @Test
+    fun parseSongRatingsJsonHandlesFavoritesDislikesAndMalformedBodies() {
+        val payload = """
+            {
+              "data": [
+                { "id": "12345", "type": "ratings", "attributes": { "value": 1 } },
+                { "id": "67890", "type": "ratings", "attributes": { "value": -1 } },
+                { "id": "missing", "type": "ratings" }
+              ]
+            }
+        """.trimIndent()
+        val parsed = AppleMusicApi.parseSongRatingsJson(payload)
+        assertEquals(mapOf("12345" to 1, "67890" to -1), parsed)
+        assertEquals(emptyMap<String, Int>(), AppleMusicApi.parseSongRatingsJson("{}"))
+        assertEquals(emptyMap<String, Int>(), AppleMusicApi.parseSongRatingsJson("not-json"))
+    }
+
+    @Test
+    fun miniPlayerAndFavoriteStringsExistAcrossAllFourLanguages() {
+        val allStrings = listOf(EnglishStrings, RussianStrings, FrenchStrings, KoreanStrings)
+        for (s in allStrings) {
+            assertTrue(s.miniPlayerArtworkBgTitle.isNotBlank())
+            assertTrue(s.miniPlayerArtworkIntensityLabel.isNotBlank())
+            assertTrue(s.miniPlayerAnimateBgTitle.isNotBlank())
+            assertTrue(s.favoriteSong.isNotBlank())
+            assertTrue(s.unfavoriteSong.isNotBlank())
+            assertTrue(s.favoritedSongNotice("Test").isNotBlank())
+            assertTrue(s.unfavoritedSongNotice("Test").isNotBlank())
+        }
+        assertEquals(4, allStrings.map { it.miniPlayerArtworkBgTitle }.toSet().size)
+        assertEquals(4, allStrings.map { it.favoriteSong }.toSet().size)
     }
 }

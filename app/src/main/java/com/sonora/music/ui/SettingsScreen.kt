@@ -9,6 +9,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -50,8 +52,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
@@ -64,6 +71,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -92,6 +100,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -132,7 +141,12 @@ import com.sonora.music.core.SoundEnhancementPreset
 import com.sonora.music.core.SoundEnhancementSettings
 import com.sonora.music.core.ThemeMode
 import com.sonora.music.core.formatBytes
+import com.sonora.music.data.BackupManager
+import com.sonora.music.data.BackupManifest
+import com.sonora.music.data.BackupOptions
+import com.sonora.music.data.ImportResult
 import com.sonora.music.data.MusicRepository
+import com.sonora.music.download.DownloadRepository
 import com.sonora.music.fairplay.NativeFairPlay
 import com.sonora.music.transcode.TranscodeCapabilities
 import com.sonora.music.update.UpdateChecker
@@ -151,6 +165,7 @@ private enum class SettingsPage {
     APPEARANCE,
     AUDIO,
     LIBRARY,
+    BACKUP,
     UPDATES,
 }
 
@@ -160,11 +175,14 @@ fun SettingsScreen(
     prefs: AppPrefs,
     sessionStore: SessionStore,
     repo: MusicRepository,
+    backup: BackupManager,
+    downloads: DownloadRepository,
     updater: UpdateChecker,
     onUpdate: (AppReleaseInfo) -> Unit,
     nativeFairPlay: NativeFairPlay,
     onBack: () -> Unit = {},
     onSignIn: () -> Unit,
+    onDataRestored: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -217,6 +235,92 @@ fun SettingsScreen(
     var subscriptionChecking by remember { mutableStateOf(false) }
     var subscriptionError by remember { mutableStateOf(false) }
     var subscriptionRefreshTick by remember { mutableIntStateOf(0) }
+
+    val downloadedEntries by downloads.downloads.collectAsStateWithLifecycle()
+    val audioSummary = remember(downloadedEntries) { backup.summarizePortableOfflineAudio() }
+    var exportSettings by rememberSaveable { mutableStateOf(true) }
+    var exportPlaylists by rememberSaveable { mutableStateOf(true) }
+    var exportSession by rememberSaveable { mutableStateOf(session != null) }
+    var exportOffline by rememberSaveable { mutableStateOf(true) }
+    var exportOfflineAudio by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(session != null) {
+        if (session == null) exportSession = false
+    }
+    var backupBusy by remember { mutableStateOf(false) }
+    var backupStatusLabel by remember { mutableStateOf<String?>(null) }
+    var backupProgress by remember { mutableFloatStateOf(-1f) }
+    var exportSuccessMessage by remember { mutableStateOf<String?>(null) }
+    var backupErrorMessage by remember { mutableStateOf<String?>(null) }
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingImportManifest by remember { mutableStateOf<BackupManifest?>(null) }
+    var lastImportResult by remember { mutableStateOf<ImportResult?>(null) }
+    var redownloadQueuedMessage by remember { mutableStateOf<String?>(null) }
+
+    val exportOptions = BackupOptions(
+        includeSettings = exportSettings,
+        includePlaylists = exportPlaylists,
+        includeSession = exportSession && session != null,
+        includeOfflineTracks = exportOffline,
+        includeOfflineAudio = exportOffline && exportOfflineAudio && audioSummary.portableCount > 0,
+    )
+
+    val exportDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { destUri ->
+        if (destUri == null) return@rememberLauncherForActivityResult
+        val optionsSnapshot = exportOptions
+        backupBusy = true
+        backupStatusLabel = strings.backupExporting
+        backupProgress = 0f
+        exportSuccessMessage = null
+        backupErrorMessage = null
+        scope.launch {
+            try {
+                val result = backup.exportBackup(destUri, optionsSnapshot) { fraction ->
+                    backupProgress = fraction
+                }
+                exportSuccessMessage = strings.backupExportSuccess(
+                    sizeLabel = formatBytes(result.archiveBytes),
+                    trackCount = result.manifest.offlineTrackCount,
+                    audioCount = result.manifest.portableAudioCount,
+                )
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Throwable) {
+                backupErrorMessage = "${strings.backupFailedPrefix}: ${error.message ?: strings.somethingWentWrong}"
+            } finally {
+                backupBusy = false
+                backupStatusLabel = null
+                backupProgress = -1f
+            }
+        }
+    }
+
+    val importDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { sourceUri ->
+        if (sourceUri == null) return@rememberLauncherForActivityResult
+        backupBusy = true
+        backupStatusLabel = strings.backupInspecting
+        backupProgress = -1f
+        backupErrorMessage = null
+        redownloadQueuedMessage = null
+        scope.launch {
+            try {
+                val manifest = backup.inspectBackup(sourceUri)
+                pendingImportUri = sourceUri
+                pendingImportManifest = manifest
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Throwable) {
+                backupErrorMessage = "${strings.backupRestoreFailedPrefix}: ${error.message ?: strings.somethingWentWrong}"
+            } finally {
+                backupBusy = false
+                backupStatusLabel = null
+                backupProgress = -1f
+            }
+        }
+    }
 
     // Refresh the Apple Music subscription state whenever Settings opens or the account changes.
     // Apple exposes this on /v1/me/account?meta=subscription as meta.subscription.active.
@@ -645,6 +749,108 @@ fun SettingsScreen(
         )
     }
 
+    val confirmManifest = pendingImportManifest
+    val confirmUri = pendingImportUri
+    if (confirmManifest != null && confirmUri != null) {
+        val dateText = remember(confirmManifest.createdAt) {
+            java.text.DateFormat.getDateTimeInstance(
+                java.text.DateFormat.MEDIUM,
+                java.text.DateFormat.SHORT,
+            ).format(java.util.Date(confirmManifest.createdAt))
+        }
+        AlertDialog(
+            onDismissRequest = {
+                pendingImportManifest = null
+                pendingImportUri = null
+            },
+            title = { Text(strings.backupConfirmTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings.backupManifestCreated(
+                            confirmManifest.appVersionName.ifBlank { "?" },
+                            dateText,
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (confirmManifest.includesSettings) {
+                            Text("• ${strings.backupOptionSettingsTitle}", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (confirmManifest.includesSession) {
+                            Text(
+                                "• ${strings.backupManifestSessionLine(confirmManifest.sessionStorefront)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        if (confirmManifest.includesPlaylists) {
+                            Text(
+                                "• ${strings.backupManifestPlaylistsLine(confirmManifest.playlistOverrideCount, confirmManifest.playlistCoverCount, confirmManifest.cacheSnapshotCount)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        if (confirmManifest.includesOfflineTracks) {
+                            Text(
+                                "• ${strings.backupManifestOfflineLine(confirmManifest.offlineTrackCount, confirmManifest.portableAudioCount, formatBytes(confirmManifest.portableAudioBytes))}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                    Text(
+                        text = strings.backupConfirmMergeNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val targetUri = confirmUri
+                        pendingImportManifest = null
+                        pendingImportUri = null
+                        backupBusy = true
+                        backupStatusLabel = strings.backupImporting
+                        backupProgress = -1f
+                        backupErrorMessage = null
+                        lastImportResult = null
+                        redownloadQueuedMessage = null
+                        scope.launch {
+                            try {
+                                val result = backup.importBackup(targetUri) { fraction ->
+                                    backupProgress = fraction
+                                }
+                                lastImportResult = result
+                                onDataRestored()
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (error: Throwable) {
+                                backupErrorMessage = "${strings.backupRestoreFailedPrefix}: ${error.message ?: strings.somethingWentWrong}"
+                            } finally {
+                                backupBusy = false
+                                backupStatusLabel = null
+                                backupProgress = -1f
+                            }
+                        }
+                    },
+                ) {
+                    Text(strings.backupConfirmButton)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingImportManifest = null
+                        pendingImportUri = null
+                    },
+                ) {
+                    Text(strings.cancel)
+                }
+            },
+        )
+    }
+
     BackHandler(enabled = activePage != SettingsPage.HUB) {
         activePage = SettingsPage.HUB
     }
@@ -655,6 +861,7 @@ fun SettingsScreen(
         SettingsPage.APPEARANCE -> strings.settingsCategoryAppearance
         SettingsPage.AUDIO -> strings.settingsCategoryAudio
         SettingsPage.LIBRARY -> strings.settingsCategoryLibrary
+        SettingsPage.BACKUP -> strings.settingsCategoryBackup
         SettingsPage.UPDATES -> strings.sectionUpdatesAbout
     }
 
@@ -752,6 +959,19 @@ fun SettingsScreen(
                                 title = strings.settingsCategoryLibrary,
                                 subtitle = librarySummary,
                                 onClick = { activePage = SettingsPage.LIBRARY },
+                            )
+                        }
+                        item {
+                            val backupSummary = if (audioSummary.totalOfflineCount > 0) {
+                                "${strings.trackCountText(audioSummary.totalOfflineCount)} · ${formatBytes(audioSummary.portableBytes)}"
+                            } else {
+                                strings.backupHubSubtitle
+                            }
+                            SettingsCategoryCard(
+                                icon = Icons.Rounded.Backup,
+                                title = strings.settingsCategoryBackup,
+                                subtitle = backupSummary,
+                                onClick = { activePage = SettingsPage.BACKUP },
                             )
                         }
                         item {
@@ -1038,6 +1258,9 @@ fun SettingsScreen(
                                 chromeDynamicPercent = settings.chromeDynamicColorPercent,
                                 progressBarStyle = settings.nowPlayingProgressBarStyle,
                                 artworkBackground = settings.nowPlayingArtworkBackground,
+                                miniPlayerArtworkBackground = settings.miniPlayerArtworkBackground,
+                                miniPlayerArtworkIntensityPercent = settings.miniPlayerArtworkIntensityPercent,
+                                miniPlayerAnimateBackground = settings.miniPlayerAnimateBackground,
                             )
                         }
                         item { SettingsSectionLabel(strings.settingsGroupDynamicColors) }
@@ -1206,6 +1429,34 @@ fun SettingsScreen(
                                     onCheckedChange = { prefs.setNowPlayingAnimateBackground(it) },
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                SettingsSwitchRow(
+                                    title = strings.miniPlayerArtworkBgTitle,
+                                    subtitle = strings.miniPlayerArtworkBgSubtitle,
+                                    checked = settings.miniPlayerArtworkBackground,
+                                    onCheckedChange = { prefs.setMiniPlayerArtworkBackground(it) },
+                                )
+                                if (settings.miniPlayerArtworkBackground) {
+                                    SoundBoostSlider(
+                                        label = strings.miniPlayerArtworkIntensityLabel,
+                                        percent = settings.miniPlayerArtworkIntensityPercent,
+                                        onPercentChange = { prefs.setMiniPlayerArtworkIntensityPercent(it) },
+                                        signed = false,
+                                        steps = 19,
+                                    )
+                                    SettingsSwitchRow(
+                                        title = strings.miniPlayerAnimateBgTitle,
+                                        subtitle = strings.miniPlayerAnimateBgSubtitle,
+                                        checked = settings.miniPlayerAnimateBackground,
+                                        onCheckedChange = { prefs.setMiniPlayerAnimateBackground(it) },
+                                    )
+                                    MiniPlayerArtworkPreview(
+                                        chromeDynamicEnabled = settings.chromeDynamicColorEnabled,
+                                        chromeDynamicPercent = settings.chromeDynamicColorPercent,
+                                        intensityPercent = settings.miniPlayerArtworkIntensityPercent,
+                                        animate = settings.miniPlayerAnimateBackground,
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1349,6 +1600,328 @@ fun SettingsScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.primary,
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsPage.BACKUP -> {
+                        item { SettingsSectionLabel(strings.backupExportSectionTitle) }
+                        item {
+                            SettingsGroupCard {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.FileUpload,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            strings.backupExportSectionTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            strings.backupExportSectionSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                SettingsSwitchRow(
+                                    title = strings.backupOptionSettingsTitle,
+                                    subtitle = strings.backupOptionSettingsSubtitle,
+                                    checked = exportSettings,
+                                    enabled = !backupBusy,
+                                    onCheckedChange = { exportSettings = it },
+                                )
+                                SettingsSwitchRow(
+                                    title = strings.backupOptionPlaylistsTitle,
+                                    subtitle = strings.backupOptionPlaylistsSubtitle,
+                                    checked = exportPlaylists,
+                                    enabled = !backupBusy,
+                                    onCheckedChange = { exportPlaylists = it },
+                                )
+                                SettingsSwitchRow(
+                                    title = strings.backupOptionSessionTitle,
+                                    subtitle = session?.let {
+                                        strings.backupOptionSessionSubtitleSignedIn(it.storefront)
+                                    } ?: strings.backupOptionSessionSubtitleSignedOut,
+                                    checked = exportSession && session != null,
+                                    enabled = !backupBusy && session != null,
+                                    onCheckedChange = { exportSession = it },
+                                )
+                                if (exportSession && session != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.WarningAmber,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.size(18.dp).padding(top = 1.dp),
+                                            )
+                                            Text(
+                                                text = strings.backupSessionPrivacyWarning,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+                                SettingsSwitchRow(
+                                    title = strings.backupOptionOfflineTitle,
+                                    subtitle = strings.backupOptionOfflineSubtitle(audioSummary.totalOfflineCount),
+                                    checked = exportOffline,
+                                    enabled = !backupBusy,
+                                    onCheckedChange = { exportOffline = it },
+                                )
+                                if (exportOffline && audioSummary.totalOfflineCount > 0) {
+                                    Box(modifier = Modifier.padding(start = 14.dp)) {
+                                        SettingsSwitchRow(
+                                            title = strings.backupOptionOfflineAudioTitle,
+                                            subtitle = strings.backupOptionOfflineAudioSubtitle(
+                                                portableCount = audioSummary.portableCount,
+                                                portableSize = formatBytes(audioSummary.portableBytes),
+                                                deviceBoundCount = audioSummary.deviceBoundCount,
+                                            ),
+                                            checked = exportOfflineAudio && audioSummary.portableCount > 0,
+                                            enabled = !backupBusy && audioSummary.portableCount > 0,
+                                            onCheckedChange = { exportOfflineAudio = it },
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    onClick = {
+                                        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                                            .format(java.util.Date())
+                                        exportDocumentLauncher.launch("Sonora-backup-$stamp.zip")
+                                    },
+                                    enabled = !backupBusy && exportOptions.hasAnySelection,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Backup,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(strings.backupExportButton)
+                                }
+
+                                if (backupBusy && backupStatusLabel == strings.backupExporting) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = if (backupProgress >= 0f) {
+                                                "${strings.backupExporting} ${(backupProgress * 100).roundToInt()}%"
+                                            } else {
+                                                strings.backupExporting
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        if (backupProgress >= 0f) {
+                                            LinearProgressIndicator(
+                                                progress = { backupProgress.coerceIn(0f, 1f) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                        }
+                                    }
+                                }
+
+                                exportSuccessMessage?.let { success ->
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = success,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item { SettingsSectionLabel(strings.backupImportSectionTitle) }
+                        item {
+                            SettingsGroupCard {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            strings.backupImportSectionTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            strings.backupImportSectionSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        importDocumentLauncher.launch(
+                                            arrayOf(
+                                                "application/zip",
+                                                "application/x-zip-compressed",
+                                                "application/octet-stream",
+                                                "*/*",
+                                            ),
+                                        )
+                                    },
+                                    enabled = !backupBusy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(strings.backupImportButton)
+                                }
+
+                                if (backupBusy && backupStatusLabel != strings.backupExporting) {
+                                    val label = backupStatusLabel ?: strings.backupImporting
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = if (backupProgress >= 0f) {
+                                                "$label ${(backupProgress * 100).roundToInt()}%"
+                                            } else {
+                                                label
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        if (backupProgress >= 0f) {
+                                            LinearProgressIndicator(
+                                                progress = { backupProgress.coerceIn(0f, 1f) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                        }
+                                    }
+                                }
+
+                                backupErrorMessage?.let { err ->
+                                    Text(
+                                        text = err,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+
+                                lastImportResult?.let { restored ->
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Text(
+                                                    text = strings.backupRestoreCompleteTitle,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                )
+                                            }
+                                            Text(
+                                                text = strings.backupRestoreSummary(
+                                                    settings = restored.restoredSettings,
+                                                    session = restored.restoredSession,
+                                                    covers = restored.restoredPlaylistCovers,
+                                                    caches = restored.restoredCacheSnapshots,
+                                                    offlineAudio = restored.restoredOfflineAudio,
+                                                    pendingDownloadCount = restored.tracksNeedingDownload.size,
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            )
+                                            if (restored.tracksNeedingDownload.isNotEmpty()) {
+                                                Button(
+                                                    onClick = {
+                                                        val queued = downloads.enqueueAll(restored.tracksNeedingDownload)
+                                                        redownloadQueuedMessage = if (queued > 0) {
+                                                            strings.queuedSongsNotice(queued)
+                                                        } else {
+                                                            strings.allSongsAlreadyDownloadedNotice
+                                                        }
+                                                    },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Download,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(strings.backupRedownloadButton(restored.tracksNeedingDownload.size))
+                                                }
+                                            }
+                                            redownloadQueuedMessage?.let { note ->
+                                                Text(
+                                                    text = note,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1592,6 +2165,9 @@ private fun AppearanceLivePreviewStrip(
     chromeDynamicPercent: Int,
     progressBarStyle: PlayerProgressBarStyle,
     artworkBackground: Boolean,
+    miniPlayerArtworkBackground: Boolean = false,
+    miniPlayerArtworkIntensityPercent: Int = 75,
+    miniPlayerAnimateBackground: Boolean = true,
 ) {
     val strings = LocalStrings.current
     val scheme = MaterialTheme.colorScheme
@@ -1700,18 +2276,70 @@ private fun AppearanceLivePreviewStrip(
                     }
                     // Tinted miniplayer + floating nav pill
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
+                        val previewArtPalette = remember {
+                            ArtworkColorPalette(
+                                base = Color(0xFF1A1026),
+                                primary = Color(0xFF7A2E62),
+                                secondary = Color(0xFF1F4C73),
+                                accent = Color(0xFFA8425E),
+                            )
+                        }
+                        val miniEffective = remember(rawBarColors, previewArtPalette, miniPlayerArtworkBackground, miniPlayerArtworkIntensityPercent) {
+                            miniPlayerArtworkColors(
+                                base = rawBarColors,
+                                palette = previewArtPalette,
+                                enabled = miniPlayerArtworkBackground,
+                                intensityPercent = miniPlayerArtworkIntensityPercent,
+                            )
+                        }
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(barBg)
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                .background(barBg),
                         ) {
-                            Box(Modifier.size(14.dp).clip(RoundedCornerShape(4.dp)).background(primary.copy(alpha = 0.3f)))
-                            Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(barFg.copy(alpha = 0.85f)))
-                            Icon(Icons.Rounded.PlayArrow, null, tint = barFg, modifier = Modifier.size(11.dp))
+                            if (miniPlayerArtworkBackground && miniPlayerArtworkIntensityPercent > 0) {
+                                MiniPlayerArtworkBackground(
+                                    palette = previewArtPalette,
+                                    baseContainer = barBg,
+                                    intensity = miniPlayerArtworkIntensityPercent / 100f,
+                                    animate = miniPlayerAnimateBackground,
+                                    modifier = Modifier.matchParentSize(),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(14.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(
+                                            if (miniPlayerArtworkBackground) {
+                                                Brush.linearGradient(listOf(previewArtPalette.accent, previewArtPalette.secondary))
+                                            } else {
+                                                Brush.linearGradient(listOf(primary.copy(alpha = 0.35f), primary.copy(alpha = 0.35f)))
+                                            },
+                                        ),
+                                )
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background((if (miniPlayerArtworkBackground) miniEffective.content else barFg).copy(alpha = 0.85f)),
+                                )
+                                Icon(
+                                    Icons.Rounded.PlayArrow,
+                                    null,
+                                    tint = if (miniPlayerArtworkBackground) miniEffective.content else barFg,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier
@@ -1924,6 +2552,93 @@ private fun PreviewPhoneFrame(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun MiniPlayerArtworkPreview(
+    chromeDynamicEnabled: Boolean,
+    chromeDynamicPercent: Int,
+    intensityPercent: Int,
+    animate: Boolean,
+) {
+    val baseChrome = chromeBarColors(MaterialTheme.colorScheme, chromeDynamicEnabled, chromeDynamicPercent)
+    val samplePalette = remember {
+        ArtworkColorPalette(
+            base = Color(0xFF1A1026),
+            primary = Color(0xFF7A2E62),
+            secondary = Color(0xFF1F4C73),
+            accent = Color(0xFFA8425E),
+        )
+    }
+    val effective = remember(baseChrome, samplePalette, intensityPercent) {
+        miniPlayerArtworkColors(baseChrome, samplePalette, enabled = true, intensityPercent = intensityPercent)
+    }
+    val contentColor by animateColorAsState(effective.content, tween(240), label = "miniPrevFg")
+    val secondaryColor by animateColorAsState(effective.secondaryContent, tween(240), label = "miniPrevSub")
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = Color.Transparent,
+        contentColor = contentColor,
+        border = effective.border?.let { BorderStroke(1.dp, it) },
+    ) {
+        Box {
+            MiniPlayerArtworkBackground(
+                palette = samplePalette,
+                baseContainer = baseChrome.container,
+                intensity = intensityPercent.coerceIn(0, 100) / 100f,
+                animate = animate,
+                modifier = Modifier.matchParentSize(),
+            )
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Brush.linearGradient(listOf(samplePalette.accent, samplePalette.secondary))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Sonora",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = contentColor,
+                        )
+                        Text(
+                            text = "Artwork tint · $intensityPercent%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = secondaryColor,
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { 0.42f },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    color = contentColor.copy(alpha = 0.85f),
+                    trackColor = Color.Transparent,
+                )
+            }
+        }
     }
 }
 

@@ -60,6 +60,7 @@ import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Track
 import com.sonora.music.core.formatBytes
+import com.sonora.music.data.MusicRepository
 import com.sonora.music.download.DownloadProgress
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.download.DownloadStatus
@@ -119,6 +120,7 @@ internal fun rememberLicenseCheck(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadsScreen(
+    repo: MusicRepository,
     downloads: DownloadRepository,
     playback: PlaybackCoordinator,
     session: AppleSession?,
@@ -126,6 +128,10 @@ fun DownloadsScreen(
     onFocusHandled: () -> Unit = {},
     onSignIn: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    val signedIn = session != null
+    val favoriteKeys by repo.favoriteTrackKeys.collectAsStateWithLifecycle()
+    val toggleFavorite = rememberFavoriteToggle(repo, signedIn, onSignIn)
     val indexFailed by downloads.indexFailed.collectAsStateWithLifecycle()
     val saved by downloads.downloads.collectAsStateWithLifecycle()
     val checkLicenses = rememberLicenseCheck(downloads, session != null, onSignIn)
@@ -354,11 +360,21 @@ fun DownloadsScreen(
                             Icon(Icons.Rounded.PlayArrow, contentDescription = strings.play)
                         }
                         Box {
-                            IconButton(onClick = { rowMenuOpen = true }) {
+                            IconButton(onClick = {
+                                rowMenuOpen = true
+                                if (signedIn) scope.launch { repo.refreshSongFavorites(listOf(entry.track)) }
+                            }) {
                                 Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
                             }
                             if (rowMenuOpen) {
                                 DropdownMenu(expanded = true, onDismissRequest = { rowMenuOpen = false }) {
+                                    FavoriteMenuItem(
+                                        isFavorited = entry.track.stableKey in favoriteKeys,
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            toggleFavorite(entry.track)
+                                        },
+                                    )
                                     if (entry.requiresOnlineLicense) {
                                         FixLicenseMenuItem(
                                             enabled = licenseStep == null,

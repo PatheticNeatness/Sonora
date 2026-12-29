@@ -551,6 +551,7 @@ fun SonoraRoot() {
                                         onOpenAlbum = { route = Route.AlbumRoute(it) },
                                     )
                                     else -> DownloadsScreen(
+                                        repo = container.repo,
                                         downloads = container.downloads,
                                         playback = container.playback,
                                         session = session,
@@ -657,6 +658,9 @@ fun SonoraRoot() {
                 playback = container.playback,
                 tabs = tabs,
                 selectedTab = safeTab,
+                miniPlayerArtworkBackground = settings.miniPlayerArtworkBackground,
+                miniPlayerArtworkIntensityPercent = settings.miniPlayerArtworkIntensityPercent,
+                miniPlayerAnimateBackground = settings.miniPlayerAnimateBackground,
                 onOpenNowPlaying = openNowPlaying,
                 onSelectTab = { selected ->
                     focusManager.clearFocus()
@@ -676,11 +680,14 @@ fun SonoraRoot() {
                         prefs = container.prefs,
                         sessionStore = container.sessionStore,
                         repo = container.repo,
+                        backup = container.backup,
+                        downloads = container.downloads,
                         updater = container.updater,
                         onUpdate = startUpdate,
                         nativeFairPlay = container.nativeFairPlay,
                         onBack = { showSettings = false },
                         onSignIn = { showLogin = true },
+                        onDataRestored = { libraryRevision++ },
                     )
                 }
             }
@@ -853,6 +860,9 @@ private fun FloatingBottomChrome(
     playback: PlaybackCoordinator,
     tabs: List<TabSpec>,
     selectedTab: Int,
+    miniPlayerArtworkBackground: Boolean,
+    miniPlayerArtworkIntensityPercent: Int,
+    miniPlayerAnimateBackground: Boolean,
     onOpenNowPlaying: () -> Unit,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -879,6 +889,9 @@ private fun FloatingBottomChrome(
                 onOpen = onOpenNowPlaying,
                 onTogglePlay = { playback.togglePlayPause() },
                 onNext = { playback.next() },
+                artworkBackground = miniPlayerArtworkBackground,
+                artworkIntensityPercent = miniPlayerArtworkIntensityPercent,
+                animateArtworkBackground = miniPlayerAnimateBackground,
             )
             SonoraPillNav(
                 tabs = tabs,

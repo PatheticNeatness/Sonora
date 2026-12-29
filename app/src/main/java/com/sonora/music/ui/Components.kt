@@ -1,6 +1,7 @@
 package com.sonora.music.ui
 
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Explicit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
@@ -76,6 +79,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -117,12 +121,14 @@ import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
 import com.sonora.music.core.formatDuration
+import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.artworkIdentity
 import com.sonora.music.download.DownloadProgress
 import com.sonora.music.download.DownloadStatus
 import com.sonora.music.playback.NowPlaying
 import com.sonora.music.playback.PlaybackUiState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 val LocalBottomOverlayPadding = compositionLocalOf { 0.dp }
 val LocalShowDownloadQuality = compositionLocalOf { true }
@@ -306,6 +312,69 @@ fun RemoveDownloadMenuItem(
         ),
         onClick = onClick,
     )
+}
+
+internal val FavoriteHeartColor = Color(0xFFFF375F)
+
+/** Consistent Apple Music Favorite / Love menu item used across Now Playing and all song 3-dot menus. */
+@Composable
+fun FavoriteMenuItem(
+    isFavorited: Boolean,
+    onClick: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    DropdownMenuItem(
+        text = { Text(if (isFavorited) strings.unfavoriteSong else strings.favoriteSong) },
+        leadingIcon = {
+            Icon(
+                imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                contentDescription = null,
+                tint = if (isFavorited) FavoriteHeartColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        onClick = onClick,
+    )
+}
+
+/**
+ * Shared handler that toggles Apple Music favorite/loved state for any song, prompting sign-in
+ * when logged out, giving soft haptic feedback, and displaying localized status feedback.
+ */
+@Composable
+fun rememberFavoriteToggle(
+    repo: MusicRepository,
+    signedIn: Boolean,
+    onSignIn: () -> Unit,
+    onFeedback: ((String) -> Unit)? = null,
+): (Track) -> Unit {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val view = LocalView.current
+    val strings = LocalStrings.current
+    val notify: (String) -> Unit = { message ->
+        if (onFeedback != null) onFeedback(message)
+        else Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+    return { track ->
+        if (!signedIn) {
+            onSignIn()
+        } else {
+            val targetState = track.stableKey !in repo.favoriteTrackKeys.value
+            view.performSoftHaptic()
+            scope.launch {
+                runUiCatching { repo.setSongFavorite(track, targetState) }
+                    .onSuccess { favorited ->
+                        notify(
+                            if (favorited) strings.favoritedSongNotice(track.title)
+                            else strings.unfavoritedSongNotice(track.title),
+                        )
+                    }
+                    .onFailure { err ->
+                        notify(friendlyLoadMessage(err, strings.somethingWentWrong, strings))
+                    }
+            }
+        }
+    }
 }
 
 @Composable
@@ -704,6 +773,9 @@ fun TrackRow(
     onRemoveDownload: (() -> Unit)? = null,
     onArtworkLookup: (() -> Unit)? = null,
     onFixLicense: (() -> Unit)? = null,
+    isFavorited: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
+    onMenuOpened: (() -> Unit)? = null,
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
     isRemoving: Boolean = false,
@@ -932,11 +1004,16 @@ fun TrackRow(
                     progress = downloadProgress,
                     showDownloadedIcon = false,
                 )
-            } else if (!isRemoving && showDownload && isOffline && onRemoveDownload != null) {
+            }
+            val showOverflow = !isRemoving && (onToggleFavorite != null || (showDownload && isOffline && onRemoveDownload != null))
+            if (showOverflow) {
                 var overflowOpen by remember { mutableStateOf(false) }
                 Box {
                     IconButton(
-                        onClick = { overflowOpen = true },
+                        onClick = {
+                            overflowOpen = true
+                            onMenuOpened?.invoke()
+                        },
                         modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
@@ -951,8 +1028,17 @@ fun TrackRow(
                             expanded = true,
                             onDismissRequest = { overflowOpen = false },
                         ) {
+                            if (onToggleFavorite != null) {
+                                FavoriteMenuItem(
+                                    isFavorited = isFavorited,
+                                    onClick = {
+                                        overflowOpen = false
+                                        onToggleFavorite()
+                                    },
+                                )
+                            }
                             val fixLicense = onFixLicense?.takeIf {
-                                downloadState == TrackDownloadState.NEEDS_CONNECTION
+                                isOffline && downloadState == TrackDownloadState.NEEDS_CONNECTION
                             }
                             if (fixLicense != null) {
                                 FixLicenseMenuItem(
@@ -962,7 +1048,7 @@ fun TrackRow(
                                     },
                                 )
                             }
-                            if (onArtworkLookup != null) {
+                            if (isOffline && onArtworkLookup != null) {
                                 ArtworkLookupMenuItem(
                                     onClick = {
                                         overflowOpen = false
@@ -970,14 +1056,16 @@ fun TrackRow(
                                     },
                                 )
                             }
-                            RemoveDownloadMenuItem(
-                                text = LocalStrings.current.removeDownload,
-                                showDividerAbove = fixLicense != null || onArtworkLookup != null,
-                                onClick = {
-                                    overflowOpen = false
-                                    onRemoveDownload()
-                                },
-                            )
+                            if (isOffline && onRemoveDownload != null) {
+                                RemoveDownloadMenuItem(
+                                    text = LocalStrings.current.removeDownload,
+                                    showDividerAbove = onToggleFavorite != null || fixLicense != null || onArtworkLookup != null,
+                                    onClick = {
+                                        overflowOpen = false
+                                        onRemoveDownload()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -1029,103 +1117,138 @@ fun MiniPlayerBar(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    artworkBackground: Boolean = false,
+    artworkIntensityPercent: Int = 75,
+    animateArtworkBackground: Boolean = true,
 ) {
     val now: NowPlaying = state.nowPlaying ?: return
     val view = LocalView.current
-    val chromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
+    val baseChromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
         container = MaterialTheme.colorScheme.surfaceContainerHigh,
         content = MaterialTheme.colorScheme.onSurface,
         secondaryContent = MaterialTheme.colorScheme.onSurfaceVariant,
         border = null,
     )
+    val useArtworkTint = artworkBackground && artworkIntensityPercent > 0
+    val palette = if (useArtworkTint) rememberArtworkPalette(now.track.artworkUrl) else ArtworkColorPalette.Default
+    val effectiveColors = remember(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent) {
+        miniPlayerArtworkColors(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent)
+    }
+    val contentColor by animateColorAsState(effectiveColors.content, tween(280), label = "miniContentColor")
+    val secondaryColor by animateColorAsState(effectiveColors.secondaryContent, tween(280), label = "miniSecondaryColor")
+    val progressColor = if (useArtworkTint) contentColor.copy(alpha = 0.88f) else MaterialTheme.colorScheme.primary
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(24.dp))
             .clickable(onClick = onOpen),
-        color = chromeColors.container,
-        contentColor = chromeColors.content,
-        border = chromeColors.border?.let { BorderStroke(1.dp, it) },
+        color = if (useArtworkTint) Color.Transparent else effectiveColors.container,
+        contentColor = contentColor,
+        border = effectiveColors.border?.let { BorderStroke(1.dp, it) },
         shape = RoundedCornerShape(24.dp),
-        tonalElevation = 3.dp,
+        tonalElevation = if (useArtworkTint) 0.dp else 3.dp,
         shadowElevation = 2.dp,
     ) {
-        Column {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Artwork(
-                    url = now.track.artworkUrl,
-                    contentDescription = null,
-                    modifier = Modifier.size(44.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    iconSize = 20.dp,
+        Box {
+            if (useArtworkTint) {
+                MiniPlayerArtworkBackground(
+                    palette = palette,
+                    baseContainer = baseChromeColors.container,
+                    intensity = artworkIntensityPercent.coerceIn(0, 100) / 100f,
+                    animate = animateArtworkBackground,
+                    modifier = Modifier.matchParentSize(),
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = now.track.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = chromeColors.content,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            }
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Artwork(
+                        url = now.track.artworkUrl,
+                        contentDescription = null,
+                        modifier = Modifier.size(44.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        iconSize = 20.dp,
                     )
-                    val qualityTag = now.quality?.shortTag()?.takeIf { it.isNotBlank() }
-                    Text(
-                        text = if (state.isLoading) {
-                            now.sourceLabel
-                        } else if (qualityTag != null) {
-                            "${now.track.artist} · $qualityTag"
-                        } else {
-                            now.track.artist
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = chromeColors.secondaryContent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (state.isLoading || state.isBuffering) {
-                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                } else {
-                    IconButton(onClick = {
-                        view.performSoftHaptic()
-                        onTogglePlay()
-                    }) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = now.track.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val qualityTag = now.quality?.shortTag()?.takeIf { it.isNotBlank() }
+                        Text(
+                            text = if (state.isLoading) {
+                                now.sourceLabel
+                            } else if (qualityTag != null) {
+                                "${now.track.artist} · $qualityTag"
+                            } else {
+                                now.track.artist
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = secondaryColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (state.isLoading || state.isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                            color = progressColor,
+                        )
+                    } else {
+                        IconButton(onClick = {
+                            view.performSoftHaptic()
+                            onTogglePlay()
+                        }) {
+                            Icon(
+                                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                tint = contentColor,
+                            )
+                        }
+                    }
+                    IconButton(onClick = onNext, enabled = state.hasNext) {
                         Icon(
-                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (state.isPlaying) "Pause" else "Play",
+                            Icons.Rounded.SkipNext,
+                            contentDescription = "Next",
+                            tint = if (state.hasNext) contentColor else contentColor.copy(alpha = 0.38f),
                         )
                     }
                 }
-                IconButton(onClick = onNext, enabled = state.hasNext) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next")
-                }
-            }
-            val duration = state.durationMs
-            if (state.isLoading) {
-                val loadingProgress = state.loadingProgress?.coerceIn(0f, 1f)
-                if (loadingProgress != null) {
+                val duration = state.durationMs
+                if (state.isLoading) {
+                    val loadingProgress = state.loadingProgress?.coerceIn(0f, 1f)
+                    if (loadingProgress != null) {
+                        LinearProgressIndicator(
+                            progress = { loadingProgress },
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
+                            color = progressColor,
+                            trackColor = Color.Transparent,
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
+                            color = progressColor,
+                            trackColor = Color.Transparent,
+                        )
+                    }
+                } else if (duration > 0) {
                     LinearProgressIndicator(
-                        progress = { loadingProgress },
+                        progress = { (state.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth().height(2.dp),
+                        color = progressColor,
                         trackColor = Color.Transparent,
                     )
-                } else {
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth().height(2.dp),
-                        trackColor = Color.Transparent,
-                    )
                 }
-            } else if (duration > 0) {
-                LinearProgressIndicator(
-                    progress = { (state.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(2.dp),
-                    trackColor = Color.Transparent,
-                )
             }
         }
     }

@@ -308,6 +308,20 @@ private fun ReleaseScreen(
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
     val overridesState by repo.playlistOverrides.data.collectAsStateWithLifecycle()
+    val favoriteKeys by repo.favoriteTrackKeys.collectAsStateWithLifecycle()
+    val toggleFavorite = rememberFavoriteToggle(
+        repo = repo,
+        signedIn = signedIn,
+        onSignIn = onRequireSignIn,
+        onFeedback = { actionNotice = it },
+    )
+
+    LaunchedEffect(detail?.tracks, signedIn) {
+        val tracks = detail?.tracks.orEmpty()
+        if (signedIn && tracks.isNotEmpty()) {
+            repo.refreshSongFavorites(tracks.take(100))
+        }
+    }
 
     val sortOption = settings.playlistTrackSort.takeIf { it in SongSortOption.entries } ?: SongSortOption.DEFAULT
     var playlistSearchQuery by remember(loadKey) { mutableStateOf("") }
@@ -1019,7 +1033,10 @@ private fun ReleaseScreen(
                                 )
                                 if (!isRemoving) Box {
                                     IconButton(
-                                        onClick = { trackMenuOpen = true },
+                                        onClick = {
+                                            trackMenuOpen = true
+                                            if (signedIn) scope.launch { repo.refreshSongFavorites(listOf(track)) }
+                                        },
                                         modifier = Modifier.size(38.dp),
                                     ) {
                                         Icon(
@@ -1035,6 +1052,13 @@ private fun ReleaseScreen(
                                             onDismissRequest = { trackMenuOpen = false },
                                         ) {
                                             val strings = LocalStrings.current
+                                            FavoriteMenuItem(
+                                                isFavorited = track.stableKey in favoriteKeys,
+                                                onClick = {
+                                                    trackMenuOpen = false
+                                                    toggleFavorite(track)
+                                                },
+                                            )
                                             DropdownMenuItem(
                                                 text = { Text(strings.aboutSong) },
                                                 leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
@@ -1519,6 +1543,16 @@ fun ChartsScreen(
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
+    val scope = rememberCoroutineScope()
+    val favoriteKeys by repo.favoriteTrackKeys.collectAsStateWithLifecycle()
+    val toggleFavorite = rememberFavoriteToggle(repo, signedIn, onRequireSignIn)
+
+    LaunchedEffect(data?.songs, signedIn) {
+        val songs = data?.songs.orEmpty()
+        if (signedIn && songs.isNotEmpty()) {
+            repo.refreshSongFavorites(songs.take(50))
+        }
+    }
 
     LaunchedEffect(focusTrackKey, data?.songs?.size) {
         val key = focusTrackKey ?: return@LaunchedEffect
@@ -1625,6 +1659,9 @@ fun ChartsScreen(
                                     onRemoveDownload = { downloads.remove(track) },
                                     onArtworkLookup = { artworkLookupTrack = track },
                                     onFixLicense = { checkLicenses { listOf(track) } },
+                                    isFavorited = track.stableKey in favoriteKeys,
+                                    onToggleFavorite = { toggleFavorite(track) },
+                                    onMenuOpened = { if (signedIn) scope.launch { repo.refreshSongFavorites(listOf(track)) } },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
                             }
@@ -1738,6 +1775,16 @@ fun ArtistScreen(
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
+    val scope = rememberCoroutineScope()
+    val favoriteKeys by repo.favoriteTrackKeys.collectAsStateWithLifecycle()
+    val toggleFavorite = rememberFavoriteToggle(repo, signedIn, onRequireSignIn)
+
+    LaunchedEffect(detail?.topSongs, signedIn) {
+        val songs = detail?.topSongs.orEmpty()
+        if (signedIn && songs.isNotEmpty()) {
+            repo.refreshSongFavorites(songs.take(50))
+        }
+    }
 
     LaunchedEffect(artistId, refreshTick) {
         val force = refreshTick > 0
@@ -1844,6 +1891,9 @@ fun ArtistScreen(
                                     onRemoveDownload = { downloads.remove(track) },
                                     onArtworkLookup = { artworkLookupTrack = track },
                                     onFixLicense = { checkLicenses { listOf(track) } },
+                                    isFavorited = track.stableKey in favoriteKeys,
+                                    onToggleFavorite = { toggleFavorite(track) },
+                                    onMenuOpened = { if (signedIn) scope.launch { repo.refreshSongFavorites(listOf(track)) } },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
                             }

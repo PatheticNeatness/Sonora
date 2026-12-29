@@ -579,6 +579,52 @@ class DownloadRepository(
 
     fun totalDownloadedBytes(): Long = _downloads.value.sumOf { it.bytes }
 
+    fun offlineRootDir(): File = offlineRoot
+
+    /**
+     * Merges restored portable offline track entries into the download index safely under [lock].
+     * Existing full offline copies are preserved; restored entries must have an existing main file.
+     */
+    suspend fun importOfflineEntries(restoredEntries: List<OfflineTrack>): Int {
+        if (restoredEntries.isEmpty()) return 0
+        indexReady.first { it }
+        val (imported, trashDirs) = synchronized(lock) {
+            var count = 0
+            val current = _downloads.value.toMutableList()
+            val trashed = mutableListOf<File>()
+            for (candidate in restoredEntries) {
+                val main = candidate.mainFile?.takeIf { it.isNotBlank() } ?: continue
+                val mainFile = File(File(offlineRoot, candidate.dirName), main)
+                if (!mainFile.isFile || mainFile.length() <= 0L) continue
+                val existingIdx = current.indexOfFirst { it.track.matches(candidate.track) }
+                if (existingIdx >= 0) {
+                    val existing = current[existingIdx]
+                    if (existing.kind == OfflineKind.FULL && !existing.requiresOnlineLicense) continue
+                    if (existing.dirName != candidate.dirName) {
+                        moveToTrashLocked(existing.dirName)?.let { trashed += it }
+                    }
+                    current[existingIdx] = candidate
+                } else {
+                    current += candidate
+                }
+                count++
+            }
+            if (count > 0) {
+                _downloads.value = current.sortedByDescending { it.downloadedAt }
+                persistLocked()
+            }
+            count to trashed
+        }
+        if (trashDirs.isNotEmpty()) {
+            scope.launch {
+                for (dir in trashDirs) {
+                    runCatching { dir.deleteRecursively() }
+                }
+            }
+        }
+        return imported
+    }
+
     private suspend fun process(track: Track, previous: OfflineTrack?, account: Int?) {
         if (account != currentAccount()) throw IOException("Account changed")
         val previewOnly = previous == null && account == null

@@ -96,6 +96,25 @@ class AppleMusicApi(
             }
             groups
         }.getOrDefault(emptyList())
+
+        /**
+         * Parses Apple Music's `/v1/me/ratings/{songs|library-songs}` JSON response into an
+         * ID -> rating value map (`1` = favorited/loved, `-1` = disliked).
+         */
+        fun parseSongRatingsJson(body: String): Map<String, Int> = runCatching {
+            val parser = Json { ignoreUnknownKeys = true; isLenient = true }
+            val root = parser.parseToJsonElement(body).jsonObject
+            val data = root["data"] as? JsonArray ?: return@runCatching emptyMap()
+            buildMap {
+                for (elem in data) {
+                    val obj = elem as? JsonObject ?: continue
+                    val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                    val attrs = obj["attributes"] as? JsonObject ?: continue
+                    val value = (attrs["value"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: continue
+                    if (id.isNotBlank()) put(id, value)
+                }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     data class LibraryCollectionPage(
@@ -659,6 +678,72 @@ class AppleMusicApi(
             jsonBody = "",
             requiresSession = true,
         )
+    }
+
+    /**
+     * Reads Apple Music song ratings (`1` = favorited/loved, `-1` = disliked) in batches of up to 50.
+     * Apple returns HTTP 404 when none of the requested IDs have a rating yet; those are treated as unrated.
+     */
+    suspend fun songRatings(ids: List<String>, library: Boolean = false): Map<String, Int> {
+        val clean = ids.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (clean.isEmpty()) return emptyMap()
+        val endpoint = if (library) "/v1/me/ratings/library-songs" else "/v1/me/ratings/songs"
+        val result = mutableMapOf<String, Int>()
+        for (chunk in clean.chunked(50)) {
+            val body = try {
+                get(
+                    path = endpoint,
+                    params = listOf("ids" to chunk.joinToString(",")),
+                    requiresSession = true,
+                )
+            } catch (err: AppleApiException) {
+                if (err.statusCode == 404) continue else throw err
+            }
+            result.putAll(parseSongRatingsJson(body))
+        }
+        return result
+    }
+
+    /**
+     * Marks or unmarks a track as Favorite (Loved) on Apple Music (`value = 1`), which also
+     * syncs it with the user's "Favorite Songs" playlist across Apple Music clients.
+     */
+    suspend fun setSongFavorite(track: Track, favorited: Boolean) {
+        val paths = buildList {
+            track.playableCatalogId?.takeIf { it.isNotBlank() }?.let { add("/v1/me/ratings/songs/$it") }
+            track.libraryId?.takeIf { it.isNotBlank() }?.let { add("/v1/me/ratings/library-songs/$it") }
+        }
+        if (paths.isEmpty()) {
+            throw AppleApiException(400, "This song cannot be favorited on Apple Music.")
+        }
+        val payload = if (favorited) {
+            buildJsonObject {
+                put("type", "ratings")
+                put("attributes", buildJsonObject { put("value", 1) })
+            }.toString()
+        } else null
+
+        var lastNotFound: AppleApiException? = null
+        for ((index, path) in paths.withIndex()) {
+            try {
+                request(
+                    method = if (favorited) "PUT" else "DELETE",
+                    path = path,
+                    jsonBody = payload,
+                    requiresSession = true,
+                )
+                return
+            } catch (err: AppleApiException) {
+                if (err.statusCode == 404) {
+                    lastNotFound = err
+                    if (index < paths.lastIndex) continue
+                    // Unfavoriting a song with no rating on Apple's server is already in the desired state.
+                    if (!favorited) return
+                }
+                throw err
+            }
+        }
+        if (favorited && lastNotFound != null) throw lastNotFound
     }
 
     suspend fun removeSongFromLibrary(track: Track) {

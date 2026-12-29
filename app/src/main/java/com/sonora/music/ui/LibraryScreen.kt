@@ -834,6 +834,19 @@ fun LibraryScreen(
             val recentLibraryItems = remember(library?.playlists, library?.albums) {
                 buildRecentLibraryItems(library?.playlists.orEmpty(), library?.albums.orEmpty())
             }
+            val favoriteKeys by repo.favoriteTrackKeys.collectAsStateWithLifecycle()
+            val toggleFavorite = rememberFavoriteToggle(
+                repo = repo,
+                signedIn = session != null,
+                onSignIn = onSignIn,
+                onFeedback = { actionNotice = it },
+            )
+            LaunchedEffect(currentTab, sortedLibrary?.songs, token) {
+                if (token != null && currentTab == 1) {
+                    val songs = sortedLibrary?.songs.orEmpty()
+                    if (songs.isNotEmpty()) repo.refreshSongFavorites(songs.take(100))
+                }
+            }
             LaunchedEffect(sortedLibrary?.playlists, pendingLicenseDirs, token) {
                 val playlists = sortedLibrary?.playlists.orEmpty()
                 if (token == null || playlists.isEmpty() || pendingLicenseDirs.isEmpty()) {
@@ -917,6 +930,11 @@ fun LibraryScreen(
                     onAboutSong = { aboutSongTrack = it },
                     onArtworkLookup = { artworkLookupTrack = it },
                     onFixSongLicense = { track -> checkLicenses { listOf(track) } },
+                    favoriteKeys = favoriteKeys,
+                    onToggleFavorite = toggleFavorite,
+                    onSongMenuOpened = { track ->
+                        if (token != null) scope.launch { repo.refreshSongFavorites(listOf(track)) }
+                    },
                     onRemoveSongDownload = { track ->
                         downloads.remove(track)
                         actionNotice = strings.removedSongDownloadNotice(track.title)
@@ -977,6 +995,9 @@ private fun KeyedLibraryContent(
     onAboutSong: (Track) -> Unit,
     onArtworkLookup: (Track) -> Unit,
     onFixSongLicense: (Track) -> Unit,
+    favoriteKeys: Set<String>,
+    onToggleFavorite: (Track) -> Unit,
+    onSongMenuOpened: (Track) -> Unit,
     onRemoveSongDownload: (Track) -> Unit,
     onRemoveSongFromLibrary: (Track) -> Unit,
     onRestoreHidden: () -> Unit,
@@ -1297,7 +1318,10 @@ private fun KeyedLibraryContent(
                         )
                         if (!isRemoving) Box {
                             IconButton(
-                                onClick = { trackMenuOpen = true },
+                                onClick = {
+                                    trackMenuOpen = true
+                                    onSongMenuOpened(track)
+                                },
                                 modifier = Modifier.size(38.dp),
                             ) {
                                 Icon(
@@ -1312,6 +1336,13 @@ private fun KeyedLibraryContent(
                                     expanded = true,
                                     onDismissRequest = { trackMenuOpen = false },
                                 ) {
+                                    FavoriteMenuItem(
+                                        isFavorited = track.stableKey in favoriteKeys,
+                                        onClick = {
+                                            trackMenuOpen = false
+                                            onToggleFavorite(track)
+                                        },
+                                    )
                                     DropdownMenuItem(
                                         text = { Text(strings.aboutSong) },
                                         leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
