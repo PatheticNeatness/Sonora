@@ -29,6 +29,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.sonora.music.core.ChromeBarEffect
 import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.artworkAt
 import kotlinx.coroutines.Dispatchers
@@ -453,9 +454,10 @@ internal fun bottomBarActivePillColors(
 }
 
 /**
- * Compact Apple Music-style ambient mesh background tailored for the floating miniplayer pill.
- * Blends from [baseContainer] toward the cover's extracted [palette] according to [intensity] (0f..1f),
- * and optionally drifts and morphs slowly within the cover's color range when [animate] is true.
+ * Compact Apple Music-style ambient mesh background tailored for floating bars (miniplayer &
+ * bottom navigation pill). Blends from [baseContainer] toward the cover's extracted [palette]
+ * according to [intensity] (0f..1f), animates smoothly in draw phase when [animate] is true,
+ * and supports optional visual [effect] styles (Ambient, Glass, Space, Depth).
  */
 @Composable
 fun MiniPlayerArtworkBackground(
@@ -464,54 +466,84 @@ fun MiniPlayerArtworkBackground(
     intensity: Float,
     animate: Boolean,
     modifier: Modifier = Modifier,
+    effect: ChromeBarEffect = ChromeBarEffect.FLUID,
 ) {
     val clamped = intensity.coerceIn(0f, 1f)
-    val base by animateColorAsState(palette.base, tween(700), label = "miniBgBase")
-    val primary by animateColorAsState(palette.primary, tween(700), label = "miniBgPrimary")
-    val secondary by animateColorAsState(palette.secondary, tween(700), label = "miniBgSecondary")
-    val accent by animateColorAsState(palette.accent, tween(700), label = "miniBgAccent")
+    val base by animateColorAsState(palette.base, tween(650), label = "miniBgBase")
+    val primary by animateColorAsState(palette.primary, tween(650), label = "miniBgPrimary")
+    val secondary by animateColorAsState(palette.secondary, tween(650), label = "miniBgSecondary")
+    val accent by animateColorAsState(palette.accent, tween(650), label = "miniBgAccent")
 
-    val phaseA: Float
-    val phaseB: Float
-    if (animate && clamped > 0.001f) {
-        val transition = rememberInfiniteTransition(label = "miniBgFlow")
-        phaseA = transition.animateFloat(
+    // Read infinite transition states inside Canvas draw phase so motion is silky 60-120 FPS
+    // without triggering Compose recomposition on every frame.
+    val phaseAState = if (animate && clamped > 0.001f) {
+        rememberInfiniteTransition(label = "miniBgFlowA").animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 16_000, easing = LinearEasing),
+                animation = tween(durationMillis = 7_500, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "miniPhaseA",
-        ).value
-        phaseB = transition.animateFloat(
+        )
+    } else null
+    val phaseBState = if (animate && clamped > 0.001f) {
+        rememberInfiniteTransition(label = "miniBgFlowB").animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 24_000, easing = LinearEasing),
+                animation = tween(durationMillis = 10_800, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "miniPhaseB",
-        ).value
-    } else {
-        phaseA = 0.55f
-        phaseB = 2.15f
-    }
+        )
+    } else null
+    val phaseCState = if (animate && clamped > 0.001f) {
+        rememberInfiniteTransition(label = "miniBgFlowC").animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 14_200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "miniPhaseC",
+        )
+    } else null
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        drawRect(color = baseContainer)
+        val baseAlpha = when (effect) {
+            ChromeBarEffect.GLASS -> 0.50f
+            ChromeBarEffect.COSMOS -> 0.64f
+            ChromeBarEffect.FLUID, ChromeBarEffect.DEPTH -> 1f
+        }
+        drawRect(color = baseContainer.copy(alpha = baseAlpha))
         if (clamped <= 0.001f) return@Canvas
+
+        val phaseA = phaseAState?.value ?: 0.55f
+        val phaseB = phaseBState?.value ?: 2.15f
+        val phaseC = phaseCState?.value ?: 1.25f
 
         val w = size.width
         val h = size.height
         val t1 = sin(phaseA) * 0.5f + 0.5f
         val t2 = cos(phaseB) * 0.5f + 0.5f
+        val t3 = sin(phaseC) * 0.5f + 0.5f
 
-        val blob1Color = lerp(primary, accent, t1 * 0.65f)
-        val blob2Color = lerp(secondary, primary, t2 * 0.65f)
-        val leftTint = lerp(base, blob1Color, 0.42f).copy(alpha = clamped)
-        val midTint = lerp(base, secondary, 0.28f).copy(alpha = clamped)
-        val rightTint = lerp(base, blob2Color, 0.38f).copy(alpha = clamped)
+        val tintScale = when (effect) {
+            ChromeBarEffect.GLASS -> 0.72f * clamped
+            ChromeBarEffect.COSMOS -> 0.84f * clamped
+            ChromeBarEffect.FLUID, ChromeBarEffect.DEPTH -> clamped
+        }
+
+        val livelyAccent = lerp(accent, Color.White, 0.16f)
+        val livelyPrimary = lerp(primary, Color.White, 0.08f)
+        val blob1Color = lerp(livelyPrimary, livelyAccent, t1 * 0.80f)
+        val blob2Color = lerp(secondary, livelyPrimary, t2 * 0.75f)
+        val blob3Color = lerp(livelyAccent, secondary, t3 * 0.70f)
+
+        val leftTint = lerp(base, blob1Color, 0.44f).copy(alpha = tintScale)
+        val midTint = lerp(base, secondary, 0.30f).copy(alpha = tintScale)
+        val rightTint = lerp(base, blob2Color, 0.42f).copy(alpha = tintScale)
 
         drawRect(
             brush = Brush.horizontalGradient(
@@ -519,14 +551,15 @@ fun MiniPlayerArtworkBackground(
             ),
         )
 
-        val r1 = max(w * 0.58f, h * 1.8f)
+        // Sweeping luminous pools sized tightly enough that drift is unmistakably visible on a bar.
+        val r1 = max(w * 0.42f, h * 1.45f)
         val c1 = Offset(
-            x = w * (0.20f + 0.24f * cos(phaseA)),
-            y = h * (0.30f + 0.32f * sin(phaseB)),
+            x = w * (0.50f + 0.40f * cos(phaseA)),
+            y = h * (0.45f + 0.38f * sin(phaseB)),
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(blob1Color.copy(alpha = 0.84f * clamped), blob1Color.copy(alpha = 0f)),
+                colors = listOf(blob1Color.copy(alpha = 0.90f * tintScale), blob1Color.copy(alpha = 0f)),
                 center = c1,
                 radius = r1,
             ),
@@ -534,14 +567,14 @@ fun MiniPlayerArtworkBackground(
             center = c1,
         )
 
-        val r2 = max(w * 0.54f, h * 1.7f)
+        val r2 = max(w * 0.38f, h * 1.35f)
         val c2 = Offset(
-            x = w * (0.78f + 0.18f * sin(phaseB)),
-            y = h * (0.68f + 0.28f * cos(phaseA)),
+            x = w * (0.50f - 0.38f * sin(phaseB)),
+            y = h * (0.55f - 0.35f * cos(phaseA)),
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(blob2Color.copy(alpha = 0.78f * clamped), blob2Color.copy(alpha = 0f)),
+                colors = listOf(blob2Color.copy(alpha = 0.85f * tintScale), blob2Color.copy(alpha = 0f)),
                 center = c2,
                 radius = r2,
             ),
@@ -549,8 +582,96 @@ fun MiniPlayerArtworkBackground(
             center = c2,
         )
 
-        // Subtle scrim keeps song title, artist, and controls crisp across bright covers.
-        drawRect(color = Color.Black.copy(alpha = 0.16f * clamped))
+        when (effect) {
+            ChromeBarEffect.FLUID -> {
+                val r3 = max(w * 0.30f, h * 1.1f)
+                val c3 = Offset(
+                    x = w * (0.50f + 0.34f * sin(phaseC)),
+                    y = h * (0.50f + 0.30f * cos(phaseC)),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(blob3Color.copy(alpha = 0.58f * tintScale), blob3Color.copy(alpha = 0f)),
+                        center = c3,
+                        radius = r3,
+                    ),
+                    radius = r3,
+                    center = c3,
+                )
+                drawRect(color = Color.Black.copy(alpha = 0.14f * clamped))
+            }
+            ChromeBarEffect.GLASS -> {
+                // Soft top specular glass sheen + gliding diagonal reflection highlight.
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.24f * clamped),
+                        0.42f to Color.White.copy(alpha = 0.05f * clamped),
+                        1f to Color.Black.copy(alpha = 0.16f * clamped),
+                    ),
+                )
+                val sheenX = w * (0.50f + 0.48f * cos(phaseC))
+                val sheenRadius = max(w * 0.34f, h * 1.3f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.22f * clamped), Color.Transparent),
+                        center = Offset(sheenX, h * 0.12f),
+                        radius = sheenRadius,
+                    ),
+                    radius = sheenRadius,
+                    center = Offset(sheenX, h * 0.12f),
+                )
+            }
+            ChromeBarEffect.COSMOS -> {
+                // Deep cosmic wash + gently drifting & twinkling cover-tinted starlight particles.
+                drawRect(color = Color(0xFF060410).copy(alpha = 0.26f * clamped))
+                val starTint = lerp(Color.White, livelyAccent, 0.28f)
+                val starCount = 18
+                for (i in 0 until starCount) {
+                    val seedX = ((i * 73 + 19) % 100) / 100f
+                    val seedY = ((i * 41 + 13) % 86 + 7) / 100f
+                    val speed = 0.08f + (i % 3) * 0.04f
+                    val drift = (phaseC / (2f * PI.toFloat())) * speed
+                    val x = ((seedX + drift) % 1f) * w
+                    val y = seedY * h + sin(phaseB + i * 0.9f) * (h * 0.04f)
+                    val twinkle = (sin(phaseA * 1.4f + i * 1.7f) * 0.5f + 0.5f)
+                    val radius = (1.1f + (i % 3) * 0.65f) * density
+                    val alpha = (0.18f + 0.64f * twinkle) * clamped
+                    drawCircle(
+                        color = starTint.copy(alpha = alpha),
+                        radius = radius,
+                        center = Offset(x, y),
+                    )
+                }
+            }
+            ChromeBarEffect.DEPTH -> {
+                // Counter-moving foreground parallax highlight + sculpted 3D bevel & inner shadow.
+                val causticR = max(w * 0.36f, h * 1.45f)
+                val causticCenter = Offset(
+                    x = w * (0.50f - 0.42f * cos(phaseA)),
+                    y = h * (0.20f + 0.25f * sin(phaseC)),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            lerp(livelyAccent, Color.White, 0.32f).copy(alpha = 0.52f * clamped),
+                            Color.Transparent,
+                        ),
+                        center = causticCenter,
+                        radius = causticR,
+                    ),
+                    radius = causticR,
+                    center = causticCenter,
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.20f * clamped),
+                        0.18f to Color.Transparent,
+                        0.72f to Color.Black.copy(alpha = 0.12f * clamped),
+                        1f to Color.Black.copy(alpha = 0.42f * clamped),
+                    ),
+                )
+            }
+        }
     }
 }
 

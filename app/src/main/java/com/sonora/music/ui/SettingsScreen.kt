@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
@@ -134,6 +136,7 @@ import com.sonora.music.core.AppIconOption
 import com.sonora.music.core.AppLanguage
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
+import com.sonora.music.core.ChromeBarEffect
 import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.DynamicColorStyle
 import com.sonora.music.core.ExpressiveSeedPalette
@@ -1332,6 +1335,7 @@ fun SettingsScreen(
                                 miniPlayerArtworkIntensityPercent = settings.miniPlayerArtworkIntensityPercent,
                                 miniPlayerAnimateBackground = settings.miniPlayerAnimateBackground,
                                 bottomBarArtworkBackground = settings.bottomBarArtworkBackground,
+                                chromeBarEffect = settings.chromeBarEffect,
                                 miniPlayerOutlineEnabled = settings.miniPlayerOutlineEnabled,
                                 miniPlayerOutlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
                             )
@@ -1472,6 +1476,7 @@ fun SettingsScreen(
                                     artworkIntensityPercent = settings.miniPlayerArtworkIntensityPercent,
                                     animateArtwork = settings.miniPlayerAnimateBackground,
                                     extendArtworkToBottomBar = settings.bottomBarArtworkBackground,
+                                    barEffect = settings.chromeBarEffect,
                                     outlineEnabled = settings.miniPlayerOutlineEnabled,
                                     outlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
                                 )
@@ -1534,6 +1539,34 @@ fun SettingsScreen(
                                             checked = settings.bottomBarArtworkBackground,
                                             onCheckedChange = { prefs.setBottomBarArtworkBackground(it) },
                                         )
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = strings.barEffectTitle,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(0.dp),
+                                            ) {
+                                                ChromeBarEffect.entries.forEach { effect ->
+                                                    val selected = settings.chromeBarEffect == effect
+                                                    FilterChip(
+                                                        selected = selected,
+                                                        onClick = { prefs.setChromeBarEffect(effect) },
+                                                        label = { Text(strings.chromeBarEffectLabel(effect)) },
+                                                        leadingIcon = if (selected) {
+                                                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                                        } else null,
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = strings.chromeBarEffectHint(settings.chromeBarEffect),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -2283,6 +2316,7 @@ private fun AppearanceLivePreviewStrip(
     miniPlayerArtworkIntensityPercent: Int = 75,
     miniPlayerAnimateBackground: Boolean = true,
     bottomBarArtworkBackground: Boolean = false,
+    chromeBarEffect: ChromeBarEffect = ChromeBarEffect.FLUID,
     miniPlayerOutlineEnabled: Boolean = false,
     miniPlayerOutlineIntensityPercent: Int = 40,
 ) {
@@ -2450,6 +2484,7 @@ private fun AppearanceLivePreviewStrip(
                                     baseContainer = barBg,
                                     intensity = miniPlayerArtworkIntensityPercent / 100f,
                                     animate = miniPlayerAnimateBackground,
+                                    effect = chromeBarEffect,
                                     modifier = Modifier.matchParentSize(),
                                 )
                             }
@@ -2499,6 +2534,7 @@ private fun AppearanceLivePreviewStrip(
                                     baseContainer = barBg,
                                     intensity = miniPlayerArtworkIntensityPercent / 100f,
                                     animate = miniPlayerAnimateBackground,
+                                    effect = chromeBarEffect,
                                     modifier = Modifier.matchParentSize(),
                                 )
                             }
@@ -2738,6 +2774,7 @@ private fun FloatingBarsLivePreview(
     artworkIntensityPercent: Int,
     animateArtwork: Boolean,
     extendArtworkToBottomBar: Boolean,
+    barEffect: ChromeBarEffect,
     outlineEnabled: Boolean,
     outlineIntensityPercent: Int,
 ) {
@@ -2798,131 +2835,194 @@ private fun FloatingBarsLivePreview(
         ChromeBarTintMode.ARTWORK -> "${strings.chromeBarTintModeLabel(ChromeBarTintMode.ARTWORK)} · $artworkIntensityPercent%"
     }
 
+    val isMiniTranslucent = miniArtworkActive && barEffect.isTranslucent
+    val isBottomTranslucent = bottomArtworkActive && barEffect.isTranslucent
+    val previewMiniBorder = miniOutline?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) }
+        ?: if (isMiniTranslucent) BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)) else null
+    val previewBottomBorder = if (isBottomTranslucent) {
+        BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+    } else {
+        bottomColors.border?.let { BorderStroke(1.dp, it) }
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
         color = scheme.background,
         border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // Live Miniplayer Preview
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = if (miniArtworkActive) Color.Transparent else miniBg,
-                contentColor = miniFg,
-                border = miniOutline?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) },
-                tonalElevation = if (miniArtworkActive) 0.dp else 3.dp,
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // Subtle simulated list rows behind the bars so translucent Glass / Space effects are visible live.
+            Column(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box {
-                    if (miniArtworkActive) {
-                        MiniPlayerArtworkBackground(
-                            palette = samplePalette,
-                            baseContainer = baseChrome.container,
-                            intensity = artworkIntensityPercent.coerceIn(0, 100) / 100f,
-                            animate = animateArtwork,
-                            modifier = Modifier.matchParentSize(),
+                repeat(3) { idx ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    when (idx) {
+                                        0 -> scheme.primaryContainer.copy(alpha = 0.7f)
+                                        1 -> scheme.tertiaryContainer.copy(alpha = 0.7f)
+                                        else -> scheme.secondaryContainer.copy(alpha = 0.7f)
+                                    },
+                                ),
                         )
-                    }
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Brush.linearGradient(listOf(samplePalette.accent, samplePalette.secondary))),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.Rounded.MusicNote,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Sonora",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = miniFg,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = subtitleLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = miniSub,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Icon(
-                                Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = miniFg,
-                                modifier = Modifier.size(22.dp),
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.width(124.dp).height(7.dp).clip(CircleShape).background(scheme.onSurface.copy(alpha = 0.22f)))
+                            Box(Modifier.width(82.dp).height(5.dp).clip(CircleShape).background(scheme.onSurfaceVariant.copy(alpha = 0.16f)))
                         }
-                        LinearProgressIndicator(
-                            progress = { 0.45f },
-                            modifier = Modifier.fillMaxWidth().height(2.dp),
-                            color = if (miniArtworkActive) miniFg.copy(alpha = 0.88f) else scheme.primary,
-                            trackColor = Color.Transparent,
-                        )
                     }
                 }
             }
-
-            // Live Floating Bottom Navigation Pill Preview
-            Surface(
-                shape = CircleShape,
-                color = if (bottomArtworkActive) Color.Transparent else bottomBg,
-                contentColor = bottomSub,
-                border = bottomColors.border?.let { BorderStroke(1.dp, it) },
-                tonalElevation = if (bottomArtworkActive) 0.dp else 3.dp,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (bottomArtworkActive) {
-                        MiniPlayerArtworkBackground(
-                            palette = samplePalette,
-                            baseContainer = baseChrome.container,
-                            intensity = artworkIntensityPercent.coerceIn(0, 100) / 100f,
-                            animate = animateArtwork,
-                            modifier = Modifier.matchParentSize(),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = pillBg,
-                            contentColor = pillFg,
-                        ) {
-                            Text(
-                                text = strings.tabHome,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = pillFg,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                // Live Miniplayer Preview
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (miniArtworkActive) Color.Transparent else miniBg,
+                    contentColor = miniFg,
+                    border = previewMiniBorder,
+                    tonalElevation = if (miniArtworkActive) 0.dp else 3.dp,
+                ) {
+                    Box {
+                        if (miniArtworkActive) {
+                            MiniPlayerArtworkBackground(
+                                palette = samplePalette,
+                                baseContainer = baseChrome.container,
+                                intensity = artworkIntensityPercent.coerceIn(0, 100) / 100f,
+                                animate = animateArtwork,
+                                effect = barEffect,
+                                modifier = Modifier.matchParentSize(),
                             )
                         }
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Brush.linearGradient(listOf(samplePalette.accent, samplePalette.secondary))),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Sonora",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = miniFg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = subtitleLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = miniSub,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Favorite,
+                                        contentDescription = null,
+                                        tint = FavoriteHeartColor,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        tint = miniFg,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                    Icon(
+                                        Icons.Rounded.SkipNext,
+                                        contentDescription = null,
+                                        tint = miniFg,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { 0.45f },
+                                modifier = Modifier.fillMaxWidth().height(2.dp),
+                                color = if (miniArtworkActive) miniFg.copy(alpha = 0.88f) else scheme.primary,
+                                trackColor = Color.Transparent,
+                            )
+                        }
+                    }
+                }
+
+                // Live Floating Bottom Navigation Pill Preview
+                Surface(
+                    shape = CircleShape,
+                    color = if (bottomArtworkActive) Color.Transparent else bottomBg,
+                    contentColor = bottomSub,
+                    border = previewBottomBorder,
+                    tonalElevation = if (bottomArtworkActive) 0.dp else 3.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (bottomArtworkActive) {
+                            MiniPlayerArtworkBackground(
+                                palette = samplePalette,
+                                baseContainer = baseChrome.container,
+                                intensity = artworkIntensityPercent.coerceIn(0, 100) / 100f,
+                                animate = animateArtwork,
+                                effect = barEffect,
+                                modifier = Modifier.matchParentSize(),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = pillBg,
+                                contentColor = pillFg,
+                            ) {
+                                Text(
+                                    text = strings.tabHome,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = pillFg,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                )
+                            }
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                        }
                     }
                 }
             }

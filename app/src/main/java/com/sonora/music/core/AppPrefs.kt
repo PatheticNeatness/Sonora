@@ -14,6 +14,17 @@ enum class DynamicColorStyle { EXPRESSIVE, TONAL, VIBRANT, MONOCHROME }
 
 enum class ChromeBarTintMode { DEFAULT, THEME, ARTWORK }
 
+enum class ChromeBarEffect {
+    FLUID,
+    GLASS,
+    COSMOS,
+    DEPTH,
+    ;
+
+    val isTranslucent: Boolean
+        get() = this == GLASS || this == COSMOS
+}
+
 enum class ExpressiveSeedPalette(val seedArgb: Long) {
     SONORA(0xFFFF7A45),
     CORAL(0xFFE9566D),
@@ -65,6 +76,7 @@ data class AppSettings(
     val miniPlayerArtworkIntensityPercent: Int = 75,
     val miniPlayerAnimateBackground: Boolean = true,
     val bottomBarArtworkBackground: Boolean = false,
+    val chromeBarEffect: ChromeBarEffect = ChromeBarEffect.FLUID,
     val miniPlayerOutlineEnabled: Boolean = false,
     val miniPlayerOutlineIntensityPercent: Int = 40,
     val nowPlayingProgressBarStyle: PlayerProgressBarStyle = PlayerProgressBarStyle.SLIDER,
@@ -101,6 +113,7 @@ data class AppPrefsBackup(
     val miniPlayerArtworkIntensityPercent: Int = 75,
     val miniPlayerAnimateBackground: Boolean = true,
     val bottomBarArtworkBackground: Boolean = false,
+    val chromeBarEffect: String = ChromeBarEffect.FLUID.name,
     val miniPlayerOutlineEnabled: Boolean = false,
     val miniPlayerOutlineIntensityPercent: Int = 40,
     val nowPlayingProgressBarStyle: String = PlayerProgressBarStyle.SLIDER.name,
@@ -171,6 +184,7 @@ class AppPrefs(context: Context) {
             miniPlayerArtworkIntensityPercent = prefs.getInt(KEY_MINI_ARTWORK_INTENSITY, 75).coerceIn(0, 100),
             miniPlayerAnimateBackground = prefs.getBoolean(KEY_MINI_ANIMATE_BG, true),
             bottomBarArtworkBackground = prefs.getBoolean(KEY_BOTTOM_BAR_ARTWORK_BG, false),
+            chromeBarEffect = readEnum(KEY_CHROME_BAR_EFFECT, ChromeBarEffect.FLUID),
             miniPlayerOutlineEnabled = prefs.getBoolean(KEY_MINI_OUTLINE_ENABLED, false),
             miniPlayerOutlineIntensityPercent = prefs.getInt(KEY_MINI_OUTLINE_INTENSITY, 40).coerceIn(0, 100),
             nowPlayingProgressBarStyle = readEnum(
@@ -322,6 +336,11 @@ class AppPrefs(context: Context) {
     fun setBottomBarArtworkBackground(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_BOTTOM_BAR_ARTWORK_BG, enabled).apply()
         _settings.value = _settings.value.copy(bottomBarArtworkBackground = enabled)
+    }
+
+    fun setChromeBarEffect(effect: ChromeBarEffect) {
+        prefs.edit().putString(KEY_CHROME_BAR_EFFECT, effect.name).apply()
+        _settings.value = _settings.value.copy(chromeBarEffect = effect)
     }
 
     fun setMiniPlayerOutlineEnabled(enabled: Boolean) {
@@ -506,6 +525,7 @@ class AppPrefs(context: Context) {
             miniPlayerArtworkIntensityPercent = current.miniPlayerArtworkIntensityPercent,
             miniPlayerAnimateBackground = current.miniPlayerAnimateBackground,
             bottomBarArtworkBackground = current.bottomBarArtworkBackground,
+            chromeBarEffect = current.chromeBarEffect.name,
             miniPlayerOutlineEnabled = current.miniPlayerOutlineEnabled,
             miniPlayerOutlineIntensityPercent = current.miniPlayerOutlineIntensityPercent,
             nowPlayingProgressBarStyle = current.nowPlayingProgressBarStyle.name,
@@ -567,6 +587,7 @@ class AppPrefs(context: Context) {
             .putInt(KEY_MINI_ARTWORK_INTENSITY, backup.miniPlayerArtworkIntensityPercent.coerceIn(0, 100))
             .putBoolean(KEY_MINI_ANIMATE_BG, backup.miniPlayerAnimateBackground)
             .putBoolean(KEY_BOTTOM_BAR_ARTWORK_BG, backup.bottomBarArtworkBackground)
+            .putString(KEY_CHROME_BAR_EFFECT, backup.chromeBarEffect)
             .putBoolean(KEY_MINI_OUTLINE_ENABLED, backup.miniPlayerOutlineEnabled)
             .putInt(KEY_MINI_OUTLINE_INTENSITY, backup.miniPlayerOutlineIntensityPercent.coerceIn(0, 100))
             .putString(KEY_NP_PROGRESS_BAR_STYLE, backup.nowPlayingProgressBarStyle)
@@ -646,6 +667,7 @@ class AppPrefs(context: Context) {
         const val KEY_MINI_ARTWORK_INTENSITY = "mini_artwork_intensity"
         const val KEY_MINI_ANIMATE_BG = "mini_animate_bg"
         const val KEY_BOTTOM_BAR_ARTWORK_BG = "bottom_bar_artwork_bg"
+        const val KEY_CHROME_BAR_EFFECT = "chrome_bar_effect"
         const val KEY_MINI_OUTLINE_ENABLED = "mini_outline_enabled"
         const val KEY_MINI_OUTLINE_INTENSITY = "mini_outline_intensity"
         const val KEY_NP_PROGRESS_BAR_STYLE = "np_progress_bar_style"

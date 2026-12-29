@@ -10,6 +10,7 @@ import com.sonora.music.api.AppleResource
 import com.sonora.music.core.Album
 import com.sonora.music.core.AppPrefsBackup
 import com.sonora.music.core.AppleSession
+import com.sonora.music.core.ChromeBarEffect
 import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.DynamicColorStyle
 import com.sonora.music.core.ExpressiveSeedPalette
@@ -54,6 +55,7 @@ import com.sonora.music.ui.chromeBarColors
 import com.sonora.music.ui.collectionDownloads
 import com.sonora.music.ui.miniPlayerArtworkColors
 import com.sonora.music.ui.miniPlayerOutlineBorder
+import com.sonora.music.ui.formatOutputRouteCapabilities
 import com.sonora.music.ui.sortPlaylistsWithPinned
 import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertEquals
@@ -700,5 +702,50 @@ class AuditFixesTest {
         val artworkPill = bottomBarActivePillColors(scheme, scheme.surfaceContainerHigh, palette, artworkActive = true, intensityPercent = 80)
         assertEquals(Color.White, artworkPill.second)
         assertTrue(artworkPill.first != scheme.primary)
+    }
+
+    @Test
+    fun barEffectsAndLibraryCountSummariesLocalizedAcrossFourLanguages() {
+        val allStrings = listOf(EnglishStrings, RussianStrings, FrenchStrings, KoreanStrings)
+        assertTrue(ChromeBarEffect.GLASS.isTranslucent)
+        assertTrue(ChromeBarEffect.COSMOS.isTranslucent)
+        assertFalse(ChromeBarEffect.FLUID.isTranslucent)
+        assertFalse(ChromeBarEffect.DEPTH.isTranslucent)
+
+        for (s in allStrings) {
+            for (effect in ChromeBarEffect.entries) {
+                assertTrue(s.chromeBarEffectLabel(effect).isNotBlank())
+                assertTrue(s.chromeBarEffectHint(effect).isNotBlank())
+            }
+            assertTrue(s.playlistsCountSummary(4, 52).isNotBlank())
+            assertTrue(s.albumsCountSummary(12, 140).isNotBlank())
+            assertTrue(s.qualitySectionTranscoded.isNotBlank())
+            assertTrue(s.qualitySectionOriginal.isNotBlank())
+            assertTrue(s.qualitySectionOutput.isNotBlank())
+        }
+        assertEquals("4 playlists · 52 tracks", EnglishStrings.playlistsCountSummary(4, 52))
+        assertEquals("12 albums · 140 tracks", EnglishStrings.albumsCountSummary(12, 140))
+        assertEquals("4 плейлиста · 52 трека", RussianStrings.playlistsCountSummary(4, 52))
+        assertEquals("12 альбомов · 140 треков", RussianStrings.albumsCountSummary(12, 140))
+        assertEquals("1 альбом · 10 треков", RussianStrings.albumsCountSummary(1, 10))
+    }
+
+    @Test
+    fun formatOutputRouteCapabilitiesReportsHighestEncodingAndRate() {
+        assertNull(formatOutputRouteCapabilities(intArrayOf(), intArrayOf()))
+        assertEquals(
+            "PCM Float 32-bit · 192 kHz",
+            formatOutputRouteCapabilities(
+                intArrayOf(android.media.AudioFormat.ENCODING_PCM_16BIT, android.media.AudioFormat.ENCODING_PCM_FLOAT),
+                intArrayOf(44100, 48000, 192000),
+            ),
+        )
+        assertEquals(
+            "PCM 16-bit · 48 kHz",
+            formatOutputRouteCapabilities(
+                intArrayOf(android.media.AudioFormat.ENCODING_PCM_16BIT),
+                intArrayOf(48000),
+            ),
+        )
     }
 }

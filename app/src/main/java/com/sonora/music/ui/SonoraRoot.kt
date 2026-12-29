@@ -110,8 +110,10 @@ import coil3.request.ImageRequest
 import com.sonora.music.SonoraApp
 import com.sonora.music.core.Album
 import com.sonora.music.core.Artist
+import com.sonora.music.core.ChromeBarEffect
 import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.Playlist
+import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
 import com.sonora.music.core.formatBytes
 import com.sonora.music.download.DownloadRepository
@@ -148,6 +150,7 @@ private fun SonoraPillNav(
     artworkBackground: Boolean = false,
     artworkIntensityPercent: Int = 75,
     animateArtworkBackground: Boolean = true,
+    barEffect: ChromeBarEffect = ChromeBarEffect.FLUID,
 ) {
     val scheme = MaterialTheme.colorScheme
     val baseChromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
@@ -157,6 +160,7 @@ private fun SonoraPillNav(
         border = null,
     )
     val useArtworkTint = artworkBackground && !artworkUrl.isNullOrBlank() && artworkIntensityPercent > 0
+    val isTranslucent = useArtworkTint && barEffect.isTranslucent
     val palette = if (useArtworkTint) rememberArtworkPalette(artworkUrl) else ArtworkColorPalette.Default
     val effectiveColors = remember(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent) {
         miniPlayerArtworkColors(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent)
@@ -171,13 +175,17 @@ private fun SonoraPillNav(
         )
     }
     val unselectedColor by animateColorAsState(effectiveColors.secondaryContent, tween(280), label = "pillUnselectedFg")
+    val pillBorder = when {
+        isTranslucent -> BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+        else -> effectiveColors.border?.let { BorderStroke(1.dp, it) }
+    }
     Surface(
         modifier = modifier.height(64.dp),
         shape = CircleShape,
         color = if (useArtworkTint) Color.Transparent else effectiveColors.container,
         contentColor = unselectedColor,
-        border = effectiveColors.border?.let { BorderStroke(1.dp, it) },
-        shadowElevation = 8.dp,
+        border = pillBorder,
+        shadowElevation = if (isTranslucent) 0.dp else 8.dp,
         tonalElevation = if (useArtworkTint) 0.dp else 3.dp,
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -187,6 +195,7 @@ private fun SonoraPillNav(
                     baseContainer = baseChromeColors.container,
                     intensity = artworkIntensityPercent.coerceIn(0, 100) / 100f,
                     animate = animateArtworkBackground,
+                    effect = barEffect,
                     modifier = Modifier.matchParentSize(),
                 )
             }
@@ -688,16 +697,30 @@ fun SonoraRoot() {
                 }
             }
 
+            val favoriteKeys by container.repo.favoriteTrackKeys.collectAsStateWithLifecycle()
+            val toggleMiniFavorite = rememberFavoriteToggle(
+                repo = container.repo,
+                signedIn = session != null,
+                onSignIn = { showLogin = true },
+            )
+            LaunchedEffect(currentSong?.track?.stableKey, session != null) {
+                val track = currentSong?.track ?: return@LaunchedEffect
+                if (session != null) container.repo.refreshSongFavorites(listOf(track))
+            }
+
             FloatingBottomChrome(
                 chromeVisible = chromeVisible,
                 hiddenByOverlay = showSettings || nowPlayingOpen || showLogin,
                 playback = container.playback,
                 tabs = tabs,
                 selectedTab = safeTab,
+                favoriteKeys = favoriteKeys,
+                onToggleFavorite = toggleMiniFavorite,
                 chromeBarTintMode = settings.chromeBarTintMode,
                 miniPlayerArtworkIntensityPercent = settings.miniPlayerArtworkIntensityPercent,
                 miniPlayerAnimateBackground = settings.miniPlayerAnimateBackground,
                 bottomBarArtworkBackground = settings.bottomBarArtworkBackground,
+                chromeBarEffect = settings.chromeBarEffect,
                 miniPlayerOutlineEnabled = settings.miniPlayerOutlineEnabled,
                 miniPlayerOutlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
                 onOpenNowPlaying = openNowPlaying,
@@ -899,10 +922,13 @@ private fun FloatingBottomChrome(
     playback: PlaybackCoordinator,
     tabs: List<TabSpec>,
     selectedTab: Int,
+    favoriteKeys: Set<String>,
+    onToggleFavorite: (Track) -> Unit,
     chromeBarTintMode: ChromeBarTintMode,
     miniPlayerArtworkIntensityPercent: Int,
     miniPlayerAnimateBackground: Boolean,
     bottomBarArtworkBackground: Boolean,
+    chromeBarEffect: ChromeBarEffect,
     miniPlayerOutlineEnabled: Boolean,
     miniPlayerOutlineIntensityPercent: Int,
     onOpenNowPlaying: () -> Unit,
@@ -918,6 +944,7 @@ private fun FloatingBottomChrome(
             fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
     ) {
         val playbackState by playback.state.collectAsStateWithLifecycle()
+        val nowTrack = playbackState.nowPlaying?.track
         val isArtworkMode = chromeBarTintMode == ChromeBarTintMode.ARTWORK
         Column(
             modifier = Modifier
@@ -932,10 +959,13 @@ private fun FloatingBottomChrome(
                 onOpen = onOpenNowPlaying,
                 onTogglePlay = { playback.togglePlayPause() },
                 onNext = { playback.next() },
+                isFavorited = nowTrack != null && nowTrack.stableKey in favoriteKeys,
+                onToggleFavorite = nowTrack?.let { track -> { onToggleFavorite(track) } },
                 tintMode = chromeBarTintMode,
                 artworkBackground = isArtworkMode,
                 artworkIntensityPercent = miniPlayerArtworkIntensityPercent,
                 animateArtworkBackground = miniPlayerAnimateBackground,
+                barEffect = chromeBarEffect,
                 outlineEnabled = miniPlayerOutlineEnabled,
                 outlineIntensityPercent = miniPlayerOutlineIntensityPercent,
             )
@@ -943,10 +973,11 @@ private fun FloatingBottomChrome(
                 tabs = tabs,
                 selectedIndex = selectedTab,
                 onSelect = onSelectTab,
-                artworkUrl = playbackState.nowPlaying?.track?.artworkUrl,
+                artworkUrl = nowTrack?.artworkUrl,
                 artworkBackground = isArtworkMode && bottomBarArtworkBackground,
                 artworkIntensityPercent = miniPlayerArtworkIntensityPercent,
                 animateArtworkBackground = miniPlayerAnimateBackground,
+                barEffect = chromeBarEffect,
             )
         }
     }

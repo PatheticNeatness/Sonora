@@ -2449,6 +2449,204 @@ class SonoraStrings(
             "ko" -> "테두리 강도"
             else -> "Outline strength"
         }
+
+    val barEffectTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Визуальный эффект"
+            "fr" -> "Effet visuel"
+            "ko" -> "시각 효과"
+            else -> "Visual effect"
+        }
+
+    fun chromeBarEffectLabel(effect: com.sonora.music.core.ChromeBarEffect): String = when (effect) {
+        com.sonora.music.core.ChromeBarEffect.FLUID -> when (languageCode) {
+            "ru" -> "Свечение"
+            "fr" -> "Fluide"
+            "ko" -> "글로우"
+            else -> "Ambient"
+        }
+        com.sonora.music.core.ChromeBarEffect.GLASS -> when (languageCode) {
+            "ru" -> "Стекло"
+            "fr" -> "Verre"
+            "ko" -> "글래스"
+            else -> "Glass"
+        }
+        com.sonora.music.core.ChromeBarEffect.COSMOS -> when (languageCode) {
+            "ru" -> "Космос"
+            "fr" -> "Cosmos"
+            "ko" -> "코스모스"
+            else -> "Space"
+        }
+        com.sonora.music.core.ChromeBarEffect.DEPTH -> when (languageCode) {
+            "ru" -> "Глубина"
+            "fr" -> "Profondeur"
+            "ko" -> "입체감"
+            else -> "Depth"
+        }
+    }
+
+    fun chromeBarEffectHint(effect: com.sonora.music.core.ChromeBarEffect): String = when (effect) {
+        com.sonora.music.core.ChromeBarEffect.FLUID -> when (languageCode) {
+            "ru" -> "Плавные переливающиеся цветовые волны из оттенков обложки."
+            "fr" -> "Ondes colorées fluides issues des teintes de la pochette."
+            "ko" -> "앨범 커버 색상이 부드럽게 흐르며 번집니다."
+            else -> "Smooth drifting color pools drawn from the song cover."
+        }
+        com.sonora.music.core.ChromeBarEffect.GLASS -> when (languageCode) {
+            "ru" -> "Полупрозрачный стеклянный эффект с мягким верхним бликом."
+            "fr" -> "Effet verre semi-transparent avec reflet lumineux supérieur."
+            "ko" -> "부드러운 상단 광택이 더해진 반투명 글래스 효과입니다."
+            else -> "Semi-transparent frosted glass tint with a soft top specular sheen."
+        }
+        com.sonora.music.core.ChromeBarEffect.COSMOS -> when (languageCode) {
+            "ru" -> "Полупрозрачная космическая туманность с мерцающими искрами в тонах обложки."
+            "fr" -> "Nébuleuse cosmique semi-transparente avec poussière d’étoiles scintillante."
+            "ko" -> "앨범 커버 색조의 반투명 성운과 은은하게 반짝이는 별빛 효과입니다."
+            else -> "Semi-transparent cosmic nebula with drifting cover-tinted starlight shimmer."
+        }
+        com.sonora.music.core.ChromeBarEffect.DEPTH -> when (languageCode) {
+            "ru" -> "Многослойный объём с параллакс-бликом и мягкой тенью глубины."
+            "fr" -> "Profondeur multicouche avec parallaxe lumineuse et relief sculpté."
+            "ko" -> "입체적인 다중 레이어 패럴랙스 광택과 깊이감 있는 음영을 더합니다."
+            else -> "Layered 3D depth with counter-drifting parallax light and sculpted bevel."
+        }
+    }
+
+    fun playlistsCountSummary(playlistCount: Int, totalKnownTracks: Int): String {
+        val playlistsPart = when (languageCode) {
+            "ru" -> {
+                val mod100 = playlistCount % 100
+                val mod10 = playlistCount % 10
+                val word = when {
+                    mod100 in 11..14 -> "плейлистов"
+                    mod10 == 1 -> "плейлист"
+                    mod10 in 2..4 -> "плейлиста"
+                    else -> "плейлистов"
+                }
+                "$playlistCount $word"
+            }
+            "fr" -> "$playlistCount playlist${if (playlistCount == 1) "" else "s"}"
+            "ko" -> "플레이리스트 ${playlistCount}개"
+            else -> "$playlistCount playlist${if (playlistCount == 1) "" else "s"}"
+        }
+        return if (totalKnownTracks > 0) "$playlistsPart · ${trackCountText(totalKnownTracks)}" else playlistsPart
+    }
+
+    fun albumsCountSummary(albumCount: Int, totalKnownTracks: Int): String {
+        val albumsPart = when (languageCode) {
+            "ru" -> {
+                val mod100 = albumCount % 100
+                val mod10 = albumCount % 10
+                val word = when {
+                    mod100 in 11..14 -> "альбомов"
+                    mod10 == 1 -> "альбом"
+                    mod10 in 2..4 -> "альбома"
+                    else -> "альбомов"
+                }
+                "$albumCount $word"
+            }
+            "fr" -> "$albumCount album${if (albumCount == 1) "" else "s"}"
+            "ko" -> "앨범 ${albumCount}개"
+            else -> "$albumCount album${if (albumCount == 1) "" else "s"}"
+        }
+        return if (totalKnownTracks > 0) "$albumsPart · ${trackCountText(totalKnownTracks)}" else albumsPart
+    }
+
+    val qualitySectionTranscoded: String
+        get() = when (languageCode) {
+            "ru" -> "Транскодированный вывод"
+            "fr" -> "Sortie transcodée"
+            "ko" -> "트랜스코딩 출력"
+            else -> "Transcoded output"
+        }
+
+    val qualitySectionPlayback: String
+        get() = when (languageCode) {
+            "ru" -> "Поток воспроизведения"
+            "fr" -> "Flux de lecture"
+            "ko" -> "재생 스트림"
+            else -> "Playback stream"
+        }
+
+    val qualitySectionOriginal: String
+        get() = when (languageCode) {
+            "ru" -> "Исходный поток / файл"
+            "fr" -> "Flux / fichier d’origine"
+            "ko" -> "원본 스트림 / 파일"
+            else -> "Original stream / file"
+        }
+
+    val qualitySectionOutput: String
+        get() = when (languageCode) {
+            "ru" -> "Аудиовыход устройства"
+            "fr" -> "Sortie audio de l’appareil"
+            "ko" -> "기기 오디오 출력"
+            else -> "Device audio output"
+        }
+
+    val qualityOutputDeviceLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Устройство"
+            "fr" -> "Appareil"
+            "ko" -> "출력 기기"
+            else -> "Output device"
+        }
+
+    val qualityDeviceCapsLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Формат выхода"
+            "fr" -> "Format de sortie"
+            "ko" -> "지원 출력 형식"
+            else -> "Route format"
+        }
+
+    val qualityOriginalFormatLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Исходный формат"
+            "fr" -> "Format d’origine"
+            "ko" -> "원본 형식"
+            else -> "Original format"
+        }
+
+    val outputDeviceSpeaker: String
+        get() = when (languageCode) {
+            "ru" -> "Динамик телефона"
+            "fr" -> "Haut-parleur"
+            "ko" -> "기기 스피커"
+            else -> "Phone speaker"
+        }
+
+    val outputDeviceWired: String
+        get() = when (languageCode) {
+            "ru" -> "Проводные наушники"
+            "fr" -> "Casque filaire"
+            "ko" -> "유선 이어폰/헤드폰"
+            else -> "Wired headphones"
+        }
+
+    val outputDeviceUsb: String
+        get() = when (languageCode) {
+            "ru" -> "USB-аудио"
+            "fr" -> "Audio USB"
+            "ko" -> "USB 오디오"
+            else -> "USB Audio"
+        }
+
+    val outputDeviceBluetooth: String
+        get() = when (languageCode) {
+            "ru" -> "Bluetooth A2DP"
+            "fr" -> "Bluetooth A2DP"
+            "ko" -> "Bluetooth A2DP"
+            else -> "Bluetooth A2DP"
+        }
+
+    val outputDeviceBleAudio: String
+        get() = when (languageCode) {
+            "ru" -> "Bluetooth LE Audio"
+            "fr" -> "Bluetooth LE Audio"
+            "ko" -> "Bluetooth LE Audio"
+            else -> "Bluetooth LE Audio"
+        }
 }
 
 val EnglishStrings = SonoraStrings(

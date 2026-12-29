@@ -1,5 +1,12 @@
 package com.sonora.music.ui
 
+import android.content.Context
+import android.media.AudioAttributes as AndroidAudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.sonora.music.core.downloadIndex
@@ -127,6 +134,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Velocity
@@ -370,62 +378,129 @@ fun NowPlayingScreen(
         val output by playback.audioOutput.collectAsStateWithLifecycle()
         val preferences by playback.audioSettings.collectAsStateWithLifecycle()
         val effects = preferences.soundEnhancement
+        val context = LocalContext.current
+        val routeInfo = remember(showQualityDialog, output, strings.languageCode) {
+            detectActiveAudioOutputRoute(context, strings)
+        }
         AlertDialog(
             onDismissRequest = { showQualityDialog = false },
-            title = { Text(strings.audioQualityTitle) },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+            title = { Text(strings.audioQualityTitle, fontWeight = FontWeight.SemiBold) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QualityDetailRow(strings.qualitySource, now.sourceLabel)
-                    output?.let { sink ->
-                        val format = when (sink.encoding) {
-                            androidx.media3.common.C.ENCODING_PCM_16BIT -> "PCM 16-bit"
-                            androidx.media3.common.C.ENCODING_PCM_FLOAT -> "PCM Float 32-bit"
-                            else -> strings.unknownOutput
-                        }
-                        QualityDetailRow("AudioTrack", "$format · ${AudioQualityInfo.formatSampleRate(sink.rate)}")
-                        val eqOn = effects.enabled && effects.strengthPercent > 0
-                        val active = !sink.offload && sink.encoding == androidx.media3.common.C.ENCODING_PCM_16BIT &&
-                            sink.channels in 1..2 && effects.hasActiveProcessing
-                        QualityDetailRow(strings.soundEnhancementTitle, when {
-                            !active -> strings.effectBypass
-                            effects.compareDry -> strings.compareDry
-                            effects.detailRestoration && eqOn ->
-                                "${strings.detailRestorationShort} + ${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
-                            effects.detailRestoration -> strings.detailRestorationShort
-                            else -> "${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
-                        })
-                    } ?: QualityDetailRow("AudioTrack", strings.unknownOutput)
-                    Text(strings.outputDisclaimer, style = MaterialTheme.typography.bodySmall)
-                    if (q != null && q.hasAnyInfo) {
-                        if (q.transcoded) {
-                            QualityDetailRow(strings.qualityProcessing, strings.qualityTranscodedOnDevice)
-                            if (q.sourceSummary.isNotBlank()) {
-                                QualityDetailRow(strings.qualityOriginalStream, q.sourceSummary)
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // 1) Top section: Transcoded / active playback stream details
+                    QualitySectionCard(
+                        title = if (q?.transcoded == true) {
+                            strings.qualitySectionTranscoded
+                        } else {
+                            strings.qualitySectionPlayback
+                        },
+                    ) {
+                        if (q != null && q.hasAnyInfo) {
+                            if (q.transcoded) {
+                                QualityDetailRow(strings.qualityProcessing, strings.qualityTranscodedOnDevice)
                             }
-                        }
-                        if (q.codec.isNotBlank()) {
-                            val tier = when {
-                                q.isHiRes -> "${q.codec} (${strings.qualityHiResLabel})"
-                                q.isLossless -> "${q.codec} (${strings.qualityLosslessLabel})"
-                                else -> q.codec
+                            if (q.codec.isNotBlank()) {
+                                val tier = when {
+                                    q.isHiRes -> "${q.codec} (${strings.qualityHiResLabel})"
+                                    q.isLossless -> "${q.codec} (${strings.qualityLosslessLabel})"
+                                    else -> q.codec
+                                }
+                                QualityDetailRow(strings.qualityCodec, tier)
                             }
-                            QualityDetailRow(strings.qualityCodec, tier)
-                        }
-                        if (q.effectiveBitrateKbps > 0) QualityDetailRow(strings.qualityBitrate, "${q.effectiveBitrateKbps} kbps")
-                        if (q.sampleRateHz > 0) QualityDetailRow(strings.qualitySampleRate, AudioQualityInfo.formatSampleRate(q.sampleRateHz))
-                        if (q.bitDepth > 0) QualityDetailRow(strings.qualityBitDepth, "${q.bitDepth}-bit")
-                        if (q.channels > 0) {
-                            QualityDetailRow(
-                                strings.qualityChannels,
-                                strings.channelsText(q.channels),
+                            if (q.sampleRateHz > 0) {
+                                QualityDetailRow(strings.qualitySampleRate, AudioQualityInfo.formatSampleRate(q.sampleRateHz))
+                            }
+                            if (q.bitDepth > 0) {
+                                QualityDetailRow(strings.qualityBitDepth, "${q.bitDepth}-bit")
+                            }
+                            if (q.effectiveBitrateKbps > 0) {
+                                QualityDetailRow(strings.qualityBitrate, "${q.effectiveBitrateKbps} kbps")
+                            }
+                            if (q.channels > 0) {
+                                QualityDetailRow(strings.qualityChannels, strings.channelsText(q.channels))
+                            }
+                        } else {
+                            Text(
+                                strings.audioQualityPending,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    } else {
-                        Text(
-                            strings.audioQualityPending,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    }
+
+                    // 2) Middle section: Original stream / file (input)
+                    QualitySectionCard(title = strings.qualitySectionOriginal) {
+                        QualityDetailRow(strings.qualitySource, now.sourceLabel)
+                        val originalFormat = when {
+                            q != null && q.transcoded && q.sourceSummary.isNotBlank() -> q.sourceSummary
+                            q != null && !q.transcoded && q.hasAnyInfo -> q.badgeLabel(includeTranscode = false)
+                            else -> null
+                        }
+                        if (!originalFormat.isNullOrBlank()) {
+                            QualityDetailRow(strings.qualityOriginalFormatLabel, originalFormat)
+                        }
+                    }
+
+                    // 3) Lower section: Device audio output & processing
+                    QualitySectionCard(title = strings.qualitySectionOutput) {
+                        routeInfo?.let { route ->
+                            QualityDetailRow(strings.qualityOutputDeviceLabel, route.deviceLabel)
+                            if (!route.routeFormatSummary.isNullOrBlank()) {
+                                QualityDetailRow(strings.qualityDeviceCapsLabel, route.routeFormatSummary)
+                            }
+                        }
+                        output?.let { sink ->
+                            val format = when (sink.encoding) {
+                                androidx.media3.common.C.ENCODING_PCM_16BIT -> "PCM 16-bit"
+                                androidx.media3.common.C.ENCODING_PCM_FLOAT -> "PCM Float 32-bit"
+                                else -> strings.unknownOutput
+                            }
+                            QualityDetailRow("AudioTrack", "$format · ${AudioQualityInfo.formatSampleRate(sink.rate)}")
+                            val eqOn = effects.enabled && effects.strengthPercent > 0
+                            val active = !sink.offload && sink.encoding == androidx.media3.common.C.ENCODING_PCM_16BIT &&
+                                sink.channels in 1..2 && effects.hasActiveProcessing
+                            QualityDetailRow(
+                                strings.soundEnhancementTitle,
+                                when {
+                                    !active -> strings.effectBypass
+                                    effects.compareDry -> strings.compareDry
+                                    effects.detailRestoration && eqOn ->
+                                        "${strings.detailRestorationShort} + ${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
+                                    effects.detailRestoration -> strings.detailRestorationShort
+                                    else -> "${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
+                                },
+                            )
+                        } ?: QualityDetailRow("AudioTrack", strings.unknownOutput)
+                    }
+
+                    // 4) Bottom framed note
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp).padding(top = 1.dp),
+                            )
+                            Text(
+                                text = strings.outputDisclaimer,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             },
@@ -1340,9 +1415,14 @@ private fun PlayerTransportSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val pillBg = if (useArtworkBg) {
-                Color.White.copy(alpha = 0.10f)
+                Color.White.copy(alpha = 0.11f)
             } else {
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+            }
+            val pillBorder = if (useArtworkBg) {
+                BorderStroke(0.8.dp, Color.White.copy(alpha = 0.18f))
+            } else {
+                BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             }
             val activeLyricsBg = if (useArtworkBg) {
                 Color.White.copy(alpha = 0.24f)
@@ -1357,6 +1437,7 @@ private fun PlayerTransportSection(
             Surface(
                 color = if (lyricsActive) activeLyricsBg else pillBg,
                 contentColor = if (lyricsActive) activeLyricsFg else fgSubtle,
+                border = if (lyricsActive) null else pillBorder,
                 shape = CircleShape,
                 modifier = Modifier.clickable(onClick = onToggleLyrics),
             ) {
@@ -1373,6 +1454,7 @@ private fun PlayerTransportSection(
                 Surface(
                     color = pillBg,
                     contentColor = fgSubtle,
+                    border = pillBorder,
                     shape = CircleShape,
                     modifier = Modifier.clickable(onClick = onOpenQuality),
                 ) {
@@ -1722,28 +1804,129 @@ private fun LyricsPanel(
 }
 
 @Composable
+private fun QualitySectionCard(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            content()
+        }
+    }
+}
+
+@Composable
 private fun QualityDetailRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier
-                .widthIn(min = 84.dp)
-                .padding(top = 2.dp),
+            modifier = Modifier.widthIn(min = 84.dp),
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.End,
             modifier = Modifier.weight(1f),
         )
     }
+}
+
+internal data class ActiveOutputRouteInfo(
+    val deviceLabel: String,
+    val routeFormatSummary: String?,
+)
+
+private fun detectActiveAudioOutputRoute(
+    context: Context,
+    strings: SonoraStrings,
+): ActiveOutputRouteInfo? {
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+    val device: AudioDeviceInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val attrs = AndroidAudioAttributes.Builder()
+            .setUsage(AndroidAudioAttributes.USAGE_MEDIA)
+            .setContentType(AndroidAudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        runCatching { audioManager.getAudioDevicesForAttributes(attrs).firstOrNull() }.getOrNull()
+    } else {
+        null
+    } ?: runCatching {
+        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val priority = listOf(
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_HDMI,
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+        )
+        priority.firstNotNullOfOrNull { type -> outputs.firstOrNull { it.type == type } }
+            ?: outputs.firstOrNull()
+    }.getOrNull() ?: return null
+
+    val typeLabel = when (device.type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> strings.outputDeviceBluetooth
+        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> strings.outputDeviceBleAudio
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> strings.outputDeviceUsb
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> strings.outputDeviceWired
+        AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> strings.outputDeviceSpeaker
+        else -> strings.outputDeviceSpeaker
+    }
+    val rawName = device.productName?.toString()?.trim().orEmpty()
+    val includeName = rawName.isNotBlank() &&
+        !rawName.equals(Build.MODEL, ignoreCase = true) &&
+        !rawName.equals(typeLabel, ignoreCase = true) &&
+        device.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+    val deviceLabel = if (includeName) "$typeLabel · $rawName" else typeLabel
+    val caps = formatOutputRouteCapabilities(device.encodings, device.sampleRates)
+    return ActiveOutputRouteInfo(deviceLabel = deviceLabel, routeFormatSummary = caps)
+}
+
+internal fun formatOutputRouteCapabilities(
+    encodings: IntArray,
+    sampleRates: IntArray,
+): String? {
+    val parts = mutableListOf<String>()
+    val encodingLabel = when {
+        AudioFormat.ENCODING_PCM_FLOAT in encodings -> "PCM Float 32-bit"
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && AudioFormat.ENCODING_PCM_32BIT in encodings -> "PCM 32-bit"
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && AudioFormat.ENCODING_PCM_24BIT_PACKED in encodings -> "PCM 24-bit"
+        AudioFormat.ENCODING_PCM_16BIT in encodings -> "PCM 16-bit"
+        AudioFormat.ENCODING_AAC_LC in encodings -> "AAC"
+        AudioFormat.ENCODING_OPUS in encodings -> "Opus"
+        else -> null
+    }
+    if (encodingLabel != null) parts += encodingLabel
+    val maxRate = sampleRates.filter { it > 0 }.maxOrNull()
+    if (maxRate != null) {
+        parts += AudioQualityInfo.formatSampleRate(maxRate)
+    }
+    return parts.joinToString(" · ").takeIf { it.isNotBlank() }
 }

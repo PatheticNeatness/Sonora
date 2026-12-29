@@ -1022,6 +1022,12 @@ private fun KeyedLibraryContent(
     val offlineSongsCount = remember(data.songs, offlineByKey) {
         data.songs.count { offlineByKey.downloadFor(it) != null }
     }
+    val totalPlaylistTracks = remember(data.playlists) {
+        data.playlists.sumOf { it.trackCount.coerceAtLeast(0) }
+    }
+    val totalAlbumTracks = remember(data.albums) {
+        data.albums.sumOf { it.trackCount.coerceAtLeast(0) }
+    }
     val displayedSongs = remember(data.songs, songsSearchQuery, songDownloadFilter, offlineByKey) {
         val byFilter = when (songDownloadFilter) {
             SongDownloadFilter.ALL -> data.songs
@@ -1064,14 +1070,31 @@ private fun KeyedLibraryContent(
                             TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
                         }
                     }
-                    if (!lastSyncedLabel.isNullOrBlank()) {
-                        item(key = "library-playlists-synced-at") {
-                            Text(
-                                text = lastSyncedLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
-                            )
+                    if (data.playlists.isNotEmpty() || !lastSyncedLabel.isNullOrBlank()) {
+                        item(key = "library-playlists-summary") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = strings.playlistsCountSummary(data.playlists.size, totalPlaylistTracks),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (!lastSyncedLabel.isNullOrBlank()) {
+                                    Text(
+                                        text = lastSyncedLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
                 if (data.playlists.isEmpty()) {
@@ -1426,6 +1449,33 @@ private fun KeyedLibraryContent(
                 if (syncError != null) {
                     item(key = "library-albums-error") {
                         TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
+                    }
+                }
+                if (data.albums.isNotEmpty() || !lastSyncedLabel.isNullOrBlank()) {
+                    item(key = "library-albums-summary") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = strings.albumsCountSummary(data.albums.size, totalAlbumTracks),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (!lastSyncedLabel.isNullOrBlank()) {
+                                Text(
+                                    text = lastSyncedLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
                 if (data.albums.isEmpty()) {

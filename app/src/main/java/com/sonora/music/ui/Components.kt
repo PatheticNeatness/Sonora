@@ -114,6 +114,7 @@ import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import com.sonora.music.core.ChromeBarEffect
 import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
@@ -1118,15 +1119,19 @@ fun MiniPlayerBar(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    isFavorited: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
     tintMode: ChromeBarTintMode = ChromeBarTintMode.DEFAULT,
     artworkBackground: Boolean = tintMode == ChromeBarTintMode.ARTWORK,
     artworkIntensityPercent: Int = 75,
     animateArtworkBackground: Boolean = true,
+    barEffect: ChromeBarEffect = ChromeBarEffect.FLUID,
     outlineEnabled: Boolean = false,
     outlineIntensityPercent: Int = 40,
 ) {
     val now: NowPlaying = state.nowPlaying ?: return
     val view = LocalView.current
+    val strings = LocalStrings.current
     val scheme = MaterialTheme.colorScheme
     val baseChromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
         container = scheme.surfaceContainerHigh,
@@ -1135,11 +1140,12 @@ fun MiniPlayerBar(
         border = null,
     )
     val useArtworkTint = artworkBackground && artworkIntensityPercent > 0
+    val isTranslucent = useArtworkTint && barEffect.isTranslucent
     val palette = if (useArtworkTint) rememberArtworkPalette(now.track.artworkUrl) else ArtworkColorPalette.Default
     val effectiveColors = remember(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent) {
         miniPlayerArtworkColors(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent)
     }
-    val outlineSpec = remember(outlineEnabled, outlineIntensityPercent, tintMode, scheme, palette, useArtworkTint) {
+    val outlineSpec = remember(outlineEnabled, outlineIntensityPercent, tintMode, scheme, palette, useArtworkTint, isTranslucent) {
         miniPlayerOutlineBorder(
             enabled = outlineEnabled,
             intensityPercent = outlineIntensityPercent,
@@ -1147,7 +1153,9 @@ fun MiniPlayerBar(
             scheme = scheme,
             palette = palette,
             artworkActive = useArtworkTint,
-        )
+        ) ?: if (isTranslucent) {
+            1.0f to Color.White.copy(alpha = 0.20f)
+        } else null
     }
     val contentColor by animateColorAsState(effectiveColors.content, tween(280), label = "miniContentColor")
     val secondaryColor by animateColorAsState(effectiveColors.secondaryContent, tween(280), label = "miniSecondaryColor")
@@ -1164,7 +1172,7 @@ fun MiniPlayerBar(
         border = outlineSpec?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) },
         shape = RoundedCornerShape(24.dp),
         tonalElevation = if (useArtworkTint) 0.dp else 3.dp,
-        shadowElevation = 2.dp,
+        shadowElevation = if (isTranslucent) 0.dp else 2.dp,
     ) {
         Box {
             if (useArtworkTint) {
@@ -1173,6 +1181,7 @@ fun MiniPlayerBar(
                     baseContainer = baseChromeColors.container,
                     intensity = artworkIntensityPercent.coerceIn(0, 100) / 100f,
                     animate = animateArtworkBackground,
+                    effect = barEffect,
                     modifier = Modifier.matchParentSize(),
                 )
             }
@@ -1180,7 +1189,7 @@ fun MiniPlayerBar(
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Artwork(
                         url = now.track.artworkUrl,
@@ -1213,30 +1222,62 @@ fun MiniPlayerBar(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (state.isLoading || state.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.dp,
-                            color = progressColor,
-                        )
-                    } else {
-                        IconButton(onClick = {
-                            view.performSoftHaptic()
-                            onTogglePlay()
-                        }) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        if (onToggleFavorite != null) {
+                            IconButton(
+                                onClick = onToggleFavorite,
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = if (isFavorited) strings.unfavoriteSong else strings.favoriteSong,
+                                    tint = if (isFavorited) FavoriteHeartColor else secondaryColor,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        if (state.isLoading || state.isBuffering) {
+                            Box(
+                                modifier = Modifier.size(38.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = progressColor,
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = {
+                                    view.performSoftHaptic()
+                                    onTogglePlay()
+                                },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                    tint = contentColor,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onNext,
+                            enabled = state.hasNext,
+                            modifier = Modifier.size(36.dp),
+                        ) {
                             Icon(
-                                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (state.isPlaying) "Pause" else "Play",
-                                tint = contentColor,
+                                Icons.Rounded.SkipNext,
+                                contentDescription = "Next",
+                                tint = if (state.hasNext) contentColor else contentColor.copy(alpha = 0.38f),
+                                modifier = Modifier.size(22.dp),
                             )
                         }
-                    }
-                    IconButton(onClick = onNext, enabled = state.hasNext) {
-                        Icon(
-                            Icons.Rounded.SkipNext,
-                            contentDescription = "Next",
-                            tint = if (state.hasNext) contentColor else contentColor.copy(alpha = 0.38f),
-                        )
                     }
                 }
                 val duration = state.durationMs
