@@ -129,6 +129,8 @@ class MusicRepository(
     val favoriteTrackKeys: StateFlow<Set<String>> = _favoriteTrackKeys.asStateFlow()
     private var favoritesSessionHash: Int? = null
     private val checkedFavoriteKeys = mutableSetOf<String>()
+    @Volatile
+    private var favoritePlaylistsDirtyAt: Long = 0L
     private val creditsJson = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
     private val creditsDiskCache = diskCache?.subCache("credits", maxFiles = 200)
 
@@ -194,8 +196,8 @@ class MusicRepository(
     private fun releaseKey(kind: String, id: String, library: Boolean): String =
         "${activeStorefront()}:$kind:$library:$id:${if (library) sessionHash() else 0}"
 
-    private fun fresh(entry: CacheEntry<*>?, ttl: Long): Boolean =
-        entry != null && System.currentTimeMillis() - entry.at < ttl
+    private fun fresh(entry: CacheEntry<*>?, ttl: Long, dirtyAfter: Long = 0L): Boolean =
+        entry != null && entry.at >= dirtyAfter && System.currentTimeMillis() - entry.at < ttl
 
     /** Show the last snapshot before refreshing, including on an offline cold start. */
     suspend fun peekHome(): HomeData? = withContext(Dispatchers.IO) {
@@ -549,7 +551,7 @@ class MusicRepository(
         val storefront = activeStorefront()
         val key = libraryKey()
         if (!force) {
-            getOrLoadLibraryEntry(key)?.takeIf { fresh(it, LIBRARY_TTL) }?.let {
+            getOrLoadLibraryEntry(key)?.takeIf { fresh(it, LIBRARY_TTL, dirtyAfter = favoritePlaylistsDirtyAt) }?.let {
                 onProgress(1f)
                 return@withContext it.value.copy(playlists = applyPlaylistOverrides(it.value.playlists))
             }
@@ -728,7 +730,8 @@ class MusicRepository(
         val storefront = activeStorefront()
         val key = releaseKey("playlist", id, library)
         if (!force) {
-            getOrLoadReleaseEntry(key)?.takeIf { fresh(it, RELEASE_TTL) }?.let {
+            val dirtyAfter = if (library) favoritePlaylistsDirtyAt else 0L
+            getOrLoadReleaseEntry(key)?.takeIf { fresh(it, RELEASE_TTL, dirtyAfter = dirtyAfter) }?.let {
                 onProgress(1f)
                 return@withContext applyReleaseOverride(it.value, id, library)
             }
@@ -891,17 +894,18 @@ class MusicRepository(
 
     /**
      * Marks or unmarks [track] as Favorite (Loved) on Apple Music, optimistically updating
-     * [favoriteTrackKeys] and rolling back if the request fails.
+     * [favoriteTrackKeys] and rolling back only this track's membership if the request fails.
      */
     suspend fun setSongFavorite(track: Track, favorited: Boolean): Boolean = withContext(Dispatchers.IO) {
         val hash = sessionHash()
         check(hash != 0) { "Sign in with your Apple ID to favorite songs." }
         val key = track.stableKey
-        val previous = synchronized(cacheLock) {
+        val wasFavorited = synchronized(cacheLock) {
             ensureFavoritesLoadedLocked(hash)
             val prev = _favoriteTrackKeys.value
+            val existed = key in prev
             _favoriteTrackKeys.value = if (favorited) prev + key else prev - key
-            prev
+            existed
         }
         try {
             api.setSongFavorite(track, favorited)
@@ -910,7 +914,9 @@ class MusicRepository(
                 checkedFavoriteKeys += key
                 val next = if (favorited) _favoriteTrackKeys.value + key else _favoriteTrackKeys.value - key
                 _favoriteTrackKeys.value = next
-                // Let library & Favorite Songs playlist refresh cleanly on next view.
+                // Mark cached library & library playlists stale so Favorite Songs refreshes when
+                // online while preserving offline disk snapshots if the device goes offline.
+                favoritePlaylistsDirtyAt = System.currentTimeMillis()
                 libraryCache.clear()
                 releaseCache.keys.filter { it.contains(":playlist:true:") }.toList().forEach { releaseCache.remove(it) }
                 next
@@ -921,7 +927,9 @@ class MusicRepository(
             favorited
         } catch (error: Throwable) {
             synchronized(cacheLock) {
-                if (sessionHash() == hash) _favoriteTrackKeys.value = previous
+                if (sessionHash() == hash) {
+                    _favoriteTrackKeys.value = applyFavoriteRollback(_favoriteTrackKeys.value, key, wasFavorited)
+                }
             }
             throw error
         }
@@ -1442,3 +1450,9 @@ fun AppleResource.toArtist(storefront: String): Artist? {
         storefront = storefront,
     )
 }
+
+internal fun applyFavoriteRollback(
+    current: Set<String>,
+    key: String,
+    wasFavorited: Boolean,
+): Set<String> = if (wasFavorited) current + key else current - key

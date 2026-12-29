@@ -156,11 +156,11 @@ fun HomeScreen(
     val topBarVisible = remember { mutableStateOf(true) }
     LaunchedEffect(listState) {
         topBarVisible.value = true
-        snapshotFlow { listState.isScrollInProgress }
+        snapshotFlow { listState.isScrollInProgress to listState.canScrollBackward }
             .distinctUntilChanged()
-            .collect { scrolling ->
+            .collect { (scrolling, canScrollBack) ->
                 if (scrolling) {
-                    if (listState.canScrollBackward && topBarVisible.value) {
+                    if (canScrollBack && topBarVisible.value) {
                         topBarVisible.value = false
                     }
                 } else if (!topBarVisible.value) {
@@ -307,7 +307,11 @@ fun HomeScreen(
                                 isFavorited = topSongs.first().stableKey in favoriteKeys,
                                 onToggleFavorite = { toggleFavorite(topSongs.first()) },
                                 onPlay = { playback.playQueue(topSongs, 0) },
-                                onDownload = { handleTrackDownload(topSongs.first(), downloads, offline, active) },
+                                onDownload = {
+                                    handleTrackDownload(topSongs.first(), downloads, offline, active, strings) {
+                                        AppNoticeBus.show(it, long = true)
+                                    }
+                                },
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             )
                         }
@@ -333,7 +337,11 @@ fun HomeScreen(
                                 downloadState = computeDownloadState(track, offlineByKey, active),
                                 downloadProgress = computeDownloadProgress(track, active),
                                 downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
-                                onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                onDownload = {
+                                    handleTrackDownload(track, downloads, offline, active, strings) {
+                                        AppNoticeBus.show(it, long = true)
+                                    }
+                                },
                                 onRemoveDownload = { downloads.remove(track) },
                                 onArtworkLookup = { artworkLookupTrack = track },
                                 onFixLicense = { checkLicenses { listOf(track) } },
@@ -390,7 +398,11 @@ fun HomeScreen(
                                 downloadState = computeDownloadState(track, offlineByKey, active),
                                 downloadProgress = computeDownloadProgress(track, active),
                                 downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
-                                onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                                onDownload = {
+                                    handleTrackDownload(track, downloads, offline, active, strings) {
+                                        AppNoticeBus.show(it, long = true)
+                                    }
+                                },
                                 onRemoveDownload = { downloads.remove(track) },
                                 onArtworkLookup = { artworkLookupTrack = track },
                                 onFixLicense = { checkLicenses { listOf(track) } },

@@ -454,11 +454,7 @@ fun NowPlayingScreen(
                             }
                         }
                         output?.let { sink ->
-                            val format = when (sink.encoding) {
-                                androidx.media3.common.C.ENCODING_PCM_16BIT -> "PCM 16-bit"
-                                androidx.media3.common.C.ENCODING_PCM_FLOAT -> "PCM Float 32-bit"
-                                else -> strings.unknownOutput
-                            }
+                            val format = formatAudioTrackEncoding(sink.encoding, strings.unknownOutput)
                             QualityDetailRow("AudioTrack", "$format · ${AudioQualityInfo.formatSampleRate(sink.rate)}")
                             val eqOn = effects.enabled && effects.strengthPercent > 0
                             val active = !sink.offload && sink.encoding == androidx.media3.common.C.ENCODING_PCM_16BIT &&
@@ -1890,16 +1886,24 @@ private fun detectActiveAudioOutputRoute(
             ?: outputs.firstOrNull()
     }.getOrNull() ?: return null
 
+    val rawName = device.productName?.toString()?.trim().orEmpty()
     val typeLabel = when (device.type) {
-        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> strings.outputDeviceBluetooth
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_HEARING_AID -> strings.outputDeviceBluetooth
         AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> strings.outputDeviceBleAudio
-        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> strings.outputDeviceUsb
-        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> strings.outputDeviceWired
+        AudioDeviceInfo.TYPE_USB_DEVICE,
+        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_USB_ACCESSORY -> strings.outputDeviceUsb
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_LINE_ANALOG,
+        AudioDeviceInfo.TYPE_LINE_DIGITAL,
+        AudioDeviceInfo.TYPE_AUX_LINE -> strings.outputDeviceWired
         AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI"
         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> strings.outputDeviceSpeaker
-        else -> strings.outputDeviceSpeaker
+        else -> rawName.ifBlank { strings.outputDeviceSpeaker }
     }
-    val rawName = device.productName?.toString()?.trim().orEmpty()
     val includeName = rawName.isNotBlank() &&
         !rawName.equals(Build.MODEL, ignoreCase = true) &&
         !rawName.equals(typeLabel, ignoreCase = true) &&
@@ -1907,6 +1911,16 @@ private fun detectActiveAudioOutputRoute(
     val deviceLabel = if (includeName) "$typeLabel · $rawName" else typeLabel
     val caps = formatOutputRouteCapabilities(device.encodings, device.sampleRates)
     return ActiveOutputRouteInfo(deviceLabel = deviceLabel, routeFormatSummary = caps)
+}
+
+internal fun formatAudioTrackEncoding(encoding: Int, unknownLabel: String): String = when (encoding) {
+    androidx.media3.common.C.ENCODING_PCM_16BIT -> "PCM 16-bit"
+    androidx.media3.common.C.ENCODING_PCM_24BIT,
+    androidx.media3.common.C.ENCODING_PCM_24BIT_BIG_ENDIAN -> "PCM 24-bit"
+    androidx.media3.common.C.ENCODING_PCM_32BIT,
+    androidx.media3.common.C.ENCODING_PCM_32BIT_BIG_ENDIAN -> "PCM 32-bit"
+    androidx.media3.common.C.ENCODING_PCM_FLOAT -> "PCM Float 32-bit"
+    else -> unknownLabel
 }
 
 internal fun formatOutputRouteCapabilities(

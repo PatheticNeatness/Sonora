@@ -3,6 +3,7 @@ package com.sonora.music
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import com.sonora.music.api.AppleAttributes
 import com.sonora.music.api.AppleMusicApi
@@ -32,6 +33,7 @@ import com.sonora.music.data.LibraryData
 import com.sonora.music.data.MusicDiskCache
 import com.sonora.music.data.PlaylistOverride
 import com.sonora.music.data.PlaylistOverridesData
+import com.sonora.music.data.applyFavoriteRollback
 import com.sonora.music.data.backupJson
 import com.sonora.music.data.inspectBackupStream
 import com.sonora.music.data.isPortableOfflineTrack
@@ -60,6 +62,7 @@ import com.sonora.music.ui.collectionDownloads
 import com.sonora.music.ui.computeAppNoticeBottomPaddingDp
 import com.sonora.music.ui.miniPlayerArtworkColors
 import com.sonora.music.ui.miniPlayerOutlineBorder
+import com.sonora.music.ui.formatAudioTrackEncoding
 import com.sonora.music.ui.formatOutputRouteCapabilities
 import com.sonora.music.ui.sortPlaylistsWithPinned
 import kotlinx.serialization.builtins.serializer
@@ -843,5 +846,71 @@ class AuditFixesTest {
             measuredChromeHeightDp = 196f,
         )
         assertEquals(48f, overlayOpen, 0.01f)
+
+        val keyboardOpenOverlay = computeAppNoticeBottomPaddingDp(
+            navBarBottomDp = 24f,
+            hiddenByOverlay = true,
+            hasNowPlaying = false,
+            measuredChromeHeightDp = 0f,
+            imeBottomDp = 280f,
+        )
+        assertEquals(296f, keyboardOpenOverlay, 0.01f)
+
+        val keyboardOpenTabs = computeAppNoticeBottomPaddingDp(
+            navBarBottomDp = 24f,
+            hiddenByOverlay = false,
+            hasNowPlaying = true,
+            measuredChromeHeightDp = 160f,
+            imeBottomDp = 300f,
+        )
+        assertEquals(316f, keyboardOpenTabs, 0.01f)
+    }
+
+    @Test
+    fun auditFixesPreserveConcurrentFavoritesPcmLabelsAndGlassContrast() {
+        // Rolling back failed Track A must not clobber Track B's concurrent favorite.
+        val afterConcurrentWrites = setOf("track-a", "track-b")
+        assertEquals(setOf("track-b"), applyFavoriteRollback(afterConcurrentWrites, "track-a", wasFavorited = false))
+        assertEquals(setOf("track-a", "track-b"), applyFavoriteRollback(setOf("track-b"), "track-a", wasFavorited = true))
+
+        // AudioTrack PCM encoding labels cover 16/24/32-bit and Float PCM cleanly.
+        assertEquals("PCM 16-bit", formatAudioTrackEncoding(C.ENCODING_PCM_16BIT, "Unknown"))
+        assertEquals("PCM 24-bit", formatAudioTrackEncoding(C.ENCODING_PCM_24BIT, "Unknown"))
+        assertEquals("PCM 24-bit", formatAudioTrackEncoding(C.ENCODING_PCM_24BIT_BIG_ENDIAN, "Unknown"))
+        assertEquals("PCM 32-bit", formatAudioTrackEncoding(C.ENCODING_PCM_32BIT, "Unknown"))
+        assertEquals("PCM 32-bit", formatAudioTrackEncoding(C.ENCODING_PCM_32BIT_BIG_ENDIAN, "Unknown"))
+        assertEquals("PCM Float 32-bit", formatAudioTrackEncoding(C.ENCODING_PCM_FLOAT, "Unknown"))
+        assertEquals("Unknown", formatAudioTrackEncoding(C.ENCODING_INVALID, "Unknown"))
+
+        // Light-theme Glass keeps crisp dark text when translucent glass surface remains light,
+        // while Cosmos dark wash switches cleanly to white text.
+        val lightBase = ChromeBarColors(
+            container = Color(0xFFF2ECE6),
+            content = Color(0xFF1D1B1A),
+            secondaryContent = Color(0xFF4F4945),
+        )
+        val palette = ArtworkColorPalette(
+            base = Color(0xFF241630),
+            primary = Color(0xFF7A2E62),
+            secondary = Color(0xFF1F4C73),
+            accent = Color(0xFFA8425E),
+        )
+        val lightGlass = miniPlayerArtworkColors(
+            base = lightBase,
+            palette = palette,
+            enabled = true,
+            intensityPercent = 70,
+            effect = ChromeBarEffect.GLASS,
+        )
+        assertEquals(lightBase.content, lightGlass.content)
+
+        val lightCosmos = miniPlayerArtworkColors(
+            base = lightBase,
+            palette = palette,
+            enabled = true,
+            intensityPercent = 70,
+            effect = ChromeBarEffect.COSMOS,
+        )
+        assertEquals(Color.White, lightCosmos.content)
     }
 }

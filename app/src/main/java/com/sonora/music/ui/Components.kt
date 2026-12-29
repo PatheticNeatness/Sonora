@@ -1149,8 +1149,8 @@ fun MiniPlayerBar(
     val useArtworkTint = artworkBackground && artworkIntensityPercent > 0
     val isTranslucent = useArtworkTint && barEffect.isTranslucent
     val palette = if (useArtworkTint) rememberArtworkPalette(now.track.artworkUrl) else ArtworkColorPalette.Default
-    val effectiveColors = remember(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent) {
-        miniPlayerArtworkColors(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent)
+    val effectiveColors = remember(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent, barEffect) {
+        miniPlayerArtworkColors(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent, barEffect)
     }
     val outlineSpec = remember(outlineEnabled, outlineIntensityPercent, tintMode, scheme, palette, useArtworkTint, isTranslucent) {
         miniPlayerOutlineBorder(

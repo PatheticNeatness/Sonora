@@ -168,16 +168,17 @@ private fun SonoraPillNav(
     val useArtworkTint = artworkBackground && !artworkUrl.isNullOrBlank() && artworkIntensityPercent > 0
     val isTranslucent = useArtworkTint && barEffect.isTranslucent
     val palette = if (useArtworkTint) rememberArtworkPalette(artworkUrl) else ArtworkColorPalette.Default
-    val effectiveColors = remember(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent) {
-        miniPlayerArtworkColors(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent)
+    val effectiveColors = remember(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent, barEffect) {
+        miniPlayerArtworkColors(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent, barEffect)
     }
-    val (selectedBg, selectedFg) = remember(scheme, baseChromeColors.container, palette, useArtworkTint, artworkIntensityPercent) {
+    val (selectedBg, selectedFg) = remember(scheme, baseChromeColors.container, palette, useArtworkTint, artworkIntensityPercent, barEffect) {
         bottomBarActivePillColors(
             scheme = scheme,
             baseContainer = baseChromeColors.container,
             palette = palette,
             artworkActive = useArtworkTint,
             intensityPercent = artworkIntensityPercent,
+            effect = barEffect,
         )
     }
     val outlineSpec = remember(outlineEnabled, outlineIntensityPercent, tintMode, scheme, palette, useArtworkTint, isTranslucent) {
@@ -356,6 +357,10 @@ fun SonoraRoot() {
     var libraryFocusRequest by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var downloadsFocusTrackKey by remember { mutableStateOf<String?>(null) }
     var libraryRevision by remember { mutableIntStateOf(0) }
+    val backupRestoreVersion by container.backup.restoreVersion.collectAsStateWithLifecycle()
+    LaunchedEffect(backupRestoreVersion) {
+        if (backupRestoreVersion > 0) libraryRevision++
+    }
 
     // The floating bottom chrome hides once scrolling passes a small drag threshold and slides
     // back smoothly after scrolling settles — without cancelling/launching coroutines on every 1px frame.
@@ -772,7 +777,6 @@ fun SonoraRoot() {
                         nativeFairPlay = container.nativeFairPlay,
                         onBack = { showSettings = false },
                         onSignIn = { showLogin = true },
-                        onDataRestored = { libraryRevision++ },
                     )
                 }
             }

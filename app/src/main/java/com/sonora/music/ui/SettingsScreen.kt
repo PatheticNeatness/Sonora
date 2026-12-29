@@ -109,7 +109,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -156,10 +155,10 @@ import com.sonora.music.core.SoundEnhancementSettings
 import com.sonora.music.core.ThemeMode
 import com.sonora.music.core.formatBytes
 import com.sonora.music.data.BackupManager
-import com.sonora.music.data.BackupManifest
 import com.sonora.music.data.BackupOptions
-import com.sonora.music.data.ImportResult
+import com.sonora.music.data.BackupPhase
 import com.sonora.music.data.MusicRepository
+import com.sonora.music.data.PortableAudioSummary
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.fairplay.NativeFairPlay
 import com.sonora.music.transcode.TranscodeCapabilities
@@ -196,7 +195,6 @@ fun SettingsScreen(
     nativeFairPlay: NativeFairPlay,
     onBack: () -> Unit = {},
     onSignIn: () -> Unit,
-    onDataRestored: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -251,7 +249,10 @@ fun SettingsScreen(
     var subscriptionRefreshTick by remember { mutableIntStateOf(0) }
 
     val downloadedEntries by downloads.downloads.collectAsStateWithLifecycle()
-    val audioSummary = remember(downloadedEntries) { backup.summarizePortableOfflineAudio() }
+    var audioSummary by remember { mutableStateOf(PortableAudioSummary(downloadedEntries.size, 0, 0L, 0)) }
+    LaunchedEffect(downloadedEntries) {
+        audioSummary = withContext(Dispatchers.IO) { backup.summarizePortableOfflineAudio() }
+    }
     var exportSettings by rememberSaveable { mutableStateOf(true) }
     var exportPlaylists by rememberSaveable { mutableStateOf(true) }
     var exportSession by rememberSaveable { mutableStateOf(session != null) }
@@ -260,14 +261,25 @@ fun SettingsScreen(
     LaunchedEffect(session != null) {
         if (session == null) exportSession = false
     }
-    var backupBusy by remember { mutableStateOf(false) }
-    var backupStatusLabel by remember { mutableStateOf<String?>(null) }
-    var backupProgress by remember { mutableFloatStateOf(-1f) }
-    var exportSuccessMessage by remember { mutableStateOf<String?>(null) }
-    var backupErrorMessage by remember { mutableStateOf<String?>(null) }
-    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingImportManifest by remember { mutableStateOf<BackupManifest?>(null) }
-    var lastImportResult by remember { mutableStateOf<ImportResult?>(null) }
+    val backupJob by backup.jobState.collectAsStateWithLifecycle()
+    val backupBusy = backupJob.isBusy
+    val backupProgress = backupJob.progress
+    val exportSuccessMessage = backupJob.lastExportResult?.let { result ->
+        strings.backupExportSuccess(
+            sizeLabel = formatBytes(result.archiveBytes),
+            trackCount = result.manifest.offlineTrackCount,
+            audioCount = result.manifest.portableAudioCount,
+        )
+    }
+    val exportErrorMessage = backupJob.exportError?.let { msg ->
+        "${strings.backupFailedPrefix}: ${msg.ifBlank { strings.somethingWentWrong }}"
+    }
+    val importErrorMessage = backupJob.importError?.let { msg ->
+        "${strings.backupRestoreFailedPrefix}: ${msg.ifBlank { strings.somethingWentWrong }}"
+    }
+    val pendingImportUri = backupJob.pendingImportUri
+    val pendingImportManifest = backupJob.pendingImportManifest
+    val lastImportResult = backupJob.lastImportResult
     var redownloadQueuedMessage by remember { mutableStateOf<String?>(null) }
 
     val exportOptions = BackupOptions(
@@ -282,58 +294,15 @@ fun SettingsScreen(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
     ) { destUri ->
         if (destUri == null) return@rememberLauncherForActivityResult
-        val optionsSnapshot = exportOptions
-        backupBusy = true
-        backupStatusLabel = strings.backupExporting
-        backupProgress = 0f
-        exportSuccessMessage = null
-        backupErrorMessage = null
-        scope.launch {
-            try {
-                val result = backup.exportBackup(destUri, optionsSnapshot) { fraction ->
-                    backupProgress = fraction
-                }
-                exportSuccessMessage = strings.backupExportSuccess(
-                    sizeLabel = formatBytes(result.archiveBytes),
-                    trackCount = result.manifest.offlineTrackCount,
-                    audioCount = result.manifest.portableAudioCount,
-                )
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Throwable) {
-                backupErrorMessage = "${strings.backupFailedPrefix}: ${error.message ?: strings.somethingWentWrong}"
-            } finally {
-                backupBusy = false
-                backupStatusLabel = null
-                backupProgress = -1f
-            }
-        }
+        backup.startExport(destUri, exportOptions)
     }
 
     val importDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { sourceUri ->
         if (sourceUri == null) return@rememberLauncherForActivityResult
-        backupBusy = true
-        backupStatusLabel = strings.backupInspecting
-        backupProgress = -1f
-        backupErrorMessage = null
         redownloadQueuedMessage = null
-        scope.launch {
-            try {
-                val manifest = backup.inspectBackup(sourceUri)
-                pendingImportUri = sourceUri
-                pendingImportManifest = manifest
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Throwable) {
-                backupErrorMessage = "${strings.backupRestoreFailedPrefix}: ${error.message ?: strings.somethingWentWrong}"
-            } finally {
-                backupBusy = false
-                backupStatusLabel = null
-                backupProgress = -1f
-            }
-        }
+        backup.startInspect(sourceUri)
     }
 
     // Refresh the Apple Music subscription state whenever Settings opens or the account changes.
@@ -773,10 +742,7 @@ fun SettingsScreen(
             ).format(java.util.Date(confirmManifest.createdAt))
         }
         AlertDialog(
-            onDismissRequest = {
-                pendingImportManifest = null
-                pendingImportUri = null
-            },
+            onDismissRequest = { backup.dismissPendingImport() },
             title = { Text(strings.backupConfirmTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -821,44 +787,15 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val targetUri = confirmUri
-                        pendingImportManifest = null
-                        pendingImportUri = null
-                        backupBusy = true
-                        backupStatusLabel = strings.backupImporting
-                        backupProgress = -1f
-                        backupErrorMessage = null
-                        lastImportResult = null
                         redownloadQueuedMessage = null
-                        scope.launch {
-                            try {
-                                val result = backup.importBackup(targetUri) { fraction ->
-                                    backupProgress = fraction
-                                }
-                                lastImportResult = result
-                                onDataRestored()
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (error: Throwable) {
-                                backupErrorMessage = "${strings.backupRestoreFailedPrefix}: ${error.message ?: strings.somethingWentWrong}"
-                            } finally {
-                                backupBusy = false
-                                backupStatusLabel = null
-                                backupProgress = -1f
-                            }
-                        }
+                        backup.startImport(confirmUri)
                     },
                 ) {
                     Text(strings.backupConfirmButton)
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = {
-                        pendingImportManifest = null
-                        pendingImportUri = null
-                    },
-                ) {
+                TextButton(onClick = { backup.dismissPendingImport() }) {
                     Text(strings.cancel)
                 }
             },
@@ -1910,7 +1847,7 @@ fun SettingsScreen(
                                     Text(strings.backupExportButton)
                                 }
 
-                                if (backupBusy && backupStatusLabel == strings.backupExporting) {
+                                if (backupJob.phase == BackupPhase.EXPORTING) {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
                                             text = if (backupProgress >= 0f) {
@@ -1930,6 +1867,14 @@ fun SettingsScreen(
                                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                         }
                                     }
+                                }
+
+                                exportErrorMessage?.let { err ->
+                                    Text(
+                                        text = err,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
                                 }
 
                                 exportSuccessMessage?.let { success ->
@@ -2009,8 +1954,12 @@ fun SettingsScreen(
                                     Text(strings.backupImportButton)
                                 }
 
-                                if (backupBusy && backupStatusLabel != strings.backupExporting) {
-                                    val label = backupStatusLabel ?: strings.backupImporting
+                                if (backupJob.phase == BackupPhase.INSPECTING || backupJob.phase == BackupPhase.IMPORTING) {
+                                    val label = if (backupJob.phase == BackupPhase.INSPECTING) {
+                                        strings.backupInspecting
+                                    } else {
+                                        strings.backupImporting
+                                    }
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
                                             text = if (backupProgress >= 0f) {
@@ -2032,7 +1981,7 @@ fun SettingsScreen(
                                     }
                                 }
 
-                                backupErrorMessage?.let { err ->
+                                importErrorMessage?.let { err ->
                                     Text(
                                         text = err,
                                         style = MaterialTheme.typography.bodySmall,
@@ -2394,8 +2343,8 @@ private fun AppearanceLivePreviewStrip(
     }
     val miniArtworkActive = chromeBarTintMode == ChromeBarTintMode.ARTWORK && miniPlayerArtworkIntensityPercent > 0
     val bottomBarArtworkActive = miniArtworkActive && bottomBarArtworkBackground
-    val miniEffective = remember(rawBarColors, previewArtPalette, miniArtworkActive, miniPlayerArtworkIntensityPercent) {
-        miniPlayerArtworkColors(rawBarColors, previewArtPalette, miniArtworkActive, miniPlayerArtworkIntensityPercent)
+    val miniEffective = remember(rawBarColors, previewArtPalette, miniArtworkActive, miniPlayerArtworkIntensityPercent, chromeBarEffect) {
+        miniPlayerArtworkColors(rawBarColors, previewArtPalette, miniArtworkActive, miniPlayerArtworkIntensityPercent, chromeBarEffect)
     }
     val miniOutline = remember(miniPlayerOutlineEnabled, outlineIntensityPercent, chromeBarTintMode, scheme, previewArtPalette, miniArtworkActive) {
         miniPlayerOutlineBorder(
@@ -2417,13 +2366,14 @@ private fun AppearanceLivePreviewStrip(
             artworkActive = bottomBarArtworkActive,
         )
     }
-    val (navActiveBg, _) = remember(scheme, rawBarColors.container, previewArtPalette, bottomBarArtworkActive, miniPlayerArtworkIntensityPercent) {
+    val (navActiveBg, _) = remember(scheme, rawBarColors.container, previewArtPalette, bottomBarArtworkActive, miniPlayerArtworkIntensityPercent, chromeBarEffect) {
         bottomBarActivePillColors(
             scheme = scheme,
             baseContainer = rawBarColors.container,
             palette = previewArtPalette,
             artworkActive = bottomBarArtworkActive,
             intensityPercent = miniPlayerArtworkIntensityPercent,
+            effect = chromeBarEffect,
         )
     }
 
@@ -2864,11 +2814,11 @@ private fun FloatingBarsLivePreview(
     }
     val miniArtworkActive = tintMode == ChromeBarTintMode.ARTWORK && artworkIntensityPercent > 0
     val bottomArtworkActive = miniArtworkActive && extendArtworkToBottomBar
-    val miniColors = remember(baseChrome, samplePalette, miniArtworkActive, artworkIntensityPercent) {
-        miniPlayerArtworkColors(baseChrome, samplePalette, miniArtworkActive, artworkIntensityPercent)
+    val miniColors = remember(baseChrome, samplePalette, miniArtworkActive, artworkIntensityPercent, barEffect) {
+        miniPlayerArtworkColors(baseChrome, samplePalette, miniArtworkActive, artworkIntensityPercent, barEffect)
     }
-    val bottomColors = remember(baseChrome, samplePalette, bottomArtworkActive, artworkIntensityPercent) {
-        miniPlayerArtworkColors(baseChrome, samplePalette, bottomArtworkActive, artworkIntensityPercent)
+    val bottomColors = remember(baseChrome, samplePalette, bottomArtworkActive, artworkIntensityPercent, barEffect) {
+        miniPlayerArtworkColors(baseChrome, samplePalette, bottomArtworkActive, artworkIntensityPercent, barEffect)
     }
     val miniOutline = remember(outlineEnabled, outlineIntensityPercent, tintMode, scheme, samplePalette, miniArtworkActive) {
         miniPlayerOutlineBorder(
@@ -2880,13 +2830,14 @@ private fun FloatingBarsLivePreview(
             artworkActive = miniArtworkActive,
         )
     }
-    val (pillBgRaw, pillFgRaw) = remember(scheme, baseChrome.container, samplePalette, bottomArtworkActive, artworkIntensityPercent) {
+    val (pillBgRaw, pillFgRaw) = remember(scheme, baseChrome.container, samplePalette, bottomArtworkActive, artworkIntensityPercent, barEffect) {
         bottomBarActivePillColors(
             scheme = scheme,
             baseContainer = baseChrome.container,
             palette = samplePalette,
             artworkActive = bottomArtworkActive,
             intensityPercent = artworkIntensityPercent,
+            effect = barEffect,
         )
     }
     val animSpec = tween<Color>(240)

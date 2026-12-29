@@ -377,14 +377,29 @@ internal fun miniPlayerArtworkColors(
     palette: ArtworkColorPalette,
     enabled: Boolean,
     intensityPercent: Int,
+    effect: ChromeBarEffect = ChromeBarEffect.FLUID,
 ): ChromeBarColors {
     val fraction = if (enabled) intensityPercent.coerceIn(0, 100) / 100f else 0f
     if (fraction <= 0f) return base
     val targetBg = lerp(palette.base, palette.primary, 0.52f)
-    val blendedBg = lerp(base.container, targetBg, fraction)
+    val tintScale = when (effect) {
+        ChromeBarEffect.GLASS -> 0.72f * fraction
+        ChromeBarEffect.COSMOS -> 0.84f * fraction
+        ChromeBarEffect.FLUID, ChromeBarEffect.DEPTH -> fraction
+    }
+    val blendedBg = lerp(base.container, targetBg, tintScale)
     val baseLum = 0.2126f * base.container.red + 0.7152f * base.container.green + 0.0722f * base.container.blue
     val blendedLum = 0.2126f * blendedBg.red + 0.7152f * blendedBg.green + 0.0722f * blendedBg.blue
-    val useLightText = blendedLum < 0.44f
+    val effectiveLum = when (effect) {
+        ChromeBarEffect.GLASS -> if (baseLum > 0.5f) {
+            (blendedLum + 0.14f * fraction).coerceAtMost(1f)
+        } else {
+            (blendedLum + 0.04f * fraction).coerceAtMost(1f)
+        }
+        ChromeBarEffect.COSMOS -> (blendedLum - 0.12f * fraction).coerceAtLeast(0f)
+        ChromeBarEffect.FLUID, ChromeBarEffect.DEPTH -> blendedLum
+    }
+    val useLightText = effectiveLum < 0.44f
     val content = when {
         useLightText && baseLum < 0.44f -> lerp(base.content, Color.White, fraction)
         useLightText -> Color.White
@@ -438,13 +453,25 @@ internal fun bottomBarActivePillColors(
     palette: ArtworkColorPalette,
     artworkActive: Boolean,
     intensityPercent: Int,
+    effect: ChromeBarEffect = ChromeBarEffect.FLUID,
 ): Pair<Color, Color> {
     if (!artworkActive || intensityPercent <= 0) return scheme.primary to scheme.onPrimary
     val fraction = intensityPercent.coerceIn(0, 100) / 100f
     val targetBg = lerp(palette.base, palette.primary, 0.52f)
-    val blendedBg = lerp(baseContainer, targetBg, fraction)
+    val tintScale = when (effect) {
+        ChromeBarEffect.GLASS -> 0.72f * fraction
+        ChromeBarEffect.COSMOS -> 0.84f * fraction
+        ChromeBarEffect.FLUID, ChromeBarEffect.DEPTH -> fraction
+    }
+    val blendedBg = lerp(baseContainer, targetBg, tintScale)
+    val baseLum = 0.2126f * baseContainer.red + 0.7152f * baseContainer.green + 0.0722f * baseContainer.blue
     val blendedLum = 0.2126f * blendedBg.red + 0.7152f * blendedBg.green + 0.0722f * blendedBg.blue
-    return if (blendedLum < 0.44f) {
+    val effectiveLum = when (effect) {
+        ChromeBarEffect.GLASS -> if (baseLum > 0.5f) (blendedLum + 0.14f * fraction).coerceAtMost(1f) else blendedLum
+        ChromeBarEffect.COSMOS -> (blendedLum - 0.12f * fraction).coerceAtLeast(0f)
+        ChromeBarEffect.FLUID, ChromeBarEffect.DEPTH -> blendedLum
+    }
+    return if (effectiveLum < 0.44f) {
         val pillTint = lerp(lerp(palette.accent, palette.primary, 0.4f), Color.White, 0.38f)
             .copy(alpha = 0.26f + 0.14f * fraction)
         pillTint to Color.White
@@ -475,40 +502,35 @@ fun MiniPlayerArtworkBackground(
     val accent by animateColorAsState(palette.accent, tween(650), label = "miniBgAccent")
 
     // Read infinite transition states inside Canvas draw phase so motion is silky 60-120 FPS
-    // without triggering Compose recomposition on every frame.
-    val phaseAState = if (animate && clamped > 0.001f) {
-        rememberInfiniteTransition(label = "miniBgFlowA").animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 7_500, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "miniPhaseA",
-        )
-    } else null
-    val phaseBState = if (animate && clamped > 0.001f) {
-        rememberInfiniteTransition(label = "miniBgFlowB").animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 10_800, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "miniPhaseB",
-        )
-    } else null
-    val phaseCState = if (animate && clamped > 0.001f) {
-        rememberInfiniteTransition(label = "miniBgFlowC").animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 14_200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "miniPhaseC",
-        )
-    } else null
+    // without triggering Compose recomposition on every frame, sharing one transition per bar.
+    val transition = if (animate && clamped > 0.001f) rememberInfiniteTransition(label = "miniBgFlow") else null
+    val phaseAState = transition?.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 7_500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "miniPhaseA",
+    )
+    val phaseBState = transition?.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 10_800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "miniPhaseB",
+    )
+    val phaseCState = transition?.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14_200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "miniPhaseC",
+    )
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val baseAlpha = when (effect) {

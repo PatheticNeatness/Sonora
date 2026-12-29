@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -89,15 +90,19 @@ internal fun computeAppNoticeBottomPaddingDp(
     hiddenByOverlay: Boolean,
     hasNowPlaying: Boolean,
     measuredChromeHeightDp: Float,
+    imeBottomDp: Float = 0f,
 ): Float {
     val safeNav = navBarBottomDp.coerceAtLeast(0f)
-    if (hiddenByOverlay) return safeNav + 24f
+    val safeIme = imeBottomDp.coerceAtLeast(0f)
+    val imeClearance = if (safeIme > 0f) safeIme + 16f else 0f
+    if (hiddenByOverlay) return maxOf(safeNav + 24f, imeClearance)
     val fallback = safeNav + if (hasNowPlaying) 174f else 94f
-    return if (measuredChromeHeightDp > 0f) {
+    val chromeClearance = if (measuredChromeHeightDp > 0f) {
         maxOf(measuredChromeHeightDp + 14f, fallback)
     } else {
         fallback
     }
+    return maxOf(chromeClearance, imeClearance)
 }
 
 @Composable
@@ -121,11 +126,13 @@ fun AppNoticeHost(
     }
 
     val navBarBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().value
+    val imeBottomDp = WindowInsets.ime.asPaddingValues().calculateBottomPadding().value
     val targetBottomDp = computeAppNoticeBottomPaddingDp(
         navBarBottomDp = navBarBottomDp,
         hiddenByOverlay = hiddenByOverlay,
         hasNowPlaying = hasNowPlaying,
         measuredChromeHeightDp = measuredChromeHeightDp,
+        imeBottomDp = imeBottomDp,
     ).dp
     val animatedBottomDp by animateDpAsState(
         targetValue = targetBottomDp,

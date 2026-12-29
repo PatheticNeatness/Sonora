@@ -13,10 +13,19 @@ import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.SongCredits
 import com.sonora.music.core.Track
 import com.sonora.music.download.DownloadRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -109,6 +118,21 @@ data class ImportResult(
     val restoredOfflineAudio: Int,
     val tracksNeedingDownload: List<Track>,
 )
+
+enum class BackupPhase { IDLE, EXPORTING, INSPECTING, IMPORTING }
+
+data class BackupJobState(
+    val phase: BackupPhase = BackupPhase.IDLE,
+    val progress: Float = -1f,
+    val lastExportResult: ExportResult? = null,
+    val exportError: String? = null,
+    val pendingImportUri: Uri? = null,
+    val pendingImportManifest: BackupManifest? = null,
+    val lastImportResult: ImportResult? = null,
+    val importError: String? = null,
+) {
+    val isBusy: Boolean get() = phase != BackupPhase.IDLE
+}
 
 internal data class BackupExportSource(
     val appVersionName: String,
@@ -631,6 +655,137 @@ class BackupManager(
     private val downloads: DownloadRepository,
 ) {
     private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val jobLock = Any()
+    private val _jobState = MutableStateFlow(BackupJobState())
+    val jobState: StateFlow<BackupJobState> = _jobState.asStateFlow()
+    private val _restoreVersion = MutableStateFlow(0)
+    val restoreVersion: StateFlow<Int> = _restoreVersion.asStateFlow()
+
+    fun startExport(destUri: Uri, options: BackupOptions) {
+        synchronized(jobLock) {
+            if (_jobState.value.isBusy) return
+            _jobState.update {
+                it.copy(
+                    phase = BackupPhase.EXPORTING,
+                    progress = 0f,
+                    lastExportResult = null,
+                    exportError = null,
+                )
+            }
+        }
+        scope.launch {
+            try {
+                val result = exportBackup(destUri, options) { fraction ->
+                    _jobState.update { it.copy(progress = fraction) }
+                }
+                _jobState.update {
+                    it.copy(
+                        phase = BackupPhase.IDLE,
+                        progress = -1f,
+                        lastExportResult = result,
+                        exportError = null,
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                _jobState.update { it.copy(phase = BackupPhase.IDLE, progress = -1f) }
+                throw cancel
+            } catch (error: Throwable) {
+                _jobState.update {
+                    it.copy(
+                        phase = BackupPhase.IDLE,
+                        progress = -1f,
+                        exportError = error.message.orEmpty(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun startInspect(sourceUri: Uri) {
+        synchronized(jobLock) {
+            if (_jobState.value.isBusy) return
+            _jobState.update {
+                it.copy(
+                    phase = BackupPhase.INSPECTING,
+                    progress = -1f,
+                    importError = null,
+                )
+            }
+        }
+        scope.launch {
+            try {
+                val manifest = inspectBackup(sourceUri)
+                _jobState.update {
+                    it.copy(
+                        phase = BackupPhase.IDLE,
+                        progress = -1f,
+                        pendingImportUri = sourceUri,
+                        pendingImportManifest = manifest,
+                        importError = null,
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                _jobState.update { it.copy(phase = BackupPhase.IDLE, progress = -1f) }
+                throw cancel
+            } catch (error: Throwable) {
+                _jobState.update {
+                    it.copy(
+                        phase = BackupPhase.IDLE,
+                        progress = -1f,
+                        importError = error.message.orEmpty(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissPendingImport() {
+        _jobState.update { it.copy(pendingImportUri = null, pendingImportManifest = null) }
+    }
+
+    fun startImport(sourceUri: Uri) {
+        synchronized(jobLock) {
+            if (_jobState.value.isBusy) return
+            _jobState.update {
+                it.copy(
+                    phase = BackupPhase.IMPORTING,
+                    progress = -1f,
+                    pendingImportUri = null,
+                    pendingImportManifest = null,
+                    lastImportResult = null,
+                    importError = null,
+                )
+            }
+        }
+        scope.launch {
+            try {
+                val result = importBackup(sourceUri) { fraction ->
+                    _jobState.update { it.copy(progress = fraction) }
+                }
+                _restoreVersion.update { it + 1 }
+                _jobState.update {
+                    it.copy(
+                        phase = BackupPhase.IDLE,
+                        progress = -1f,
+                        lastImportResult = result,
+                        importError = null,
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                _jobState.update { it.copy(phase = BackupPhase.IDLE, progress = -1f) }
+                throw cancel
+            } catch (error: Throwable) {
+                _jobState.update {
+                    it.copy(
+                        phase = BackupPhase.IDLE,
+                        progress = -1f,
+                        importError = error.message.orEmpty(),
+                    )
+                }
+            }
+        }
+    }
 
     fun summarizePortableOfflineAudio(): PortableAudioSummary {
         val entries = downloads.downloads.value
@@ -716,143 +871,152 @@ class BackupManager(
                 )
             }
 
-            // 1) App settings & preferences
-            var restoredSettings = false
-            staged.settings?.let { backup ->
-                prefs.importBackup(backup)
-                restoredSettings = true
-            }
+            // Commit staged data non-cancellably so navigating away never leaves half-restored state
+            // or orphaned audio directories in offline/.
+            withContext(NonCancellable) {
+                // 1) App settings & preferences
+                var restoredSettings = false
+                staged.settings?.let { backup ->
+                    prefs.importBackup(backup)
+                    restoredSettings = true
+                }
 
-            // 2) Web Apple Music session (optional)
-            var restoredSession = false
-            staged.session?.takeIf { it.mediaUserToken.isNotBlank() && it.developerToken.isNotBlank() }?.let { session ->
-                sessionStore.save(session)
-                restoredSession = true
-            }
+                // 2) Web Apple Music session (optional)
+                var restoredSession = false
+                staged.session?.takeIf { it.mediaUserToken.isNotBlank() && it.developerToken.isNotBlank() }?.let { session ->
+                    sessionStore.save(session)
+                    restoredSession = true
+                }
 
-            // 3) Playlist custom covers & metadata overrides
-            var restoredCovers = 0
-            val coversDestDir = playlistOverrides.coversDirectory().apply { mkdirs() }
-            val restoredCoverFiles = mutableMapOf<String, File>()
-            staged.stagedCoversDir.listFiles()?.filter(::isExportableCoverFile)?.forEach { stagedCover ->
-                val destCover = File(coversDestDir, stagedCover.name)
-                atomicCopyFile(stagedCover, destCover)
-                restoredCoverFiles[destCover.nameWithoutExtension] = destCover
-                restoredCovers++
-            }
-            val restoredOverrides = staged.playlistOverrides?.let { incoming ->
-                playlistOverrides.importBackup(incoming, restoredCoverFiles)
-            } ?: 0
+                // 3) Playlist custom covers & metadata overrides
+                var restoredCovers = 0
+                val coversDestDir = playlistOverrides.coversDirectory().apply { mkdirs() }
+                val restoredCoverFiles = mutableMapOf<String, File>()
+                staged.stagedCoversDir.listFiles()?.filter(::isExportableCoverFile)?.forEach { stagedCover ->
+                    val destCover = File(coversDestDir, stagedCover.name)
+                    atomicCopyFile(stagedCover, destCover)
+                    restoredCoverFiles[destCover.nameWithoutExtension] = destCover
+                    restoredCovers++
+                }
+                val restoredOverrides = staged.playlistOverrides?.let { incoming ->
+                    playlistOverrides.importBackup(incoming, restoredCoverFiles)
+                } ?: 0
 
-            // 4) Cached library, playlists & song credits JSON snapshots
-            var restoredCaches = 0
-            val cacheDestDir = musicDiskCache.rootDirectory().apply { mkdirs() }
-            staged.stagedCacheDir.listFiles()?.filter(::isExportableCacheFile)?.forEach { stagedCache ->
-                atomicCopyFile(stagedCache, File(cacheDestDir, stagedCache.name))
-                restoredCaches++
-            }
-            val stagedCreditsDir = File(staged.stagedCacheDir, "credits")
-            if (stagedCreditsDir.isDirectory) {
-                val creditsDest = File(cacheDestDir, "credits").apply { mkdirs() }
-                stagedCreditsDir.listFiles()?.filter(::isExportableCacheFile)?.forEach { stagedCredit ->
-                    atomicCopyFile(stagedCredit, File(creditsDest, stagedCredit.name))
+                // 4) Cached library, playlists & song credits JSON snapshots
+                var restoredCaches = 0
+                val cacheDestDir = musicDiskCache.rootDirectory().apply { mkdirs() }
+                staged.stagedCacheDir.listFiles()?.filter(::isExportableCacheFile)?.forEach { stagedCache ->
+                    atomicCopyFile(stagedCache, File(cacheDestDir, stagedCache.name))
                     restoredCaches++
                 }
-            }
-            if (restoredCaches > 0 || restoredOverrides > 0 || restoredSession) {
-                repo.reloadMemoryCachesFromDisk()
-            }
-
-            // 5) Offline downloads & links
-            val offlineRoot = downloads.offlineRootDir().apply { mkdirs() }
-            val activeSessionScope = sessionStore.current?.mediaUserToken?.hashCode()
-            val portableToImport = mutableListOf<OfflineTrack>()
-            val needsRedownload = mutableListOf<Track>()
-            val now = System.currentTimeMillis()
-
-            for ((idx, backupEntry) in staged.offlineEntries.withIndex()) {
-                coroutineCtx.ensureActive()
-                val rawTrack = backupEntry.offlineTrack.track
-                val normalizedTrack = rawTrack.copy(
-                    libraryScope = if (rawTrack.isLibrary) activeSessionScope else null,
-                )
-                val existingFull = downloads.readyFor(normalizedTrack)
-                    ?.let { it.kind == OfflineKind.FULL && !it.requiresOnlineLicense } == true
-
-                val stagedTrackDir = safeZipChild(staged.stagedOfflineDir, backupEntry.archiveDirName)
-                val mainName = backupEntry.offlineTrack.mainFile
-                val hasStagedAudio = backupEntry.audioIncluded &&
-                    isPortableOfflineTrack(backupEntry.offlineTrack) &&
-                    stagedTrackDir != null &&
-                    stagedTrackDir.isDirectory &&
-                    mainName != null &&
-                    File(stagedTrackDir, mainName).let { it.isFile && it.length() > 0L }
-
-                if (existingFull) {
-                    // Target device already has a full usable offline copy for this track.
-                    continue
+                val stagedCreditsDir = File(staged.stagedCacheDir, "credits")
+                if (stagedCreditsDir.isDirectory) {
+                    val creditsDest = File(cacheDestDir, "credits").apply { mkdirs() }
+                    stagedCreditsDir.listFiles()?.filter(::isExportableCacheFile)?.forEach { stagedCredit ->
+                        atomicCopyFile(stagedCredit, File(creditsDest, stagedCredit.name))
+                        restoredCaches++
+                    }
+                }
+                if (restoredCaches > 0 || restoredOverrides > 0 || restoredSession) {
+                    repo.reloadMemoryCachesFromDisk()
                 }
 
-                if (hasStagedAudio) {
-                    var targetDirName = safeDirSegment(backupEntry.archiveDirName, "restored_$idx")
-                    var targetDir = File(offlineRoot, targetDirName)
-                    if (targetDir.exists()) {
-                        var suffix = 2
-                        while (File(offlineRoot, "${targetDirName}_r$suffix").exists()) suffix++
-                        targetDirName = "${targetDirName}_r$suffix"
-                        targetDir = File(offlineRoot, targetDirName)
-                    }
-                    if (moveDirectoryOrCopy(stagedTrackDir, targetDir)) {
-                        val restoredCover = backupEntry.artworkFileName
-                            ?.takeIf { '/' !in it && '\\' !in it }
-                            ?.let { File(targetDir, it) }
-                            ?.takeIf { it.isFile && it.length() > 0L }
-                            ?: resolveOfflineCoverFile(targetDir, backupEntry.offlineTrack)
-                        val rewrittenArtworkUri = restoredCover?.let { localFileUri(it, now) }
-                        val restoredBytes = targetDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                        val restoredHasLyrics = File(targetDir, "lyrics.json").let { it.isFile && it.length() > 0L }
-                        portableToImport += backupEntry.offlineTrack.copy(
-                            track = normalizedTrack,
-                            dirName = targetDirName,
-                            mainKeySetId = null,
-                            introKeySetId = null,
-                            bytes = restoredBytes,
-                            hasLyrics = restoredHasLyrics,
-                            artworkUri = rewrittenArtworkUri,
+                // 5) Offline downloads & links
+                val offlineRoot = downloads.offlineRootDir().apply { mkdirs() }
+                val activeSessionScope = sessionStore.current?.mediaUserToken?.hashCode()
+                val portableToImport = mutableListOf<OfflineTrack>()
+                val needsRedownload = mutableListOf<Track>()
+                val now = System.currentTimeMillis()
+                var restoredAudioCount = 0
+
+                try {
+                    for ((idx, backupEntry) in staged.offlineEntries.withIndex()) {
+                        val rawTrack = backupEntry.offlineTrack.track
+                        val normalizedTrack = rawTrack.copy(
+                            libraryScope = if (rawTrack.isLibrary) activeSessionScope else null,
                         )
-                    } else {
-                        needsRedownload += normalizedTrack
-                    }
-                } else {
-                    // Cache any bundled credits into MusicDiskCache even when audio needs re-downloading.
-                    if (stagedTrackDir != null && stagedTrackDir.isDirectory) {
-                        val creditsFile = File(stagedTrackDir, MusicRepository.CREDITS_FILE_NAME)
-                        if (creditsFile.isFile && creditsFile.length() > 0L && normalizedTrack.stableKey.isNotBlank()) {
-                            try {
-                                val parsed = backupJson.decodeFromString<SongCredits>(creditsFile.readText())
-                                musicDiskCache.subCache("credits", maxFiles = 200)
-                                    .write("credits_${normalizedTrack.stableKey}", parsed, SongCredits.serializer())
-                            } catch (_: Exception) {
+                        val existingFull = downloads.readyFor(normalizedTrack)
+                            ?.let { it.kind == OfflineKind.FULL && !it.requiresOnlineLicense } == true
+
+                        val stagedTrackDir = safeZipChild(staged.stagedOfflineDir, backupEntry.archiveDirName)
+                        val mainName = backupEntry.offlineTrack.mainFile
+                        val hasStagedAudio = backupEntry.audioIncluded &&
+                            isPortableOfflineTrack(backupEntry.offlineTrack) &&
+                            stagedTrackDir != null &&
+                            stagedTrackDir.isDirectory &&
+                            mainName != null &&
+                            File(stagedTrackDir, mainName).let { it.isFile && it.length() > 0L }
+
+                        if (existingFull) {
+                            // Target device already has a full usable offline copy for this track.
+                            continue
+                        }
+
+                        if (hasStagedAudio) {
+                            var targetDirName = safeDirSegment(backupEntry.archiveDirName, "restored_$idx")
+                            var targetDir = File(offlineRoot, targetDirName)
+                            if (targetDir.exists()) {
+                                var suffix = 2
+                                while (File(offlineRoot, "${targetDirName}_r$suffix").exists()) suffix++
+                                targetDirName = "${targetDirName}_r$suffix"
+                                targetDir = File(offlineRoot, targetDirName)
                             }
+                            if (moveDirectoryOrCopy(stagedTrackDir, targetDir)) {
+                                val restoredCover = backupEntry.artworkFileName
+                                    ?.takeIf { '/' !in it && '\\' !in it }
+                                    ?.let { File(targetDir, it) }
+                                    ?.takeIf { it.isFile && it.length() > 0L }
+                                    ?: resolveOfflineCoverFile(targetDir, backupEntry.offlineTrack)
+                                val rewrittenArtworkUri = restoredCover?.let { localFileUri(it, now) }
+                                val restoredBytes = targetDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                                val restoredHasLyrics = File(targetDir, "lyrics.json").let { it.isFile && it.length() > 0L }
+                                portableToImport += backupEntry.offlineTrack.copy(
+                                    track = normalizedTrack,
+                                    dirName = targetDirName,
+                                    mainKeySetId = null,
+                                    introKeySetId = null,
+                                    bytes = restoredBytes,
+                                    hasLyrics = restoredHasLyrics,
+                                    artworkUri = rewrittenArtworkUri,
+                                )
+                            } else {
+                                needsRedownload += normalizedTrack
+                            }
+                        } else {
+                            // Cache any bundled credits into MusicDiskCache even when audio needs re-downloading.
+                            if (stagedTrackDir != null && stagedTrackDir.isDirectory) {
+                                val creditsFile = File(stagedTrackDir, MusicRepository.CREDITS_FILE_NAME)
+                                if (creditsFile.isFile && creditsFile.length() > 0L && normalizedTrack.stableKey.isNotBlank()) {
+                                    try {
+                                        val parsed = backupJson.decodeFromString<SongCredits>(creditsFile.readText())
+                                        musicDiskCache.subCache("credits", maxFiles = 200)
+                                            .write("credits_${normalizedTrack.stableKey}", parsed, SongCredits.serializer())
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            }
+                            needsRedownload += normalizedTrack
                         }
                     }
-                    needsRedownload += normalizedTrack
+                } finally {
+                    if (portableToImport.isNotEmpty()) {
+                        restoredAudioCount = downloads.importOfflineEntries(portableToImport)
+                    }
                 }
+
+                onProgress(1f)
+
+                ImportResult(
+                    manifest = staged.manifest,
+                    restoredSettings = restoredSettings,
+                    restoredSession = restoredSession,
+                    restoredPlaylistOverrides = restoredOverrides,
+                    restoredPlaylistCovers = restoredCovers,
+                    restoredCacheSnapshots = restoredCaches,
+                    restoredOfflineAudio = restoredAudioCount,
+                    tracksNeedingDownload = needsRedownload.distinctBy { it.stableKey },
+                )
             }
-
-            val restoredAudioCount = downloads.importOfflineEntries(portableToImport)
-            onProgress(1f)
-
-            ImportResult(
-                manifest = staged.manifest,
-                restoredSettings = restoredSettings,
-                restoredSession = restoredSession,
-                restoredPlaylistOverrides = restoredOverrides,
-                restoredPlaylistCovers = restoredCovers,
-                restoredCacheSnapshots = restoredCaches,
-                restoredOfflineAudio = restoredAudioCount,
-                tracksNeedingDownload = needsRedownload.distinctBy { it.stableKey },
-            )
         } finally {
             try {
                 stagingDir.deleteRecursively()

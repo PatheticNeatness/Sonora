@@ -294,7 +294,6 @@ private fun ReleaseScreen(
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var aboutSongTrack by remember { mutableStateOf<Track?>(null) }
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
-    var actionNotice by remember { mutableStateOf<String?>(null) }
     var highlightedTrackKey by remember(loadKey, focusTrackKey) { mutableStateOf(focusTrackKey) }
     var positioned by remember(loadKey) { mutableStateOf(false) }
     var jumpRequest by remember(loadKey) { mutableStateOf<String?>(null) }
@@ -312,7 +311,6 @@ private fun ReleaseScreen(
         repo = repo,
         signedIn = signedIn,
         onSignIn = onRequireSignIn,
-        onFeedback = { actionNotice = it },
     )
 
     LaunchedEffect(detail?.tracks, signedIn) {
@@ -363,7 +361,7 @@ private fun ReleaseScreen(
             scope.launch {
                 val saved = repo.playlistOverrides.saveCoverFromUri(pl.id, uri)
                 if (saved != null) {
-                    actionNotice = strings.customCoverUpdatedNotice
+                    AppNoticeBus.show(strings.customCoverUpdatedNotice)
                     onPlaylistMutated()
                     refreshTick++
                 }
@@ -371,15 +369,7 @@ private fun ReleaseScreen(
         }
     }
 
-    LaunchedEffect(actionNotice) {
-        if (actionNotice != null) {
-            delay(3200)
-            actionNotice = null
-        }
-    }
-
     val headerItemsCount = (if (isAlbum) 1 else 2) +
-        (if (!actionNotice.isNullOrBlank()) 1 else 0) +
         (if (syncError != null) 1 else 0)
 
     val playingTrack = playing?.track
@@ -422,15 +412,13 @@ private fun ReleaseScreen(
         }
     }
 
-    // Persist settled positions only. Search results and transient banners shift row indices.
+    // Persist settled positions only. Search results and sync error banners shift row indices.
     val currentHeaders by rememberUpdatedState(headerItemsCount)
-    val hasTransientNotice by rememberUpdatedState(!actionNotice.isNullOrBlank())
     if (!isAlbum && positioned && playlistSearchQuery.isBlank() && sortedTracks.isNotEmpty()) {
         LaunchedEffect(listState, sortedTracks) {
             snapshotFlow {
                 val headers = currentHeaders
-                if (hasTransientNotice ||
-                    listState.isScrollInProgress ||
+                if (listState.isScrollInProgress ||
                     listState.layoutInfo.totalItemsCount != sortedTracks.size + headers
                 ) {
                     null
@@ -530,7 +518,7 @@ private fun ReleaseScreen(
             downloads = downloads,
             playback = playback,
             onDismiss = { artworkLookupTrack = null },
-            onApplied = { actionNotice = strings.artworkUpdated },
+            onApplied = { AppNoticeBus.show(strings.artworkUpdated) },
         )
     }
 
@@ -540,7 +528,7 @@ private fun ReleaseScreen(
             repo = repo,
             onDismiss = { addToPlaylistTrack = null },
             onFeedback = {
-                actionNotice = it
+                AppNoticeBus.show(it)
                 onPlaylistMutated()
             },
         )
@@ -573,12 +561,12 @@ private fun ReleaseScreen(
                             localOnly = localOnly,
                         )
                     }.onSuccess { res ->
-                        actionNotice = res.message
+                        AppNoticeBus.show(res.message)
                         onPlaylistMutated()
                         if (localOnly) detail = repo.peekPlaylist(editablePlaylist.id, library = true) ?: detail
                         else refreshTick++
                     }.onFailure { err ->
-                        actionNotice = err.message ?: strings.somethingWentWrong
+                        AppNoticeBus.show(err.message ?: strings.somethingWentWrong, long = true)
                     }
                 }
             },
@@ -597,7 +585,7 @@ private fun ReleaseScreen(
                         onPlaylistMutated()
                         onBack()
                     }
-                    .onFailure { err -> actionNotice = err.message ?: strings.somethingWentWrong }
+                    .onFailure { err -> AppNoticeBus.show(err.message ?: strings.somethingWentWrong, long = true) }
             }
         }
     }
@@ -614,7 +602,7 @@ private fun ReleaseScreen(
                 Button(onClick = {
                     showRemoveDownloadsConfirm = false
                     val removed = downloads.removeAll(sortedTracks)
-                    actionNotice = strings.removedDownloadsNotice(removed, collectionTitle)
+                    AppNoticeBus.show(strings.removedDownloadsNotice(removed, collectionTitle))
                 }) { Text(strings.removeAll) }
             },
             dismissButton = {
@@ -631,12 +619,12 @@ private fun ReleaseScreen(
     val topBarVisible = remember(loadKey) { mutableStateOf(true) }
     LaunchedEffect(listState, loadKey) {
         topBarVisible.value = true
-        snapshotFlow { listState.isScrollInProgress }
+        snapshotFlow { listState.isScrollInProgress to listState.canScrollBackward }
             .distinctUntilChanged()
-            .collect { scrolling ->
+            .collect { (scrolling, canScrollBack) ->
                 if (scrolling) {
                     if (showPlaylistSearch) focusManager.clearFocus()
-                    if (listState.canScrollBackward && topBarVisible.value) {
+                    if (canScrollBack && topBarVisible.value) {
                         topBarVisible.value = false
                     }
                 } else if (!topBarVisible.value) {
@@ -786,11 +774,13 @@ private fun ReleaseScreen(
                                         onClick = {
                                             showMenu = false
                                             val queued = downloads.enqueueAll(sortedTracks)
-                                            actionNotice = if (queued > 0) {
-                                                strings.queuedSongsNotice(queued)
-                                            } else {
-                                                strings.allSongsAlreadyDownloadedNotice
-                                            }
+                                            AppNoticeBus.show(
+                                                if (queued > 0) {
+                                                    strings.queuedSongsNotice(queued)
+                                                } else {
+                                                    strings.allSongsAlreadyDownloadedNotice
+                                                },
+                                            )
                                         },
                                     )
                                 }
@@ -866,22 +856,6 @@ private fun ReleaseScreen(
                             bottom = listBottomPadding + padding.calculateBottomPadding(),
                         ),
                     ) {
-                        if (!actionNotice.isNullOrBlank()) {
-                            item(key = "release-action-notice") {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                                ) {
-                                    Text(
-                                        text = actionNotice.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    )
-                                }
-                            }
-                        }
                         if (syncError != null) {
                             item(key = "release-sync-error") {
                                 TopSyncErrorBanner(error = syncError.orEmpty(), onRetry = { if (!syncing) refreshTick++ })
@@ -965,11 +939,13 @@ private fun ReleaseScreen(
                                         showRemoveDownloadsConfirm = true
                                     } else {
                                         val queued = downloads.enqueueAll(sortedTracks)
-                                        actionNotice = if (queued > 0) {
-                                            strings.queuedSongsNotice(queued)
-                                        } else {
-                                            strings.allSongsAlreadyDownloadedNotice
-                                        }
+                                        AppNoticeBus.show(
+                                            if (queued > 0) {
+                                                strings.queuedSongsNotice(queued)
+                                            } else {
+                                                strings.allSongsAlreadyDownloadedNotice
+                                            },
+                                        )
                                     }
                                 },
                             )
@@ -1115,8 +1091,8 @@ private fun ReleaseScreen(
                                                     }
                                                     scope.launch {
                                                         runUiCatching { repo.addSongToLibrary(track) }
-                                                            .onSuccess { actionNotice = "${strings.addToLibrary}: \"${track.title}\"" }
-                                                            .onFailure { actionNotice = it.message ?: strings.somethingWentWrong }
+                                                            .onSuccess { AppNoticeBus.show("${strings.addToLibrary}: \"${track.title}\"") }
+                                                            .onFailure { AppNoticeBus.show(it.message ?: strings.somethingWentWrong, long = true) }
                                                     }
                                                 },
                                             )
@@ -1143,12 +1119,12 @@ private fun ReleaseScreen(
                                                                     removedTracks = updatedRemoved
                                                                     detail = detail?.withoutRemovedTracks(updatedRemoved)
                                                                     pendingRemovalKeys = pendingRemovalKeys - removalKey
-                                                                    actionNotice = "${strings.removeFromPlaylist}: \"${track.title}\""
+                                                                    AppNoticeBus.show("${strings.removeFromPlaylist}: \"${track.title}\"")
                                                                     onPlaylistMutated()
                                                                 }
                                                                 .onFailure { err ->
                                                                     pendingRemovalKeys = pendingRemovalKeys - removalKey
-                                                                    actionNotice = friendlyLoadMessage(err, strings.removeFromPlaylistFailed, strings)
+                                                                    AppNoticeBus.show(friendlyLoadMessage(err, strings.removeFromPlaylistFailed, strings), long = true)
                                                                 }
                                                         }
                                                     },
@@ -1166,7 +1142,7 @@ private fun ReleaseScreen(
                                                     onClick = {
                                                         trackMenuOpen = false
                                                         downloads.remove(track)
-                                                        actionNotice = "${strings.removeDownload}: \"${track.title}\""
+                                                        AppNoticeBus.show("${strings.removeDownload}: \"${track.title}\"")
                                                     },
                                                 )
                                             }
@@ -1654,7 +1630,11 @@ fun ChartsScreen(
                                     downloadState = computeDownloadState(track, offlineByKey, active),
                                     downloadProgress = computeDownloadProgress(track, active),
                                     downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
-                                    onDownload = { handleTrackDownload(track, downloads, offline, active, strings) },
+                                    onDownload = {
+                                        handleTrackDownload(track, downloads, offline, active, strings) {
+                                            AppNoticeBus.show(it, long = true)
+                                        }
+                                    },
                                     onRemoveDownload = { downloads.remove(track) },
                                     onArtworkLookup = { artworkLookupTrack = track },
                                     onFixLicense = { checkLicenses { listOf(track) } },
@@ -1886,7 +1866,11 @@ fun ArtistScreen(
                                     downloadState = computeDownloadState(track, offlineByKey, active),
                                     downloadProgress = computeDownloadProgress(track, active),
                                     downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
-                                    onDownload = { handleTrackDownload(track, downloads, offline, active, strings) },
+                                    onDownload = {
+                                        handleTrackDownload(track, downloads, offline, active, strings) {
+                                            AppNoticeBus.show(it, long = true)
+                                        }
+                                    },
                                     onRemoveDownload = { downloads.remove(track) },
                                     onArtworkLookup = { artworkLookupTrack = track },
                                     onFixLicense = { checkLicenses { listOf(track) } },

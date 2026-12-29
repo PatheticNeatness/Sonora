@@ -292,7 +292,11 @@ private fun SearchResults(
                     downloadState = computeDownloadState(track, offlineByKey, active),
                     downloadProgress = computeDownloadProgress(track, active),
                     downloadQualityTag = computeDownloadQualityTag(track, offlineByKey),
-                    onDownload = { handleTrackDownload(track, downloads, offline, active) },
+                    onDownload = {
+                        handleTrackDownload(track, downloads, offline, active, strings) {
+                            AppNoticeBus.show(it, long = true)
+                        }
+                    },
                     onRemoveDownload = { downloads.remove(track) },
                     onArtworkLookup = { onArtworkLookup(track) },
                     onFixLicense = { onFixLicense(track) },
