@@ -1049,16 +1049,6 @@ fun isApplePlaceholderText(value: String?): Boolean {
 fun String?.takeIfMeaningful(): String? =
     this?.trim()?.takeIf { it.isNotBlank() && !isApplePlaceholderText(it) }
 
-internal fun remainingPlaylistTrackRefs(resources: List<AppleResource>, track: Track): List<Pair<String, String>>? {
-    val remaining = resources.filterNot { it.matchesRemovedPlaylistTrack(track) }
-    if (remaining.size == resources.size) return null
-    return remaining.mapNotNull { resource ->
-        val id = resource.id.trim()
-        val type = resource.type.trim()
-        if (id.isNotBlank() && type.isNotBlank()) id to type else null
-    }
-}
-
 internal fun AppleResource.matchesRemovedPlaylistTrack(track: Track): Boolean {
     val libraryId = track.libraryId?.takeIf { it.isNotBlank() }
     if (libraryId != null) return id == libraryId

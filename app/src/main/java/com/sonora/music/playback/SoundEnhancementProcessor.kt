@@ -14,16 +14,15 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
-import kotlin.math.tanh
 
 /**
  * Real-time PCM16 tone shaping for playback:
  * - curated presets (clarity, vocals, bass, cleanup for old recordings)
  * - optional extra bass / clarity shelves on top of the preset
- * - a transparent soft limiter so boosted bands never hard-clip
+ * - automatic headroom, a stereo-linked peak limiter and 30 ms profile crossfades
  *
  * Disabled settings are a bit-exact pass-through. The processor only handles PCM16 mono/stereo
- * (what ExoPlayer's decoder outputs with float output disabled); anything else is passed through.
+ * and passes other formats through.
  */
 internal class SoundEnhancementProcessor(
     initialSettings: SoundEnhancementSettings = SoundEnhancementSettings(),
@@ -32,105 +31,126 @@ internal class SoundEnhancementProcessor(
     @Volatile
     private var requestedSettings: SoundEnhancementSettings = initialSettings
 
-    private var sampleRate: Int = 0
-    private var channelCount: Int = 0
-    private var pcmSupported: Boolean = false
-    private var appliedSettings: SoundEnhancementSettings? = null
-    private var stages: Array<Array<Biquad>> = emptyArray()
+    private var current: Profile? = null
+    private var fading: Profile? = null
+    private var remaining = 0
+    private val frame = FloatArray(2)
 
     fun updateSettings(settings: SoundEnhancementSettings) {
         requestedSettings = settings
     }
 
-    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        sampleRate = inputAudioFormat.sampleRate
-        channelCount = inputAudioFormat.channelCount
-        pcmSupported = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT && channelCount in 1..2
-        resetFilters()
-        appliedSettings = null
-        return inputAudioFormat
-    }
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat) = inputAudioFormat
 
     override fun onFlush() {
-        resetFilters()
-        appliedSettings = null
+        current = null
+        fading = null
+        remaining = 0
     }
 
-    override fun onReset() {
-        resetFilters()
-        appliedSettings = null
-        sampleRate = 0
-        channelCount = 0
-        pcmSupported = false
-    }
+    override fun onReset() = onFlush()
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
-        val byteCount = inputBuffer.remaining()
         val input = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
-        val output = replaceOutputBuffer(byteCount).order(ByteOrder.LITTLE_ENDIAN)
-
+        val output = replaceOutputBuffer(input.remaining()).order(ByteOrder.LITTLE_ENDIAN)
         val target = requestedSettings
-        if (!pcmSupported || !target.enabled) {
-            if (appliedSettings != null) {
-                resetFilters()
-                appliedSettings = null
-            }
-            output.put(input)
-            output.flip()
+        val channels = inputAudioFormat.channelCount
+        val rate = inputAudioFormat.sampleRate
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || channels !in 1..2 || rate < 1000) {
+            output.put(input).flip()
             return
         }
-
-        if (target != appliedSettings || stages.isEmpty()) {
-            applyProfile(target)
-            appliedSettings = target
+        // Finish a running fade before accepting the latest slider value. At most two banks run.
+        val duration = rate * 30 / 1000
+        if (current?.settings != target && remaining == 0) {
+            fading = current
+            current = Profile(target, rate, channels, current?.comparisonGain)
+            if (fading != null) remaining = duration
         }
-
-        val frameSize = channelCount * 2
-        val frames = byteCount / frameSize
-        for (i in 0 until frames) {
-            for (channel in 0 until channelCount) {
-                var sample = input.short.toFloat() / 32768f
-                val channelStages = stages[channel]
-                for (stageIndex in channelStages.indices) {
-                    sample = channelStages[stageIndex].process(sample)
-                }
-                sample = softLimit(sample)
-                val pcm = (sample.coerceIn(-1f, 1f) * 32767f).roundToInt().coerceIn(-32768, 32767)
-                output.putShort(pcm.toShort())
+        val active = checkNotNull(current)
+        while (input.remaining() >= channels * 2) {
+            if (active.bypass && remaining == 0) break
+            for (ch in 0 until channels) frame[ch] = input.short / 32768f
+            active.process(frame)
+            val old = fading
+            old?.process(frame)
+            val weight = remaining.toFloat() / duration
+            for (ch in 0 until channels) {
+                val value = active.result[ch]
+                val mixed = if (old == null) value else value + weight * (old.result[ch] - value)
+                output.putShort((mixed * 32768f).roundToInt().coerceIn(-32768, 32767).toShort())
             }
+            if (remaining > 0 && --remaining == 0) fading = null
         }
-        // Preserve any trailing incomplete frame unchanged rather than dropping it.
-        val tail = byteCount - frames * frameSize
-        if (tail > 0) {
-            val remaining = ByteArray(tail)
-            input.get(remaining)
-            output.put(remaining)
-        }
-        input.position(input.limit())
-        output.flip()
+        output.put(input).flip()
     }
 
-    private fun resetFilters() {
-        for (channel in stages) {
-            for (filter in channel) filter.reset(active = false)
-        }
-    }
+    private class Profile(
+        val settings: SoundEnhancementSettings,
+        rate: Int,
+        private val channels: Int,
+        previousGain: Float?,
+    ) {
+        val bypass = !settings.enabled || settings.strengthPercent == 0
+        private val strength = settings.strengthPercent.coerceIn(0, 100) / 100f
+        private val coefficients = if (bypass) emptyList() else
+            toneSpecs(settings).mapNotNull { it?.toCoefficients(rate) }
+        private val banks = Array(channels) { coefficients.map { c -> Biquad(c) }.toTypedArray() }
+        private val gain = if (bypass) 1f else headroom(coefficients, rate)
+        private val clean = settings.preset == SoundEnhancementPreset.OLD_RECORDINGS && settings.hissReduction
+        private val low = FloatArray(channels)
+        private val smoothing = (1 - kotlin.math.exp(-2 * PI * 4500 / rate)).toFloat()
+        private val decay = kotlin.math.exp(-1.0 / (0.080 * rate)).toFloat()
+        private val attack = (1 - kotlin.math.exp(-1.0 / (0.002 * rate))).toFloat()
+        private var envelope = 0f
+        private var attenuation = 0f
+        private var limiterGain = 1f
+        private var dryEnergy = 0f
+        private var wetEnergy = 0f
+        private val average = 1f / (rate * 0.4f)
+        var comparisonGain = if (settings.compareDry) previousGain ?: gain else gain
+            private set
+        val result = FloatArray(channels)
 
-    private fun applyProfile(settings: SoundEnhancementSettings) {
-        if (stages.size != channelCount) {
-            stages = Array(channelCount) { Array(STAGE_COUNT) { Biquad() } }
-        }
-        val specs = toneSpecs(settings, sampleRate)
-        val coefficients = specs.map { spec -> spec?.toCoefficients(sampleRate) }
-        for (channel in 0 until channelCount) {
-            for (stageIndex in 0 until STAGE_COUNT) {
-                val coeffs = coefficients[stageIndex]
-                if (coeffs == null) {
-                    stages[channel][stageIndex].reset(active = false)
-                } else {
-                    stages[channel][stageIndex].configure(coeffs)
+        fun process(input: FloatArray) {
+            if (bypass) {
+                for (ch in 0 until channels) result[ch] = input[ch]
+                return
+            }
+            // Linked high-band downward expansion reduces steady low-level hiss between notes.
+            if (clean) {
+                envelope *= decay
+                for (ch in 0 until channels) {
+                    low[ch] += smoothing * (input[ch] - low[ch])
+                    envelope = maxOf(envelope, abs(input[ch] - low[ch]))
                 }
+                val reduction = 0.85f * (1f - envelope / 0.012f).coerceIn(0f, 1f)
+                attenuation += (reduction - attenuation) * if (reduction < attenuation) attack else 1f - decay
+            }
+            var peak = 0f
+            var dry = 0f
+            var wet = 0f
+            for (ch in 0 until channels) {
+                val x = input[ch]
+                var y = if (clean) x - attenuation * (x - low[ch]) else x
+                for (stage in banks[ch]) y = stage.process(y)
+                val mixed = x + strength * (y * gain - x)
+                result[ch] = mixed
+                peak = maxOf(peak, abs(mixed))
+                dry += x * x
+                wet += mixed * mixed
+            }
+            // Track short-term RMS for level-matched A/B. Dry comparison never boosts above unity.
+            dryEnergy += average * (dry - dryEnergy)
+            wetEnergy += average * (wet - wetEnergy)
+            if (dryEnergy > 1e-7f) {
+                comparisonGain += average * (sqrt(wetEnergy / dryEnergy).coerceIn(0f, 1f) - comparisonGain)
+            }
+            val ceiling = if (peak > 0.99f) 0.99f / peak else 1f
+            limiterGain = minOf(ceiling, 1f - (1f - limiterGain) * decay)
+            for (ch in 0 until channels) {
+                result[ch] = if (settings.compareDry) input[ch] * comparisonGain else result[ch] * limiterGain
             }
         }
     }
@@ -212,70 +232,43 @@ internal class SoundEnhancementProcessor(
         val a2: Float,
     )
 
-    private class Biquad {
-        private var active = false
-        private var b0 = 1f
-        private var b1 = 0f
-        private var b2 = 0f
-        private var a1 = 0f
-        private var a2 = 0f
+    private class Biquad(private val c: Coefficients) {
         private var z1 = 0f
         private var z2 = 0f
 
-        fun configure(c: Coefficients) {
-            if (!active) {
-                z1 = 0f
-                z2 = 0f
-                active = true
-            }
-            b0 = c.b0
-            b1 = c.b1
-            b2 = c.b2
-            a1 = c.a1
-            a2 = c.a2
-        }
-
-        fun reset(active: Boolean) {
-            this.active = active
-            z1 = 0f
-            z2 = 0f
-            if (!active) {
-                b0 = 1f
-                b1 = 0f
-                b2 = 0f
-                a1 = 0f
-                a2 = 0f
-            }
-        }
-
         fun process(x: Float): Float {
-            if (!active) return x
-            val y = b0 * x + z1
-            z1 = b1 * x - a1 * y + z2
-            z2 = b2 * x - a2 * y
+            val y = c.b0 * x + z1
+            z1 = c.b1 * x - c.a1 * y + z2
+            z2 = c.b2 * x - c.a2 * y
             return y
         }
     }
 
     private companion object {
-        const val STAGE_COUNT = 5
-        const val THRESHOLD = 0.88f
-
-        fun softLimit(x: Float): Float {
-            val magnitude = abs(x)
-            if (magnitude <= THRESHOLD) return x
-            val compressed = THRESHOLD + (1f - THRESHOLD) *
-                tanh(((magnitude - THRESHOLD) / (1f - THRESHOLD)).toDouble()).toFloat()
-            return if (x < 0f) -compressed else compressed
+        // Sample the combined response, including overlapping peaks. Reserve another 1 dB.
+        fun headroom(filters: List<Coefficients>, rate: Int): Float {
+            var peakPower = 1.0
+            for (i in 0..192) {
+                val omega = if (i == 0) 0.0 else PI * (20.0 / rate).pow(1.0 - i / 192.0)
+                val c = cos(omega)
+                val s = sin(omega)
+                fun power(a: Double, b: Float, d: Float): Double {
+                    val real = a + b * c + d * (2 * c * c - 1)
+                    val imaginary = s * (b + 2 * d * c)
+                    return real * real + imaginary * imaginary
+                }
+                var response = 1.0
+                for (f in filters) {
+                    response *= power(f.b0.toDouble(), f.b1, f.b2) / power(1.0, f.a1, f.a2)
+                }
+                peakPower = maxOf(peakPower, response)
+            }
+            return (0.89125 / sqrt(peakPower)).toFloat()
         }
 
-        /**
-         * Five ordered stages: rumble high-pass, low shelf, body peak, presence peak, air shelf.
-         * Sliders add a conservative amount on top of the chosen preset.
-         */
-        fun toneSpecs(settings: SoundEnhancementSettings, sampleRate: Int): List<FilterSpec?> {
-            val bassExtra = settings.bassBoostPercent.coerceIn(0, 100) / 100.0 * 4.5
-            val clarityExtra = settings.clarityPercent.coerceIn(0, 100) / 100.0 * 4.5
+        fun toneSpecs(settings: SoundEnhancementSettings): List<FilterSpec?> {
+            val bassExtra = settings.bassBoostPercent.coerceIn(-100, 100) / 100.0 * 4.5
+            val clarityExtra = settings.clarityPercent.coerceIn(-100, 100) / 100.0 * 4.5
             var highPass: FilterSpec? = null
             var lowShelfFreq = 105.0
             var lowShelfGain = bassExtra
@@ -309,14 +302,14 @@ internal class SoundEnhancementProcessor(
                     airFreq = 7500.0
                 }
                 SoundEnhancementPreset.OLD_RECORDINGS -> {
-                    highPass = FilterSpec(FilterType.HIGHPASS, 75.0, 0.0, 0.707)
+                    if (settings.rumbleCut) highPass = FilterSpec(FilterType.HIGHPASS, 75.0, 0.0, 0.707)
                     lowShelfFreq = 110.0
                     lowShelfGain = bassExtra
                     body = FilterSpec(FilterType.PEAKING, 350.0, -1.6, 1.0)
                     presenceFreq = 3000.0
                     presenceGain = 3.2 + clarityExtra
                     presenceQ = 0.85
-                    airGain = 1.6
+                    airGain = if (settings.airLift) 1.6 else 0.0
                     airFreq = 7500.0
                 }
             }

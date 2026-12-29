@@ -126,6 +126,7 @@ fun DownloadsScreen(
     onFocusHandled: () -> Unit = {},
     onSignIn: () -> Unit,
 ) {
+    val indexFailed by downloads.indexFailed.collectAsStateWithLifecycle()
     val saved by downloads.downloads.collectAsStateWithLifecycle()
     val checkLicenses = rememberLicenseCheck(downloads, session != null, onSignIn)
     val licenseProgress = LocalLicenseProgress.current
@@ -256,7 +257,14 @@ fun DownloadsScreen(
                     )
                 }
             }
-            if (saved.isEmpty() && active.isEmpty()) {
+            if (indexFailed) {
+                item {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(strings.indexRecovery, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = downloads::retryIndexLoad) { Text(strings.retry) }
+                    }
+                }
+            } else if (saved.isEmpty() && active.isEmpty()) {
                 item {
                     EmptyState(
                         icon = Icons.Rounded.Download,
@@ -357,6 +365,15 @@ fun DownloadsScreen(
                                             onClick = {
                                                 rowMenuOpen = false
                                                 checkLicenses { listOf(entry.track) }
+                                            },
+                                        )
+                                    }
+                                    if (session != null && entry.kind == OfflineKind.FULL && !entry.requiresOnlineLicense) {
+                                        DropdownMenuItem(
+                                            text = { Text(strings.upgradeDownload) },
+                                            onClick = {
+                                                rowMenuOpen = false
+                                                downloads.upgrade(entry)
                                             },
                                         )
                                     }

@@ -474,10 +474,106 @@ class SonoraStrings(
 
     val soundEnhancementNote: String
         get() = when (languageCode) {
-            "ru" -> "Применяется в реальном времени ко всему воспроизведению, включая загрузки. Может немного увеличить расход батареи."
-            "fr" -> "Appliqué en temps réel à toute la lecture, y compris les téléchargements. Peut augmenter légèrement la consommation de batterie."
-            "ko" -> "다운로드한 곡을 포함한 모든 재생에 실시간 적용됩니다. 배터리 사용량이 조금 늘 수 있습니다."
-            else -> "Applied in real time to all playback, including downloads. May slightly increase battery use."
+            "ru" -> "Эквалайзер работает с 16-битным моно и стерео. Для Hi-Res PCM используется вывод Float без эффектов. Запас по уровню может снизить громкость."
+            "fr" -> "Égaliseur en mono et stéréo 16 bits. Le PCM haute résolution utilise la sortie flottante sans effets. La marge de sécurité peut baisser le volume."
+            "ko" -> "16비트 모노 및 스테레오에서 EQ가 적용됩니다. 고해상도 PCM은 효과 없이 부동 소수점으로 출력됩니다. 음량이 낮아질 수 있습니다."
+            else -> "EQ works on 16-bit mono and stereo. High-resolution PCM uses float output and bypasses effects. Automatic headroom may lower volume."
+        }
+
+    val cloudRemovalWarning: String
+        get() = when (languageCode) {
+            "ru" -> "Удалить песню из Apple Music на всех синхронизированных устройствах? Загрузки сохранятся."
+            "fr" -> "Supprimer ce morceau d’Apple Music sur tous les appareils synchronisés ? Les téléchargements resteront."
+            "ko" -> "동기화된 모든 기기의 Apple Music에서 이 곡을 삭제할까요? 다운로드는 유지됩니다."
+            else -> "Remove this song from Apple Music on all synced devices? Local downloads will stay."
+        }
+
+    val signOutAll: String
+        get() = when (languageCode) {
+            "ru" -> "Выйти из веб- и нативного аккаунтов"
+            "fr" -> "Déconnecter les sessions web et native"
+            "ko" -> "웹 및 네이티브 세션 모두 로그아웃"
+            else -> "Sign out of web and native sessions"
+        }
+
+    val indexRecovery: String
+        get() = when (languageCode) {
+            "ru" -> "Не удалось прочитать список загрузок. Изменения приостановлены для защиты файлов."
+            "fr" -> "Lecture des téléchargements impossible. Modifications suspendues pour protéger vos fichiers."
+            "ko" -> "다운로드를 읽을 수 없어 파일 보호를 위해 변경을 중지했습니다."
+            else -> "Downloads could not be read. Changes are paused to protect your files."
+        }
+
+    val upgradeDownload: String
+        get() = when (languageCode) {
+            "ru" -> "Улучшить качество по настройкам загрузок"
+            "fr" -> "Améliorer selon les réglages de téléchargement"
+            "ko" -> "다운로드 설정으로 음질 개선 시도"
+            else -> "Try higher quality using download settings"
+        }
+
+    val effectStrength: String
+        get() = when (languageCode) {
+            "ru" -> "Сила эффекта"
+            "fr" -> "Intensité de l’effet"
+            "ko" -> "효과 강도"
+            else -> "Effect strength"
+        }
+
+    val rumbleCut: String
+        get() = when (languageCode) {
+            "ru" -> "Срез гула · 75 Гц"
+            "fr" -> "Couper le grondement · 75 Hz"
+            "ko" -> "저음 잡음 제거 · 75 Hz"
+            else -> "Cut rumble · 75 Hz"
+        }
+
+    val airLift: String
+        get() = when (languageCode) {
+            "ru" -> "Поднять высокие частоты"
+            "fr" -> "Renforcer les aigus"
+            "ko" -> "고음 강조"
+            else -> "Lift treble"
+        }
+
+    val hissReduction: String
+        get() = when (languageCode) {
+            "ru" -> "Подавить тихое шипение"
+            "fr" -> "Réduire le souffle faible"
+            "ko" -> "약한 히스 잡음 감소"
+            else -> "Reduce quiet hiss"
+        }
+
+    val compareDry: String
+        get() = when (languageCode) {
+            "ru" -> "Сравнить с оригиналом при близкой громкости"
+            "fr" -> "Comparer à volume similaire"
+            "ko" -> "비슷한 음량으로 원본 비교"
+            else -> "Compare original at similar volume"
+        }
+
+    val unknownOutput: String
+        get() = when (languageCode) {
+            "ru" -> "Неизвестно"
+            "fr" -> "Inconnu"
+            "ko" -> "알 수 없음"
+            else -> "Unknown"
+        }
+
+    val effectBypass: String
+        get() = when (languageCode) {
+            "ru" -> "Без обработки"
+            "fr" -> "Désactivé"
+            "ko" -> "효과 없음"
+            else -> "Bypassed"
+        }
+
+    val outputDisclaimer: String
+        get() = when (languageCode) {
+            "ru" -> "AudioTrack показывает выход приложения. Формат после обработки Android или Bluetooth неизвестен."
+            "fr" -> "AudioTrack indique la sortie de l’application. Format final après Android ou Bluetooth inconnu."
+            "ko" -> "AudioTrack은 앱 출력입니다. Android 또는 Bluetooth 처리 후 최종 형식은 알 수 없습니다."
+            else -> "AudioTrack shows the app output. Final device format after Android or Bluetooth processing is unknown."
         }
 
     fun licenseCheckResult(requested: Int, failed: Int): String {

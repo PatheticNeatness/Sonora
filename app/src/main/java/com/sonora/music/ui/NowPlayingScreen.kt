@@ -1,5 +1,7 @@
 package com.sonora.music.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.sonora.music.core.downloadIndex
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -348,12 +350,31 @@ fun NowPlayingScreen(
 
     if (showQualityDialog && now != null) {
         val q = now.quality
+        val output by playback.audioOutput.collectAsStateWithLifecycle()
+        val preferences by playback.audioSettings.collectAsStateWithLifecycle()
+        val effects = preferences.soundEnhancement
         AlertDialog(
             onDismissRequest = { showQualityDialog = false },
             title = { Text(strings.audioQualityTitle) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     QualityDetailRow(strings.qualitySource, now.sourceLabel)
+                    output?.let { sink ->
+                        val format = when (sink.encoding) {
+                            androidx.media3.common.C.ENCODING_PCM_16BIT -> "PCM 16-bit"
+                            androidx.media3.common.C.ENCODING_PCM_FLOAT -> "PCM Float 32-bit"
+                            else -> strings.unknownOutput
+                        }
+                        QualityDetailRow("AudioTrack", "$format · ${AudioQualityInfo.formatSampleRate(sink.rate)}")
+                        val active = !sink.offload && sink.encoding == androidx.media3.common.C.ENCODING_PCM_16BIT &&
+                            sink.channels in 1..2 && effects.enabled && effects.strengthPercent > 0
+                        QualityDetailRow(strings.soundEnhancementTitle, when {
+                            !active -> strings.effectBypass
+                            effects.compareDry -> strings.compareDry
+                            else -> "${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
+                        })
+                    } ?: QualityDetailRow("AudioTrack", strings.unknownOutput)
+                    Text(strings.outputDisclaimer, style = MaterialTheme.typography.bodySmall)
                     if (q != null && q.hasAnyInfo) {
                         if (q.transcoded) {
                             QualityDetailRow(strings.qualityProcessing, strings.qualityTranscodedOnDevice)

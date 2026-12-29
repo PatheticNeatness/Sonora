@@ -102,9 +102,108 @@ class SoundEnhancementProcessorTest {
         assertFalse("soft limiter must not wrap around", processed.all { it == Short.MIN_VALUE || it == Short.MAX_VALUE })
 
         processor.updateSettings(SoundEnhancementSettings(enabled = false))
+        // Allow the 30 ms transition to reach bit-exact bypass.
+        val fade = process(processor, loud, configureAndFlush = false)
+        assertTrue(fade.takeLast(2000) == loud.takeLast(2000))
         val bypassInput = shortArrayOf(11, -22, 33, -44, 555, -666)
         val bypass = process(processor, bypassInput, configureAndFlush = false)
         assertTrue(bypassInput.contentEquals(bypass))
+    }
+
+    @Test fun maximumBassKeepsLoudSineCleanAndStereoLinked() {
+        val processor = SoundEnhancementProcessor(SoundEnhancementSettings(
+            enabled = true, preset = SoundEnhancementPreset.BASS_BOOST, bassBoostPercent = 100,
+        ))
+        val out = process(processor, sineAt(50.0, 0.95))
+        var sine = 0.0
+        var cosine = 0.0
+        var power = 0.0
+        for (i in 2400 until 4800) {
+            val x = out[i * 2] / 32768.0
+            assertEquals(out[i * 2], out[i * 2 + 1])
+            val angle = 2 * PI * 50 * i / 48000
+            sine += x * sin(angle)
+            cosine += x * kotlin.math.cos(angle)
+            power += x * x
+        }
+        val fundamental = 2 * (sine * sine + cosine * cosine) / 2400
+        assertTrue(fundamental > 100)
+        assertTrue("Excessive distortion", sqrt((power - fundamental) / fundamental) < 0.005)
+    }
+
+    @Test fun zeroStrengthIsExactAndLiveChangesStartAtPreviousOutput() {
+        val settings = SoundEnhancementSettings(enabled = true, strengthPercent = 0)
+        val processor = SoundEnhancementProcessor(settings)
+        val tone = sineAt(1750.0, 0.5)
+        assertTrue(tone.contentEquals(process(processor, tone)))
+        processor.updateSettings(settings.copy(strengthPercent = 100))
+        val constant = ShortArray(4000) { 9000 }
+        val changed = process(processor, constant, false)
+        assertEquals(constant.first(), changed.first())
+        assertTrue(changed.last() < 8500)
+    }
+
+    @Test fun hissControlAttenuatesQuietHighsAndPreservesLoudOnes() {
+        val base = SoundEnhancementSettings(enabled = true, preset = SoundEnhancementPreset.OLD_RECORDINGS)
+        fun ratio(level: Double): Double {
+            val tone = sineAt(11000.0, level)
+            fun measure(hiss: Boolean) = rms(process(
+                SoundEnhancementProcessor(base.copy(hissReduction = hiss)), tone,
+            ), tone.size * 3 / 4)
+            return measure(true) / measure(false)
+        }
+        assertTrue(ratio(0.002) < 0.8)
+        assertTrue(ratio(0.3) > 0.98)
+    }
+
+    @Test fun unsupportedPcmPassesThroughUnmodified() {
+        val processor = SoundEnhancementProcessor(SoundEnhancementSettings(enabled = true))
+        for (input in listOf(AudioProcessor.AudioFormat(96000, 2, C.ENCODING_PCM_FLOAT),
+            AudioProcessor.AudioFormat(44100, 6, C.ENCODING_PCM_16BIT))) {
+            processor.configure(input)
+            processor.flush()
+            val samples = ShortArray(120) { (it * 81).toShort() }
+            assertTrue(samples.contentEquals(process(processor, samples, false)))
+        }
+    }
+
+    @Test fun comparisonMatchesSteadyLevelWithoutChangingToneBalance() {
+        val settings = SoundEnhancementSettings(enabled = true, preset = SoundEnhancementPreset.VOCALS)
+        val processor = SoundEnhancementProcessor(settings)
+        val chord = ShortArray(9600) { i ->
+            val t = 2 * PI * (i / 2) / 48000
+            (11000 * (sin(100 * t) + sin(1750 * t))).toInt().toShort()
+        }
+        val wet = process(processor, chord)
+        repeat(30) { process(processor, chord, false) }
+        processor.updateSettings(settings.copy(compareDry = true))
+        val dry = process(processor, chord, false)
+        val ratio = rms(dry, 4800) / rms(wet, 4800)
+        assertTrue("Inconsistent comparison volume: $ratio", ratio in 0.97..1.03)
+        val gain = rms(dry, 4800) / rms(chord, 4800)
+        for (i in 4800 until dry.size) {
+            assertEquals(chord[i] * gain, dry[i].toDouble(), 4.0)
+        }
+    }
+
+    @Test fun multitoneAndRapidPresetChangesStayBoundedAtCommonSampleRates() {
+        for (rate in listOf(44100, 48000, 96000, 192000)) {
+            val processor = SoundEnhancementProcessor()
+            processor.configure(AudioProcessor.AudioFormat(rate, 1, C.ENCODING_PCM_16BIT))
+            processor.flush()
+            val chord = ShortArray(rate / 10) { i ->
+                val t = 2 * PI * i / rate
+                (10800 * (sin(60 * t) + sin(3200 * t) + sin(9000 * t))).toInt().toShort()
+            }
+            for (preset in SoundEnhancementPreset.entries) {
+                processor.updateSettings(SoundEnhancementSettings(
+                    enabled = true, preset = preset, bassBoostPercent = 100, clarityPercent = 100,
+                ))
+                val out = process(processor, chord, false)
+                assertTrue(out.all { kotlin.math.abs(it.toInt()) <= 32441 })
+                assertTrue(rms(out, out.size / 2) > 0.05)
+            }
+        }
     }
 
     private fun sineAt(frequencyHz: Double, amplitude: Double): ShortArray {

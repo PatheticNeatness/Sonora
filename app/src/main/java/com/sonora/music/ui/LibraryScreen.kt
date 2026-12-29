@@ -191,6 +191,45 @@ fun LibraryScreen(
     val downloadedLibrarySongsCount = songCounts.saved
     val allLibrarySongsDownloaded = songCounts.allFull
 
+    var confirmLibraryRemoval by remember(cacheKey) { mutableStateOf<Track?>(null) }
+    confirmLibraryRemoval?.let { track ->
+        AlertDialog(
+            onDismissRequest = { confirmLibraryRemoval = null },
+            title = { Text(strings.removeFromLibrary) },
+            text = { Text("“${track.title}” · ${track.artist}\n\n${strings.cloudRemovalWarning}") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLibraryRemoval = null
+                    val key = track.libraryId ?: track.stableKey
+                    if (key !in pendingSongRemovalKeys) {
+                        pendingSongRemovalKeys = pendingSongRemovalKeys + key
+                        scope.launch {
+                            runUiCatching { repo.removeSongFromLibrary(track) }
+                                .onSuccess {
+                                    pendingSongRemovalKeys = pendingSongRemovalKeys - key
+                                    data = data?.let { library ->
+                                        library.copy(songs = library.songs.filterNot { it.isSameLibraryEntry(track) })
+                                    }
+                                    val notice = "${strings.removeFromLibrary}: \"${track.title}\""
+                                    actionNotice = notice
+                                    Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
+                                }
+                                .onFailure { err ->
+                                    pendingSongRemovalKeys = pendingSongRemovalKeys - key
+                                    val message = friendlyLoadMessage(err, strings.removeFromLibraryFailed, strings)
+                                    actionNotice = message
+                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                }
+                        }
+                    }
+                }) { Text(strings.removeFromLibrary, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLibraryRemoval = null }) { Text(strings.cancel) }
+            },
+        )
+    }
+
     LaunchedEffect(actionNotice) {
         if (actionNotice != null) {
             delay(3200)
@@ -800,30 +839,7 @@ fun LibraryScreen(
                         downloads.remove(track)
                         actionNotice = strings.removedSongDownloadNotice(track.title)
                     },
-                    onRemoveSongFromLibrary = { track ->
-                        val key = track.libraryId ?: track.stableKey
-                        if (key !in pendingSongRemovalKeys) {
-                            pendingSongRemovalKeys = pendingSongRemovalKeys + key
-                            scope.launch {
-                                runUiCatching { repo.removeSongFromLibrary(track) }
-                                    .onSuccess {
-                                        pendingSongRemovalKeys = pendingSongRemovalKeys - key
-                                        data = data?.let { library ->
-                                            library.copy(songs = library.songs.filterNot { it.isSameLibraryEntry(track) })
-                                        }
-                                        val notice = "${strings.removeFromLibrary}: \"${track.title}\""
-                                        actionNotice = notice
-                                        Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
-                                    }
-                                    .onFailure { err ->
-                                        pendingSongRemovalKeys = pendingSongRemovalKeys - key
-                                        val message = friendlyLoadMessage(err, strings.removeFromLibraryFailed, strings)
-                                        actionNotice = message
-                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                                    }
-                            }
-                        }
-                    },
+                    onRemoveSongFromLibrary = { confirmLibraryRemoval = it },
                     onRestoreHidden = {
                         scope.launch {
                             repo.restoreHiddenPlaylists()
@@ -1169,7 +1185,7 @@ private fun KeyedLibraryContent(
                                     }
                                     RemoveDownloadMenuItem(
                                         text = strings.removeFromLibrary,
-                                        showDividerAbove = !isOffline,
+                                        showDividerAbove = true,
                                         onClick = {
                                             trackMenuOpen = false
                                             onRemoveSongFromLibrary(track)

@@ -231,7 +231,8 @@ fun LoginScreen(
     }
 }
 
-private suspend fun clearWebViewCookies() {
+internal suspend fun clearWebViewCookies() {
+    android.webkit.WebStorage.getInstance().deleteAllData()
     val manager = CookieManager.getInstance()
     withTimeoutOrNull(2000L) {
         suspendCancellableCoroutine<Unit> { cont ->

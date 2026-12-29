@@ -11,8 +11,14 @@ enum class SoundEnhancementPreset {
 data class SoundEnhancementSettings(
     val enabled: Boolean = false,
     val preset: SoundEnhancementPreset = SoundEnhancementPreset.CLARITY,
-    /** Extra low-shelf boost on top of the selected preset, 0..100. */
+    /** Low-shelf adjustment, -100..100. */
     val bassBoostPercent: Int = 0,
-    /** Extra presence boost on top of the selected preset, 0..100. */
+    /** Presence adjustment, -100..100. */
     val clarityPercent: Int = 0,
+    val strengthPercent: Int = 100,
+    val rumbleCut: Boolean = true,
+    val airLift: Boolean = true,
+    val hissReduction: Boolean = false,
+    // Momentary comparison is deliberately never restored across launches.
+    val compareDry: Boolean = false,
 )

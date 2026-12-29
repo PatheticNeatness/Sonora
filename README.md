@@ -16,9 +16,17 @@ A native Android client for Apple Music, built with Kotlin, Jetpack Compose and 
 - **In-app GitHub updates** — checks `PatheticNeatness/Sonora` GitHub Releases automatically on launch and manually from **Settings → Updates**. Tap **Install update** once to download, verify and submit the release to Android. If Android asks for permission, allow installs from Sonora and return to continue. Confirm any system prompt. Checking alone never starts an installation. The interaction follows [Expressive Weather by visiuun](https://github.com/visiuun/expressive-weather) with a Sonora-specific implementation.
 - **Material 3 Expressive UI** — `MaterialExpressiveTheme`, an edge-to-edge floating Expressive-Weather-style pill navigation bar (selected destination expands with its label, others stay as icons) that overlays scrolling lists, hides during scroll, and springs back quickly when scrolling settles, Material Shapes, expressive motion, dynamic color (Android 12+), System/Light/Dark theme with adaptive status/navigation bar contrast, a clean storefront picker dialog, and an original coral-to-violet-to-cyan gradient adaptive launcher icon.
 
+## Sound and downloads in v1.11.0
+
+- **Settings → Sound enhancement** adjusts 16-bit mono and stereo playback. Start with Clarity for dull recordings, Vocals for speech, or Bass boost for headphones that lack bass. Lower the strength to blend in the original. The bass and clarity sliders can cut or boost the selected curve. Automatic headroom lowers the level to protect peaks. Compare the original at a similar volume before adjusting your device volume.
+- **Old recordings** has independent rumble, treble and hiss controls. Hiss reduction softens quiet high frequencies, which can also soften delicate details. Leave it off on clean recordings.
+- **Now Playing → Audio quality** distinguishes the source from the Android AudioTrack format. When the decoder delivers high-resolution PCM, Media3 uses floating-point output and skips the 16-bit effects. The final output of Android, a Bluetooth codec or an external DAC can differ.
+- **Downloads → ⋮ → Try higher quality** uses your download settings. A complete copy stays in place unless a better one succeeds. Sonora keeps a local backup of the downloads index. If both copies fail, streaming remains available and Downloads offers a retry.
+- Removing a song from your Apple Music library requires confirmation. Local downloads stay on the device. Web sign-out clears cookies and web storage. When signed into both sessions, you can sign out of both at once.
+
 ## Build
 
-Requirements: JDK 21 and the Android SDK (compile SDK 37). The project uses the Gradle wrapper.
+Requirements: JDK 21 and the Android SDK (compile SDK 37.1). The project uses the Gradle wrapper.
 
 ```powershell
 $env:JAVA_HOME = 'C:\devtools\jdk21'

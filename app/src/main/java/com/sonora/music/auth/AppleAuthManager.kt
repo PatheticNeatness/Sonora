@@ -40,6 +40,11 @@ class AppleAuthManager(
     @Volatile
     private var memoryToken: String? = sessionStore.current?.developerToken
 
+    fun signOut() {
+        sessionStore.clear()
+        memoryToken = null
+    }
+
     suspend fun scrapeDeveloperToken(forceRefresh: Boolean = false): String = withContext(Dispatchers.IO) {
         tokenMutex.withLock {
             val sessionToken = sessionStore.current?.developerToken.orEmpty()

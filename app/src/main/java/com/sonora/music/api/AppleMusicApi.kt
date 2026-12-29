@@ -4,7 +4,7 @@ import android.util.Log
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.SongCreditContributor
-import com.sonora.music.data.remainingPlaylistTrackRefs
+import com.sonora.music.data.matchesRemovedPlaylistTrack
 import com.sonora.music.core.SongCreditGroup
 import com.sonora.music.core.Track
 import kotlinx.coroutines.Dispatchers
@@ -755,39 +755,19 @@ class AppleMusicApi(
     }
 
     suspend fun removeTrackFromLibraryPlaylist(playlistId: String, track: Track) {
-        // Apple's web player removes a library song with a targeted DELETE. Unlike replacing
-        // the whole track list with a PUT, it cannot overwrite concurrent removals or resurrect
-        // songs when the playlist read lags behind the write.
-        val libraryId = track.libraryId?.takeIf { it.isNotBlank() }
-        if (libraryId != null) {
-            val entityType = track.libraryEntityType?.takeIf { it.startsWith("library-") } ?: "library-songs"
-            request(
-                method = "DELETE",
-                path = "/v1/me/library/playlists/$playlistId/tracks",
-                params = listOf("ids[$entityType]" to libraryId, "mode" to "all"),
-                requiresSession = true,
-            )
-            return
+        val account = sessionStore.current?.mediaUserToken ?: throw AppleApiException(401, "Sign in again.")
+        val target = if (!track.libraryId.isNullOrBlank()) {
+            track.libraryId to (track.libraryEntityType?.takeIf { it.startsWith("library-") } ?: "library-songs")
+        } else {
+            // Resolve legacy catalog-only records without rewriting a possibly stale playlist.
+            resolvePlaylistRemoval(libraryPlaylist(playlistId).second, track)
         }
-        // Fallback for legacy records without a library resource id: replace the ordered
-        // track list with the same resources minus the chosen song.
-        val resources = libraryPlaylist(playlistId).second
-        val remaining = remainingPlaylistTrackRefs(resources, track)
-            ?: throw AppleApiException(404, "This song is no longer in the playlist.")
-        val refs = buildJsonArray {
-            remaining.forEach { (id, type) ->
-                add(buildJsonObject {
-                    put("id", id)
-                    put("type", type)
-                })
-            }
-        }
-        val payload = buildJsonObject { put("data", refs) }.toString()
         request(
-            method = "PUT",
+            method = "DELETE",
             path = "/v1/me/library/playlists/$playlistId/tracks",
-            jsonBody = payload,
+            params = listOf("ids[${target.second}]" to target.first, "mode" to "all"),
             requiresSession = true,
+            expectedAccount = account,
         )
     }
 
@@ -839,11 +819,13 @@ class AppleMusicApi(
         params: List<Pair<String, String>> = emptyList(),
         jsonBody: String? = null,
         requiresSession: Boolean = false,
+        expectedAccount: String? = sessionStore.current?.mediaUserToken,
     ): String = withContext(Dispatchers.IO) {
         var forceRefresh = false
         var attempt = 0
         while (true) {
             val session = sessionStore.current
+            requireSameAccount(expectedAccount, session?.mediaUserToken)
             if (requiresSession && session == null) {
                 throw AppleApiException(401, "Sign in with your Apple ID to use this feature.")
             }
@@ -879,11 +861,13 @@ class AppleMusicApi(
                 }
             }
 
+            requireSameAccount(expectedAccount, sessionStore.current?.mediaUserToken)
             val result = client.newCall(requestBuilder.build()).execute().use { response ->
                 val body = response.body.string()
                 Triple(response.code, response.isSuccessful, body)
             }
             val (code, successful, body) = result
+            requireSameAccount(expectedAccount, sessionStore.current?.mediaUserToken)
             if (successful) return@withContext body
 
             if (code == 401 && attempt == 0) {
@@ -914,4 +898,17 @@ class AppleMusicApi(
             else -> "Apple Music request failed (HTTP $code)."
         }
     }
+}
+
+internal fun requireSameAccount(expected: String?, current: String?) {
+    if (expected != current) throw AppleApiException(409, "Account changed. Please refresh.")
+}
+
+internal fun resolvePlaylistRemoval(resources: List<AppleResource>, track: Track): Pair<String, String> {
+    val match = resources.singleOrNull { it.matchesRemovedPlaylistTrack(track) }
+        ?: throw AppleApiException(409, "Cannot identify a unique song. Refresh the playlist.")
+    if (match.id.isBlank() || match.type !in setOf("library-songs", "library-music-videos")) {
+        throw AppleApiException(409, "Missing library reference. Refresh the playlist.")
+    }
+    return match.id to match.type
 }

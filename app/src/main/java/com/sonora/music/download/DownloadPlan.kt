@@ -1,5 +1,6 @@
 package com.sonora.music.download
 
+import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Track
@@ -27,4 +28,15 @@ internal fun planDownloads(
         track.libraryId?.let { byLibrary[it] = progress }
     }
     return DownloadPlan(queued, retried)
+}
+
+internal fun isQualityUpgrade(
+    old: AudioQualityInfo?,
+    new: AudioQualityInfo?,
+): Boolean {
+    if (old == null || new == null) return false
+    if (old.isLossless != new.isLossless) return new.isLossless
+    if (!old.isLossless) return old.effectiveBitrateKbps > 0 && new.effectiveBitrateKbps > old.effectiveBitrateKbps
+    return new.sampleRateHz >= old.sampleRateHz && new.bitDepth >= old.bitDepth &&
+        (new.sampleRateHz > old.sampleRateHz || new.bitDepth > old.bitDepth)
 }

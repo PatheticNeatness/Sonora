@@ -414,8 +414,8 @@ fun SonoraRoot() {
     }
 
     SonoraTheme(settings) {
-        val indexReady by container.downloads.indexReady.collectAsStateWithLifecycle()
-        if (!indexReady) {
+        val initialScanComplete by container.downloads.initialScanComplete.collectAsStateWithLifecycle()
+        if (!initialScanComplete) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background,

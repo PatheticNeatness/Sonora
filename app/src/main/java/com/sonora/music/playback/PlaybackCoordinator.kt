@@ -157,6 +157,9 @@ class PlaybackCoordinator(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlaybackUiState())
+    internal data class AudioOutput(val encoding: Int, val rate: Int, val channels: Int, val offload: Boolean)
+    internal val audioOutput = MutableStateFlow<AudioOutput?>(null)
+    internal val audioSettings get() = prefs.settings
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
     // List rows only need track and play/pause changes, not position updates.
@@ -555,7 +558,7 @@ class PlaybackCoordinator(
     }
 
     private suspend fun playIndex(index: Int, myGeneration: Long) {
-        downloads.indexReady.first { it }
+        downloads.initialScanComplete.first { it }
         val snapshot = _state.value
         if (index !in snapshot.queue.indices) return
         val track = snapshot.queue[index]

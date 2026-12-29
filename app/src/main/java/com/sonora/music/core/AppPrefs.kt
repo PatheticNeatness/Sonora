@@ -90,9 +90,13 @@ class AppPrefs(context: Context) {
             showPlaylistNumbers = prefs.getBoolean(KEY_PLAYLIST_NUMBERS, false),
             soundEnhancement = SoundEnhancementSettings(
                 enabled = prefs.getBoolean(KEY_SOUND_ENHANCED, false),
+                strengthPercent = prefs.getInt(KEY_STRENGTH, 100).coerceIn(0, 100),
+                rumbleCut = prefs.getBoolean(KEY_RUMBLE, true),
+                airLift = prefs.getBoolean(KEY_AIR, true),
+                hissReduction = prefs.getBoolean(KEY_HISS, false),
                 preset = readEnum(KEY_SOUND_PRESET, SoundEnhancementPreset.CLARITY),
-                bassBoostPercent = prefs.getInt(KEY_SOUND_BASS, 0).coerceIn(0, 100),
-                clarityPercent = prefs.getInt(KEY_SOUND_CLARITY, 0).coerceIn(0, 100),
+                bassBoostPercent = prefs.getInt(KEY_SOUND_BASS, 0).coerceIn(-100, 100),
+                clarityPercent = prefs.getInt(KEY_SOUND_CLARITY, 0).coerceIn(-100, 100),
             ),
             libraryPlaylistSort = readEnum(KEY_LIBRARY_PLAYLIST_SORT, PlaylistSortOption.RECENTLY_ADDED),
             libraryAlbumSort = readEnum(KEY_LIBRARY_ALBUM_SORT, AlbumSortOption.RECENTLY_ADDED),
@@ -196,34 +200,18 @@ class AppPrefs(context: Context) {
         _settings.value = _settings.value.copy(showPlaylistNumbers = show)
     }
 
-    fun setSoundEnhancementEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SOUND_ENHANCED, enabled).apply()
-        _settings.value = _settings.value.copy(
-            soundEnhancement = _settings.value.soundEnhancement.copy(enabled = enabled),
-        )
-    }
-
-    fun setSoundEnhancementPreset(preset: SoundEnhancementPreset) {
-        prefs.edit().putString(KEY_SOUND_PRESET, preset.name).apply()
-        _settings.value = _settings.value.copy(
-            soundEnhancement = _settings.value.soundEnhancement.copy(preset = preset),
-        )
-    }
-
-    fun setSoundBassBoost(percent: Int) {
-        val value = percent.coerceIn(0, 100)
-        prefs.edit().putInt(KEY_SOUND_BASS, value).apply()
-        _settings.value = _settings.value.copy(
-            soundEnhancement = _settings.value.soundEnhancement.copy(bassBoostPercent = value),
-        )
-    }
-
-    fun setSoundClarityBoost(percent: Int) {
-        val value = percent.coerceIn(0, 100)
-        prefs.edit().putInt(KEY_SOUND_CLARITY, value).apply()
-        _settings.value = _settings.value.copy(
-            soundEnhancement = _settings.value.soundEnhancement.copy(clarityPercent = value),
-        )
+    fun setSound(settings: SoundEnhancementSettings) {
+        prefs.edit()
+            .putBoolean(KEY_SOUND_ENHANCED, settings.enabled)
+            .putString(KEY_SOUND_PRESET, settings.preset.name)
+            .putInt(KEY_SOUND_BASS, settings.bassBoostPercent)
+            .putInt(KEY_SOUND_CLARITY, settings.clarityPercent)
+            .putInt(KEY_STRENGTH, settings.strengthPercent)
+            .putBoolean(KEY_RUMBLE, settings.rumbleCut)
+            .putBoolean(KEY_AIR, settings.airLift)
+            .putBoolean(KEY_HISS, settings.hissReduction)
+            .apply()
+        _settings.value = _settings.value.copy(soundEnhancement = settings)
     }
 
     fun setPlaylistStart(mode: PlaylistStart) {
@@ -356,6 +344,10 @@ class AppPrefs(context: Context) {
         const val KEY_PLAYLIST_TRACK_SORT = "playlist_track_sort"
         const val KEY_PLAYLIST_START = "playlist_start"
         const val KEY_PLAYLIST_NUMBERS = "show_playlist_numbers"
+        const val KEY_STRENGTH = "sound_strength"
+        const val KEY_RUMBLE = "sound_rumble_cut"
+        const val KEY_AIR = "sound_air_lift"
+        const val KEY_HISS = "sound_hiss_reduction"
         const val KEY_SOUND_ENHANCED = "sound_enhanced"
         const val KEY_SOUND_PRESET = "sound_preset"
         const val KEY_SOUND_BASS = "sound_bass_boost"

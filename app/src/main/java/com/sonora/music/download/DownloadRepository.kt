@@ -62,8 +62,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -118,10 +116,13 @@ class DownloadRepository(
 ) {
     private val appContext = context.applicationContext
     private val offlineRoot = File(appContext.filesDir, "offline")
-    private val indexFile = File(appContext.filesDir, "downloads.json")
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
+    private val indexStore = DownloadIndexStore(File(appContext.filesDir, "downloads.json"))
+    private val _indexFailed = MutableStateFlow(false)
+    val indexFailed = _indexFailed.asStateFlow()
+    private val retryIndex = Channel<Unit>(Channel.CONFLATED)
+    fun retryIndexLoad() { retryIndex.trySend(Unit) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private data class DownloadJob(val track: Track, val previous: OfflineTrack?, val previewOnly: Boolean)
+    private data class DownloadJob(val track: Track, val previous: OfflineTrack?, val account: Int?)
     private val queue = Channel<DownloadJob>(Channel.UNLIMITED)
     private val lock = Any()
     private val cancelledQueueKeys = mutableSetOf<String>()
@@ -130,6 +131,9 @@ class DownloadRepository(
     private val licenseChecks = LicenseChecks()
     private val licenseRequests = Mutex()
 
+    // A failed read must leave the app usable for streaming and the retry UI.
+    private val _initialScanComplete = MutableStateFlow(false)
+    val initialScanComplete = _initialScanComplete.asStateFlow()
     private val _indexReady = MutableStateFlow(false)
     val indexReady = _indexReady.asStateFlow()
     private val _downloads = MutableStateFlow(emptyList<OfflineTrack>())
@@ -146,17 +150,18 @@ class DownloadRepository(
 
     init {
         scope.launch {
-            val entries = readIndex()
-            _downloads.value = entries.orEmpty().filter { entry ->
+            val entries = awaitIndex()
+            _downloads.value = entries.filter { entry ->
                 val main = entry.mainFile
                 main != null && File(File(offlineRoot, entry.dirName), main).isFile
             }.sortedByDescending { it.downloadedAt }
             runCatching { manualChecks.restore() }
                 .onFailure { Log.w(TAG, "Could not restore pending license checks", it) }
             _indexReady.value = true
-            runCatching { recoverDownloads(offlineRoot, entries?.mapTo(mutableSetOf()) { it.dirName }) }
+            _initialScanComplete.value = true
+            runCatching { recoverDownloads(offlineRoot, entries.mapTo(mutableSetOf()) { it.dirName }) }
                 .onFailure { Log.w(TAG, "Could not clean up interrupted downloads", it) }
-            for ((track, previous, previewOnly) in queue) {
+            for ((track, previous, account) in queue) {
                 val cancelledBeforeStart = synchronized(lock) { cancelledQueueKeys.remove(track.stableKey) }
                 if (cancelledBeforeStart) {
                     _active.update { it - track.stableKey }
@@ -164,7 +169,7 @@ class DownloadRepository(
                 }
                 val result = runCatching {
                     coroutineScope {
-                        val worker = launch { process(track, previous, previewOnly) }
+                        val worker = launch { process(track, previous, account) }
                         synchronized(lock) {
                             activeWorkerTrack = track
                             activeWorkerJob = worker
@@ -358,6 +363,13 @@ class DownloadRepository(
 
     /** Leave previews available until a replacement is safely indexed. */
     fun enqueueAll(tracks: List<Track>): Int {
+        if (_indexFailed.value) {
+            val message = com.sonora.music.ui.stringsFor(prefs.settings.value.language).indexRecovery
+            android.os.Handler(appContext.mainLooper).post {
+                android.widget.Toast.makeText(appContext, message, android.widget.Toast.LENGTH_LONG).show()
+            }
+            return 0
+        }
         val added = synchronized(lock) {
             val saved = _downloads.value.downloadIndex()
             val plan = planDownloads(tracks, saved, _active.value)
@@ -366,7 +378,7 @@ class DownloadRepository(
             _active.update { (it - plan.retried) + plan.queued }
             for (progress in plan.queued.values) {
                 val previous = saved.downloadFor(progress.track)
-                queue.trySend(DownloadJob(progress.track, previous, previous == null && sessionStore.current == null))
+                queue.trySend(DownloadJob(progress.track, previous, currentAccount()))
             }
             plan.queued.size
         }
@@ -374,7 +386,25 @@ class DownloadRepository(
         return added
     }
 
-    fun retry(track: Track) = enqueue(track)
+    fun retry(track: Track) {
+        val existing = readyFor(track)
+        if (existing?.kind == OfflineKind.FULL && !existing.requiresOnlineLicense) upgrade(existing)
+        else enqueue(track)
+    }
+
+    fun upgrade(entry: OfflineTrack) {
+        synchronized(lock) {
+            val account = currentAccount() ?: return
+            val key = entry.track.stableKey
+            if (readyFor(entry.track) != entry || entry.requiresOnlineLicense ||
+                _active.value.values.any { it.track.matches(entry.track) && it.status != DownloadStatus.FAILED }
+            ) return
+            cancelledQueueKeys.remove(key)
+            _active.update { it + (key to DownloadProgress(key, entry.track, DownloadStatus.QUEUED)) }
+            queue.trySend(DownloadJob(entry.track, entry, account))
+        }
+        DownloadForegroundService.ensureRunning(appContext)
+    }
 
     private fun currentAccount() = sessionStore.current?.mediaUserToken?.hashCode()
 
@@ -403,7 +433,8 @@ class DownloadRepository(
 
     /** A null filter selects all downloads. An empty playlist must select none. */
     internal suspend fun enqueueLicenseCheck(tracks: List<Track>?): LicenseEnqueueResult = withContext(Dispatchers.IO) {
-        indexReady.first { it }
+        initialScanComplete.first { it }
+        if (!indexReady.value) throw IOException("Downloads need recovery")
         manualChecks.enqueue(tracks)
     }
 
@@ -414,12 +445,14 @@ class DownloadRepository(
     }
 
     internal suspend fun runManualChecks(): Boolean = withContext(Dispatchers.IO) {
-        indexReady.first { it }
+        initialScanComplete.first { it }
+        if (!indexReady.value) return@withContext false
         manualChecks.drain()
     }
 
     internal suspend fun checkMissingLicenses(): LicenseReport = withContext(Dispatchers.IO) {
-        indexReady.first { it }
+        initialScanComplete.first { it }
+        if (!indexReady.value) return@withContext LicenseReport(0, 0)
         val account = currentAccount() ?: return@withContext LicenseReport(0, 0)
         val pending = _downloads.value.pendingLicenses(null, account)
         // Rotate the starting point if Android stopped a long background pass.
@@ -546,7 +579,9 @@ class DownloadRepository(
 
     fun totalDownloadedBytes(): Long = _downloads.value.sumOf { it.bytes }
 
-    private suspend fun process(track: Track, previous: OfflineTrack?, previewOnly: Boolean) {
+    private suspend fun process(track: Track, previous: OfflineTrack?, account: Int?) {
+        if (account != currentAccount()) throw IOException("Account changed")
+        val previewOnly = previous == null && account == null
         val key = track.stableKey
         if (track.regionUnavailable) {
             throw IOException(com.sonora.music.ui.stringsFor(prefs.settings.value.language).notAvailableInRegion)
@@ -561,7 +596,13 @@ class DownloadRepository(
         } else {
             stageDownload(offlineRoot, { dir ->
                 if (previewOnly) savePreview(track, key, dir) else download(track, dir)
-            }) { entry -> commitDownload(entry, previous) }
+            }) { entry ->
+                if (account != currentAccount()) throw IOException("Account changed")
+                if (previous?.kind == OfflineKind.FULL && !isQualityUpgrade(previous.quality, entry.quality)) {
+                    throw IOException("No higher quality available. Kept the original download.")
+                }
+                commitDownload(entry, previous)
+            }
         }
         _active.update { it - key }
     }
@@ -1200,42 +1241,20 @@ class DownloadRepository(
         trash?.let { scope.launch { runCatching { it.deleteRecursively() } } }
     }
 
-    private fun readIndex(): List<OfflineTrack>? {
-        if (!indexFile.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<OfflineTrack>>(indexFile.readText()) }
-            .onFailure { Log.w(TAG, "Could not read the downloads index", it) }
-            .getOrNull()
-    }
-
-    private fun writeIndex(entries: List<OfflineTrack>) {
-        indexFile.parentFile?.mkdirs()
-        val temp = File(indexFile.parentFile, indexFile.name + ".tmp")
-        try {
-            temp.writeText(json.encodeToString(entries))
+    private suspend fun awaitIndex(): List<OfflineTrack> {
+        while (true) {
             try {
-                java.nio.file.Files.move(
-                    temp.toPath(),
-                    indexFile.toPath(),
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                try {
-                    java.nio.file.Files.move(
-                        temp.toPath(),
-                        indexFile.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    )
-                } catch (_: IOException) {
-                    temp.copyTo(indexFile, overwrite = true)
-                    temp.delete()
-                }
+                return indexStore.load().also { _indexFailed.value = false }
+            } catch (error: Exception) {
+                Log.w(TAG, "Waiting for downloads index recovery", error)
+                _indexFailed.value = true
+                _initialScanComplete.value = true
+                retryIndex.receive()
             }
-        } catch (error: Throwable) {
-            temp.delete()
-            throw error
         }
     }
+
+    private fun writeIndex(entries: List<OfflineTrack>) = indexStore.save(entries)
 
     private fun persistLocked() {
         try {

@@ -18,6 +18,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
@@ -124,7 +125,8 @@ class PlaybackService : MediaSessionService() {
                 enableAudioOutputPlaybackParameters: Boolean,
             ): AudioSink? {
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(false)
+                    // High-resolution PCM follows Media3's float path, bypassing PCM16 effects.
+                    .setEnableFloatOutput(true)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
                     .setAudioProcessors(arrayOf(enhancementProcessor))
                     .build()
@@ -137,6 +139,30 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        exoPlayer.addAnalyticsListener(object : AnalyticsListener {
+            // Media3 creates a separate config object for each release event. Android can
+            // finish releasing the previous track after its replacement was initialized.
+            private val tracks = mutableListOf<PlaybackCoordinator.AudioOutput>()
+
+            private fun AudioSink.AudioTrackConfig.output() =
+                PlaybackCoordinator.AudioOutput(encoding, sampleRate, channelConfig.countOneBits(), offload)
+
+            override fun onAudioTrackInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                audioTrackConfig: AudioSink.AudioTrackConfig,
+            ) {
+                tracks.add(audioTrackConfig.output())
+                container.playback.audioOutput.value = tracks.last()
+            }
+
+            override fun onAudioTrackReleased(
+                eventTime: AnalyticsListener.EventTime,
+                audioTrackConfig: AudioSink.AudioTrackConfig,
+            ) {
+                tracks.remove(audioTrackConfig.output())
+                container.playback.audioOutput.value = tracks.lastOrNull()
+            }
+        })
         val openApp = PendingIntent.getActivity(
             this,
             0,
@@ -283,6 +309,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         serviceScope.cancel()
+        (application as SonoraApp).container.playback.audioOutput.value = null
         mediaSession?.let { session ->
             player?.let {
                 try {

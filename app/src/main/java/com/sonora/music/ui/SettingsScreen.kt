@@ -217,18 +217,34 @@ fun SettingsScreen(
         subscriptionChecking = false
     }
 
+    fun signOut(includeNative: Boolean) {
+        confirmSignOut = false
+        (context.applicationContext as com.sonora.music.SonoraApp).container.authManager.signOut()
+        scope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                val cleared = runCatching { clearWebViewCookies() }
+                if (includeNative) nativeFairPlay.logout()
+                if (cleared.isFailure) {
+                    android.widget.Toast.makeText(context, strings.somethingWentWrong, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text(strings.signOutConfirmTitle) },
             text = {
-                Text(strings.signOutConfirmMessage)
+                Column {
+                    Text(strings.signOutConfirmMessage)
+                    if (nativeFairPlaySignedIn) {
+                        TextButton(onClick = { signOut(includeNative = true) }) { Text(strings.signOutAll) }
+                    }
+                }
             },
             confirmButton = {
-                Button(onClick = {
-                    confirmSignOut = false
-                    sessionStore.clear()
-                }) { Text(strings.signOut) }
+                Button(onClick = { signOut(includeNative = false) }) { Text(strings.signOut) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmSignOut = false }) { Text(strings.cancel) }
@@ -793,10 +809,7 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SoundEnhancementBlock(
                         settings = settings.soundEnhancement,
-                        onEnabledChange = prefs::setSoundEnhancementEnabled,
-                        onPresetChange = prefs::setSoundEnhancementPreset,
-                        onBassChange = prefs::setSoundBassBoost,
-                        onClarityChange = prefs::setSoundClarityBoost,
+                        onChange = prefs::setSound,
                     )
                     if (!nativeFairPlaySignedIn || !losslessPlayable || transcodesLossless) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1370,18 +1383,18 @@ private fun SettingsGroupCard(content: @Composable () -> Unit) {
 @Composable
 private fun SoundEnhancementBlock(
     settings: SoundEnhancementSettings,
-    onEnabledChange: (Boolean) -> Unit,
-    onPresetChange: (SoundEnhancementPreset) -> Unit,
-    onBassChange: (Int) -> Unit,
-    onClarityChange: (Int) -> Unit,
+    onChange: (SoundEnhancementSettings) -> Unit,
 ) {
     val strings = LocalStrings.current
+    val resetComparison = androidx.compose.runtime.rememberUpdatedState {
+        if (settings.compareDry) onChange(settings.copy(compareDry = false))
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SettingsSwitchRow(
             title = strings.soundEnhancementTitle,
             subtitle = strings.soundEnhancementSubtitle,
             checked = settings.enabled,
-            onCheckedChange = onEnabledChange,
+            onCheckedChange = { onChange(settings.copy(enabled = it, compareDry = false)) },
         )
         if (settings.enabled) {
             FlowRow(
@@ -1391,7 +1404,7 @@ private fun SoundEnhancementBlock(
                 SoundEnhancementPreset.entries.forEach { preset ->
                     FilterChip(
                         selected = settings.preset == preset,
-                        onClick = { onPresetChange(preset) },
+                        onClick = { onChange(settings.copy(preset = preset, compareDry = false)) },
                         label = { Text(strings.soundPresetLabel(preset)) },
                         leadingIcon = if (settings.preset == preset) {
                             { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
@@ -1411,16 +1424,34 @@ private fun SoundEnhancementBlock(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            SoundBoostSlider(strings.effectStrength, settings.strengthPercent, {
+                onChange(settings.copy(strengthPercent = it))
+            })
+            if (settings.preset == SoundEnhancementPreset.OLD_RECORDINGS) {
+                FilterChip(settings.rumbleCut, { onChange(settings.copy(rumbleCut = !settings.rumbleCut)) },
+                    label = { Text(strings.rumbleCut) })
+                FilterChip(settings.airLift, { onChange(settings.copy(airLift = !settings.airLift)) },
+                    label = { Text(strings.airLift) })
+                FilterChip(settings.hissReduction, { onChange(settings.copy(hissReduction = !settings.hissReduction)) },
+                    label = { Text(strings.hissReduction) })
+            }
             SoundBoostSlider(
                 label = strings.soundBassBoostLabel,
                 percent = settings.bassBoostPercent,
-                onPercentChange = onBassChange,
+                onPercentChange = { onChange(settings.copy(bassBoostPercent = it)) },
+                signed = true,
             )
             SoundBoostSlider(
                 label = strings.soundClarityBoostLabel,
                 percent = settings.clarityPercent,
-                onPercentChange = onClarityChange,
+                onPercentChange = { onChange(settings.copy(clarityPercent = it)) },
+                signed = true,
             )
+            FilterChip(settings.compareDry, { onChange(settings.copy(compareDry = !settings.compareDry)) },
+                label = { Text(strings.compareDry) })
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose { resetComparison.value() }
+            }
             Row(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1446,6 +1477,7 @@ private fun SoundBoostSlider(
     label: String,
     percent: Int,
     onPercentChange: (Int) -> Unit,
+    signed: Boolean = false,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
@@ -1463,8 +1495,8 @@ private fun SoundBoostSlider(
         Slider(
             value = percent.toFloat(),
             onValueChange = { onPercentChange(it.roundToInt()) },
-            valueRange = 0f..100f,
-            steps = 9,
+            valueRange = if (signed) -100f..100f else 0f..100f,
+            steps = if (signed) 19 else 9,
         )
     }
 }
