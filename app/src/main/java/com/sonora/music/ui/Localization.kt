@@ -2351,6 +2351,104 @@ class SonoraStrings(
         "ko" -> "즐겨찾기에서 제거됨: \"$title\""
         else -> "Removed from Favorite Songs: \"$title\""
     }
+
+    val settingsGroupFloatingBars: String
+        get() = when (languageCode) {
+            "ru" -> "Миниплеер и нижняя панель"
+            "fr" -> "Mini-lecteur et barre inférieure"
+            "ko" -> "미니 플레이어 및 하단 바"
+            else -> "Miniplayer & Bottom Bar"
+        }
+
+    val floatingBarColorSourceTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Цветовой стиль панелей"
+            "fr" -> "Style de couleur des barres"
+            "ko" -> "하단 바 색상 스타일"
+            else -> "Bar color style"
+        }
+
+    fun chromeBarTintModeLabel(mode: com.sonora.music.core.ChromeBarTintMode): String = when (mode) {
+        com.sonora.music.core.ChromeBarTintMode.DEFAULT -> when (languageCode) {
+            "ru" -> "Стандарт"
+            "fr" -> "Surface"
+            "ko" -> "기본"
+            else -> "Surface"
+        }
+        com.sonora.music.core.ChromeBarTintMode.THEME -> when (languageCode) {
+            "ru" -> "Тема"
+            "fr" -> "Thème"
+            "ko" -> "테마"
+            else -> "Theme"
+        }
+        com.sonora.music.core.ChromeBarTintMode.ARTWORK -> when (languageCode) {
+            "ru" -> "Обложка"
+            "fr" -> "Pochette"
+            "ko" -> "커버"
+            else -> "Artwork"
+        }
+    }
+
+    fun chromeBarTintModeHint(mode: com.sonora.music.core.ChromeBarTintMode): String = when (mode) {
+        com.sonora.music.core.ChromeBarTintMode.DEFAULT -> when (languageCode) {
+            "ru" -> "Нейтральная поверхность Material 3 без дополнительного оттенка."
+            "fr" -> "Surface Material 3 neutre sans teinte supplémentaire."
+            "ko" -> "추가 색상 없이 깔끔한 기본 Material 3 표면을 사용합니다."
+            else -> "Clean neutral Material 3 surface with no extra color tint."
+        }
+        com.sonora.music.core.ChromeBarTintMode.THEME -> when (languageCode) {
+            "ru" -> "Окрашивает миниплеер и нижнее меню в динамический цвет темы приложения."
+            "fr" -> "Teinte le mini-lecteur et la barre de navigation avec les couleurs dynamiques du thème."
+            "ko" -> "미니 플레이어와 하단 메뉴 바에 앱의 다이나믹 테마 색상을 적용합니다."
+            else -> "Tints both the miniplayer and bottom navigation pill with your app’s dynamic theme color."
+        }
+        com.sonora.music.core.ChromeBarTintMode.ARTWORK -> when (languageCode) {
+            "ru" -> "Окрашивает миниплеер (и при желании нижнюю панель) в оттенки обложки текущего трека."
+            "fr" -> "Teinte le mini-lecteur (et en option la barre inférieure) aux couleurs de la pochette en cours."
+            "ko" -> "재생 중인 곡의 앨범 커버 색상으로 미니 플레이어(및 선택 시 하단 바)를 물들입니다."
+            else -> "Tints the miniplayer (and optionally the bottom menu bar) with colors from the playing song’s artwork."
+        }
+    }
+
+    val bottomBarArtworkBgTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Применить и к нижней панели"
+            "fr" -> "Étendre à la barre de navigation"
+            "ko" -> "하단 메뉴 바에도 적용"
+            else -> "Extend to bottom menu bar"
+        }
+
+    val bottomBarArtworkBgSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Окрашивать и анимировать нижнее меню в тех же оттенках обложки, что и миниплеер"
+            "fr" -> "Appliquer les mêmes couleurs et animations de pochette à la barre de navigation"
+            "ko" -> "하단 탐색 메뉴에도 미니 플레이어와 동일한 앨범 커버 색상 및 애니메이션을 적용합니다"
+            else -> "Match the floating bottom navigation pill to the same artwork tones and animation"
+        }
+
+    val miniPlayerOutlineTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Контур миниплеера"
+            "fr" -> "Contour du mini-lecteur"
+            "ko" -> "미니 플레이어 테두리"
+            else -> "Miniplayer outline"
+        }
+
+    val miniPlayerOutlineSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Добавить тонкую настраиваемую обводку вокруг миниплеера"
+            "fr" -> "Ajouter une fine bordure réglable autour du mini-lecteur"
+            "ko" -> "미니 플레이어 주위에 은은하고 조절 가능한 테두리를 추가합니다"
+            else -> "Add a subtle configurable border around the floating miniplayer"
+        }
+
+    val miniPlayerOutlineIntensityLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Выраженность контура"
+            "fr" -> "Intensité du contour"
+            "ko" -> "테두리 강도"
+            else -> "Outline strength"
+        }
 }
 
 val EnglishStrings = SonoraStrings(

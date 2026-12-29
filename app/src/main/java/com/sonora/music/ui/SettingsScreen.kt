@@ -134,6 +134,7 @@ import com.sonora.music.core.AppIconOption
 import com.sonora.music.core.AppLanguage
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
+import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.DynamicColorStyle
 import com.sonora.music.core.ExpressiveSeedPalette
 import com.sonora.music.core.PlayerProgressBarStyle
@@ -924,8 +925,10 @@ fun SettingsScreen(
                             val appearanceSummary = buildList {
                                 add(strings.themeLabel(settings.themeMode))
                                 add(strings.dynamicColorStyleLabel(settings.dynamicColorStyle))
-                                if (settings.chromeDynamicColorEnabled) {
-                                    add("${settings.chromeDynamicColorPercent}%")
+                                when (settings.chromeBarTintMode) {
+                                    ChromeBarTintMode.THEME -> add("${strings.chromeBarTintModeLabel(ChromeBarTintMode.THEME)} ${settings.chromeDynamicColorPercent}%")
+                                    ChromeBarTintMode.ARTWORK -> add("${strings.chromeBarTintModeLabel(ChromeBarTintMode.ARTWORK)} ${settings.miniPlayerArtworkIntensityPercent}%")
+                                    ChromeBarTintMode.DEFAULT -> Unit
                                 }
                             }.joinToString(" · ")
                             SettingsCategoryCard(
@@ -1005,11 +1008,16 @@ fun SettingsScreen(
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(28.dp),
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
                                         Text(
-                                            text = if (currentSession == null) "Apple Music" else strings.signedIn,
+                                            text = "Apple Music",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
                                             text = if (currentSession == null) {
@@ -1021,10 +1029,21 @@ fun SettingsScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    if (currentSession == null) {
-                                        Button(onClick = onSignIn) { Text(strings.signIn) }
-                                    } else {
-                                        OutlinedButton(onClick = { confirmSignOut = true }) { Text(strings.signOut) }
+                                    if (currentSession != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                        ) {
+                                            Text(
+                                                text = strings.signedIn,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            )
+                                        }
                                     }
                                 }
                                 if (currentSession != null) {
@@ -1045,6 +1064,21 @@ fun SettingsScreen(
                                             .format(java.util.Date(currentSession.savedAt)),
                                     )
                                 }
+                                if (currentSession == null) {
+                                    Button(
+                                        onClick = onSignIn,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(strings.signIn, maxLines = 1, softWrap = false)
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { confirmSignOut = true },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(strings.signOut, maxLines = 1, softWrap = false)
+                                    }
+                                }
                             }
                         }
                         item {
@@ -1060,40 +1094,54 @@ fun SettingsScreen(
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(28.dp),
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
                                         Text(
                                             text = "Native FairPlay lossless",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
+                                        val nativeDetail = when {
+                                            !nativeState.available -> "Helper unavailable for this device ABI"
+                                            nativeState.signedIn -> listOfNotNull(
+                                                nativeState.accountName?.takeIf { it.isNotBlank() },
+                                                nativeState.region?.takeIf { it.isNotBlank() }?.uppercase(),
+                                            ).joinToString(" · ").ifBlank { strings.signedIn }
+                                            nativeState.loading -> "Checking native session…"
+                                            else -> "Not signed in"
+                                        }
                                         Text(
-                                            text = when {
-                                                !nativeState.available -> "Helper unavailable for this device ABI"
-                                                nativeState.signedIn -> buildString {
-                                                    append("Signed in")
-                                                    nativeState.accountName?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
-                                                    nativeState.region?.takeIf { it.isNotBlank() }?.let { append(" · ${it.uppercase()}") }
-                                                }
-                                                nativeState.loading -> "Checking native session…"
-                                                else -> "Not signed in"
-                                            },
+                                            text = nativeDetail,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                     when {
                                         !nativeState.available -> Unit
                                         nativeState.loading && !nativeState.signedIn -> {
-                                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                         }
                                         nativeState.signedIn -> {
-                                            OutlinedButton(onClick = { confirmNativeSignOut = true }) { Text("Sign out") }
-                                        }
-                                        else -> {
-                                            Button(onClick = {
-                                                nativeError = null
-                                                showNativeLogin = true
-                                            }) { Text("Sign in") }
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                            ) {
+                                                Text(
+                                                    text = strings.signedIn,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1102,6 +1150,29 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                when {
+                                    !nativeState.available -> Unit
+                                    nativeState.loading && !nativeState.signedIn -> Unit
+                                    nativeState.signedIn -> {
+                                        OutlinedButton(
+                                            onClick = { confirmNativeSignOut = true },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(strings.signOut, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    else -> {
+                                        Button(
+                                            onClick = {
+                                                nativeError = null
+                                                showNativeLogin = true
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(strings.signIn, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
                             }
                         }
                         item { SettingsSectionLabel(strings.sectionCatalog) }
@@ -1254,13 +1325,15 @@ fun SettingsScreen(
                         item { SettingsSectionLabel(strings.appearancePreviewTitle) }
                         item {
                             AppearanceLivePreviewStrip(
-                                chromeDynamicEnabled = settings.chromeDynamicColorEnabled,
+                                chromeBarTintMode = settings.chromeBarTintMode,
                                 chromeDynamicPercent = settings.chromeDynamicColorPercent,
                                 progressBarStyle = settings.nowPlayingProgressBarStyle,
                                 artworkBackground = settings.nowPlayingArtworkBackground,
-                                miniPlayerArtworkBackground = settings.miniPlayerArtworkBackground,
                                 miniPlayerArtworkIntensityPercent = settings.miniPlayerArtworkIntensityPercent,
                                 miniPlayerAnimateBackground = settings.miniPlayerAnimateBackground,
+                                bottomBarArtworkBackground = settings.bottomBarArtworkBackground,
+                                miniPlayerOutlineEnabled = settings.miniPlayerOutlineEnabled,
+                                miniPlayerOutlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
                             )
                         }
                         item { SettingsSectionLabel(strings.settingsGroupDynamicColors) }
@@ -1387,26 +1460,96 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
 
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                                SettingsSwitchRow(
-                                    title = strings.chromeDynamicColorTitle,
-                                    subtitle = strings.chromeDynamicColorSubtitle,
-                                    checked = settings.chromeDynamicColorEnabled,
-                                    onCheckedChange = { prefs.setChromeDynamicColorEnabled(it) },
+                        item { SettingsSectionLabel(strings.settingsGroupFloatingBars) }
+                        item {
+                            SettingsGroupCard {
+                                FloatingBarsLivePreview(
+                                    tintMode = settings.chromeBarTintMode,
+                                    themeTintPercent = settings.chromeDynamicColorPercent,
+                                    artworkIntensityPercent = settings.miniPlayerArtworkIntensityPercent,
+                                    animateArtwork = settings.miniPlayerAnimateBackground,
+                                    extendArtworkToBottomBar = settings.bottomBarArtworkBackground,
+                                    outlineEnabled = settings.miniPlayerOutlineEnabled,
+                                    outlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
                                 )
-                                if (settings.chromeDynamicColorEnabled) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = strings.floatingBarColorSourceTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                        val modes = ChromeBarTintMode.entries
+                                        modes.forEachIndexed { index, mode ->
+                                            SegmentedButton(
+                                                selected = settings.chromeBarTintMode == mode,
+                                                onClick = { prefs.setChromeBarTintMode(mode) },
+                                                shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                                            ) {
+                                                Text(
+                                                    strings.chromeBarTintModeLabel(mode),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = strings.chromeBarTintModeHint(settings.chromeBarTintMode),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                when (settings.chromeBarTintMode) {
+                                    ChromeBarTintMode.DEFAULT -> Unit
+                                    ChromeBarTintMode.THEME -> {
+                                        SoundBoostSlider(
+                                            label = strings.chromeDynamicColorPercentLabel,
+                                            percent = settings.chromeDynamicColorPercent,
+                                            onPercentChange = { prefs.setChromeDynamicColorPercent(it) },
+                                            signed = false,
+                                            steps = 19,
+                                        )
+                                    }
+                                    ChromeBarTintMode.ARTWORK -> {
+                                        SoundBoostSlider(
+                                            label = strings.miniPlayerArtworkIntensityLabel,
+                                            percent = settings.miniPlayerArtworkIntensityPercent,
+                                            onPercentChange = { prefs.setMiniPlayerArtworkIntensityPercent(it) },
+                                            signed = false,
+                                            steps = 19,
+                                        )
+                                        SettingsSwitchRow(
+                                            title = strings.miniPlayerAnimateBgTitle,
+                                            subtitle = strings.miniPlayerAnimateBgSubtitle,
+                                            checked = settings.miniPlayerAnimateBackground,
+                                            onCheckedChange = { prefs.setMiniPlayerAnimateBackground(it) },
+                                        )
+                                        SettingsSwitchRow(
+                                            title = strings.bottomBarArtworkBgTitle,
+                                            subtitle = strings.bottomBarArtworkBgSubtitle,
+                                            checked = settings.bottomBarArtworkBackground,
+                                            onCheckedChange = { prefs.setBottomBarArtworkBackground(it) },
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                SettingsSwitchRow(
+                                    title = strings.miniPlayerOutlineTitle,
+                                    subtitle = strings.miniPlayerOutlineSubtitle,
+                                    checked = settings.miniPlayerOutlineEnabled,
+                                    onCheckedChange = { prefs.setMiniPlayerOutlineEnabled(it) },
+                                )
+                                if (settings.miniPlayerOutlineEnabled) {
                                     SoundBoostSlider(
-                                        label = strings.chromeDynamicColorPercentLabel,
-                                        percent = settings.chromeDynamicColorPercent,
-                                        onPercentChange = { prefs.setChromeDynamicColorPercent(it) },
+                                        label = strings.miniPlayerOutlineIntensityLabel,
+                                        percent = settings.miniPlayerOutlineIntensityPercent,
+                                        onPercentChange = { prefs.setMiniPlayerOutlineIntensityPercent(it) },
                                         signed = false,
                                         steps = 19,
-                                    )
-                                    ChromeTintLivePreview(
-                                        enabled = settings.chromeDynamicColorEnabled,
-                                        percent = settings.chromeDynamicColorPercent,
                                     )
                                 }
                             }
@@ -1428,34 +1571,6 @@ fun SettingsScreen(
                                     enabled = settings.nowPlayingArtworkBackground,
                                     onCheckedChange = { prefs.setNowPlayingAnimateBackground(it) },
                                 )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                SettingsSwitchRow(
-                                    title = strings.miniPlayerArtworkBgTitle,
-                                    subtitle = strings.miniPlayerArtworkBgSubtitle,
-                                    checked = settings.miniPlayerArtworkBackground,
-                                    onCheckedChange = { prefs.setMiniPlayerArtworkBackground(it) },
-                                )
-                                if (settings.miniPlayerArtworkBackground) {
-                                    SoundBoostSlider(
-                                        label = strings.miniPlayerArtworkIntensityLabel,
-                                        percent = settings.miniPlayerArtworkIntensityPercent,
-                                        onPercentChange = { prefs.setMiniPlayerArtworkIntensityPercent(it) },
-                                        signed = false,
-                                        steps = 19,
-                                    )
-                                    SettingsSwitchRow(
-                                        title = strings.miniPlayerAnimateBgTitle,
-                                        subtitle = strings.miniPlayerAnimateBgSubtitle,
-                                        checked = settings.miniPlayerAnimateBackground,
-                                        onCheckedChange = { prefs.setMiniPlayerAnimateBackground(it) },
-                                    )
-                                    MiniPlayerArtworkPreview(
-                                        chromeDynamicEnabled = settings.chromeDynamicColorEnabled,
-                                        chromeDynamicPercent = settings.chromeDynamicColorPercent,
-                                        intensityPercent = settings.miniPlayerArtworkIntensityPercent,
-                                        animate = settings.miniPlayerAnimateBackground,
-                                    )
-                                }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(
@@ -2161,13 +2276,15 @@ private fun SettingsCategoryCard(
 
 @Composable
 private fun AppearanceLivePreviewStrip(
-    chromeDynamicEnabled: Boolean,
+    chromeBarTintMode: ChromeBarTintMode,
     chromeDynamicPercent: Int,
     progressBarStyle: PlayerProgressBarStyle,
     artworkBackground: Boolean,
-    miniPlayerArtworkBackground: Boolean = false,
     miniPlayerArtworkIntensityPercent: Int = 75,
     miniPlayerAnimateBackground: Boolean = true,
+    bottomBarArtworkBackground: Boolean = false,
+    miniPlayerOutlineEnabled: Boolean = false,
+    miniPlayerOutlineIntensityPercent: Int = 40,
 ) {
     val strings = LocalStrings.current
     val scheme = MaterialTheme.colorScheme
@@ -2186,10 +2303,46 @@ private fun AppearanceLivePreviewStrip(
     val onSurfaceVariant by animateColorAsState(scheme.onSurfaceVariant, animSpec, label = "prevOnSurfaceVar")
     val outlineVariant by animateColorAsState(scheme.outlineVariant, animSpec, label = "prevOutlineVar")
 
-    val rawBarColors = chromeBarColors(scheme, chromeDynamicEnabled, chromeDynamicPercent)
+    val rawBarColors = chromeBarColors(
+        scheme = scheme,
+        enabled = chromeBarTintMode == ChromeBarTintMode.THEME,
+        percent = chromeDynamicPercent,
+    )
     val barBg by animateColorAsState(rawBarColors.container, animSpec, label = "prevBarBg")
     val barFg by animateColorAsState(rawBarColors.content, animSpec, label = "prevBarFg")
     val barSub by animateColorAsState(rawBarColors.secondaryContent, animSpec, label = "prevBarSub")
+    val previewArtPalette = remember {
+        ArtworkColorPalette(
+            base = Color(0xFF1A1026),
+            primary = Color(0xFF7A2E62),
+            secondary = Color(0xFF1F4C73),
+            accent = Color(0xFFA8425E),
+        )
+    }
+    val miniArtworkActive = chromeBarTintMode == ChromeBarTintMode.ARTWORK && miniPlayerArtworkIntensityPercent > 0
+    val bottomBarArtworkActive = miniArtworkActive && bottomBarArtworkBackground
+    val miniEffective = remember(rawBarColors, previewArtPalette, miniArtworkActive, miniPlayerArtworkIntensityPercent) {
+        miniPlayerArtworkColors(rawBarColors, previewArtPalette, miniArtworkActive, miniPlayerArtworkIntensityPercent)
+    }
+    val miniOutline = remember(miniPlayerOutlineEnabled, miniPlayerOutlineIntensityPercent, chromeBarTintMode, scheme, previewArtPalette, miniArtworkActive) {
+        miniPlayerOutlineBorder(
+            enabled = miniPlayerOutlineEnabled,
+            intensityPercent = miniPlayerOutlineIntensityPercent,
+            tintMode = chromeBarTintMode,
+            scheme = scheme,
+            palette = previewArtPalette,
+            artworkActive = miniArtworkActive,
+        )
+    }
+    val (navActiveBg, _) = remember(scheme, rawBarColors.container, previewArtPalette, bottomBarArtworkActive, miniPlayerArtworkIntensityPercent) {
+        bottomBarActivePillColors(
+            scheme = scheme,
+            baseContainer = rawBarColors.container,
+            palette = previewArtPalette,
+            artworkActive = bottomBarArtworkActive,
+            intensityPercent = miniPlayerArtworkIntensityPercent,
+        )
+    }
 
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2276,29 +2429,22 @@ private fun AppearanceLivePreviewStrip(
                     }
                     // Tinted miniplayer + floating nav pill
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val previewArtPalette = remember {
-                            ArtworkColorPalette(
-                                base = Color(0xFF1A1026),
-                                primary = Color(0xFF7A2E62),
-                                secondary = Color(0xFF1F4C73),
-                                accent = Color(0xFFA8425E),
-                            )
-                        }
-                        val miniEffective = remember(rawBarColors, previewArtPalette, miniPlayerArtworkBackground, miniPlayerArtworkIntensityPercent) {
-                            miniPlayerArtworkColors(
-                                base = rawBarColors,
-                                palette = previewArtPalette,
-                                enabled = miniPlayerArtworkBackground,
-                                intensityPercent = miniPlayerArtworkIntensityPercent,
-                            )
-                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
+                                .then(
+                                    if (miniOutline != null) {
+                                        Modifier.border(
+                                            width = (miniOutline.first * 0.75f).dp,
+                                            color = miniOutline.second,
+                                            shape = RoundedCornerShape(10.dp),
+                                        )
+                                    } else Modifier,
+                                )
                                 .background(barBg),
                         ) {
-                            if (miniPlayerArtworkBackground && miniPlayerArtworkIntensityPercent > 0) {
+                            if (miniArtworkActive) {
                                 MiniPlayerArtworkBackground(
                                     palette = previewArtPalette,
                                     baseContainer = barBg,
@@ -2319,7 +2465,7 @@ private fun AppearanceLivePreviewStrip(
                                         .size(14.dp)
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(
-                                            if (miniPlayerArtworkBackground) {
+                                            if (miniArtworkActive) {
                                                 Brush.linearGradient(listOf(previewArtPalette.accent, previewArtPalette.secondary))
                                             } else {
                                                 Brush.linearGradient(listOf(primary.copy(alpha = 0.35f), primary.copy(alpha = 0.35f)))
@@ -2331,29 +2477,44 @@ private fun AppearanceLivePreviewStrip(
                                         .weight(1f)
                                         .height(4.dp)
                                         .clip(CircleShape)
-                                        .background((if (miniPlayerArtworkBackground) miniEffective.content else barFg).copy(alpha = 0.85f)),
+                                        .background((if (miniArtworkActive) miniEffective.content else barFg).copy(alpha = 0.85f)),
                                 )
                                 Icon(
                                     Icons.Rounded.PlayArrow,
                                     null,
-                                    tint = if (miniPlayerArtworkBackground) miniEffective.content else barFg,
+                                    tint = if (miniArtworkActive) miniEffective.content else barFg,
                                     modifier = Modifier.size(11.dp),
                                 )
                             }
                         }
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(CircleShape)
-                                .background(barBg)
-                                .padding(horizontal = 5.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .background(barBg),
                         ) {
-                            Box(Modifier.width(28.dp).height(11.dp).clip(CircleShape).background(primary))
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
+                            if (bottomBarArtworkActive) {
+                                MiniPlayerArtworkBackground(
+                                    palette = previewArtPalette,
+                                    baseContainer = barBg,
+                                    intensity = miniPlayerArtworkIntensityPercent / 100f,
+                                    animate = miniPlayerAnimateBackground,
+                                    modifier = Modifier.matchParentSize(),
+                                )
+                            }
+                            val navSub = if (bottomBarArtworkActive) miniEffective.secondaryContent else barSub
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 5.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Box(Modifier.width(28.dp).height(11.dp).clip(CircleShape).background(navActiveBg))
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(navSub.copy(alpha = 0.65f)))
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(navSub.copy(alpha = 0.65f)))
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(navSub.copy(alpha = 0.65f)))
+                            }
                         }
                     }
                 }
@@ -2436,19 +2597,34 @@ private fun AppearanceLivePreviewStrip(
                             }
                         }
                     }
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(CircleShape)
-                            .background(barBg)
-                            .padding(horizontal = 5.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .background(barBg),
                     ) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
-                        Box(Modifier.width(28.dp).height(11.dp).clip(CircleShape).background(primary))
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(barSub.copy(alpha = 0.65f)))
+                        if (bottomBarArtworkActive) {
+                            MiniPlayerArtworkBackground(
+                                palette = previewArtPalette,
+                                baseContainer = barBg,
+                                intensity = miniPlayerArtworkIntensityPercent / 100f,
+                                animate = miniPlayerAnimateBackground,
+                                modifier = Modifier.matchParentSize(),
+                            )
+                        }
+                        val navSub = if (bottomBarArtworkActive) miniEffective.secondaryContent else barSub
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 5.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(navSub.copy(alpha = 0.65f)))
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(navSub.copy(alpha = 0.65f)))
+                            Box(Modifier.width(28.dp).height(11.dp).clip(CircleShape).background(navActiveBg))
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(navSub.copy(alpha = 0.65f)))
+                        }
                     }
                 }
             }
@@ -2556,13 +2732,22 @@ private fun PreviewPhoneFrame(
 }
 
 @Composable
-private fun MiniPlayerArtworkPreview(
-    chromeDynamicEnabled: Boolean,
-    chromeDynamicPercent: Int,
-    intensityPercent: Int,
-    animate: Boolean,
+private fun FloatingBarsLivePreview(
+    tintMode: ChromeBarTintMode,
+    themeTintPercent: Int,
+    artworkIntensityPercent: Int,
+    animateArtwork: Boolean,
+    extendArtworkToBottomBar: Boolean,
+    outlineEnabled: Boolean,
+    outlineIntensityPercent: Int,
 ) {
-    val baseChrome = chromeBarColors(MaterialTheme.colorScheme, chromeDynamicEnabled, chromeDynamicPercent)
+    val strings = LocalStrings.current
+    val scheme = MaterialTheme.colorScheme
+    val baseChrome = chromeBarColors(
+        scheme = scheme,
+        enabled = tintMode == ChromeBarTintMode.THEME,
+        percent = themeTintPercent,
+    )
     val samplePalette = remember {
         ArtworkColorPalette(
             base = Color(0xFF1A1026),
@@ -2571,162 +2756,175 @@ private fun MiniPlayerArtworkPreview(
             accent = Color(0xFFA8425E),
         )
     }
-    val effective = remember(baseChrome, samplePalette, intensityPercent) {
-        miniPlayerArtworkColors(baseChrome, samplePalette, enabled = true, intensityPercent = intensityPercent)
+    val miniArtworkActive = tintMode == ChromeBarTintMode.ARTWORK && artworkIntensityPercent > 0
+    val bottomArtworkActive = miniArtworkActive && extendArtworkToBottomBar
+    val miniColors = remember(baseChrome, samplePalette, miniArtworkActive, artworkIntensityPercent) {
+        miniPlayerArtworkColors(baseChrome, samplePalette, miniArtworkActive, artworkIntensityPercent)
     }
-    val contentColor by animateColorAsState(effective.content, tween(240), label = "miniPrevFg")
-    val secondaryColor by animateColorAsState(effective.secondaryContent, tween(240), label = "miniPrevSub")
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-        shape = RoundedCornerShape(22.dp),
-        color = Color.Transparent,
-        contentColor = contentColor,
-        border = effective.border?.let { BorderStroke(1.dp, it) },
-    ) {
-        Box {
-            MiniPlayerArtworkBackground(
-                palette = samplePalette,
-                baseContainer = baseChrome.container,
-                intensity = intensityPercent.coerceIn(0, 100) / 100f,
-                animate = animate,
-                modifier = Modifier.matchParentSize(),
-            )
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(Brush.linearGradient(listOf(samplePalette.accent, samplePalette.secondary))),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Sonora",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = contentColor,
-                        )
-                        Text(
-                            text = "Artwork tint · $intensityPercent%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = secondaryColor,
-                        )
-                    }
-                    Icon(
-                        Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                LinearProgressIndicator(
-                    progress = { 0.42f },
-                    modifier = Modifier.fillMaxWidth().height(2.dp),
-                    color = contentColor.copy(alpha = 0.85f),
-                    trackColor = Color.Transparent,
-                )
-            }
-        }
+    val bottomColors = remember(baseChrome, samplePalette, bottomArtworkActive, artworkIntensityPercent) {
+        miniPlayerArtworkColors(baseChrome, samplePalette, bottomArtworkActive, artworkIntensityPercent)
     }
-}
+    val miniOutline = remember(outlineEnabled, outlineIntensityPercent, tintMode, scheme, samplePalette, miniArtworkActive) {
+        miniPlayerOutlineBorder(
+            enabled = outlineEnabled,
+            intensityPercent = outlineIntensityPercent,
+            tintMode = tintMode,
+            scheme = scheme,
+            palette = samplePalette,
+            artworkActive = miniArtworkActive,
+        )
+    }
+    val (pillBgRaw, pillFgRaw) = remember(scheme, baseChrome.container, samplePalette, bottomArtworkActive, artworkIntensityPercent) {
+        bottomBarActivePillColors(
+            scheme = scheme,
+            baseContainer = baseChrome.container,
+            palette = samplePalette,
+            artworkActive = bottomArtworkActive,
+            intensityPercent = artworkIntensityPercent,
+        )
+    }
+    val animSpec = tween<Color>(240)
+    val miniBg by animateColorAsState(miniColors.container, animSpec, label = "fltMiniBg")
+    val miniFg by animateColorAsState(miniColors.content, animSpec, label = "fltMiniFg")
+    val miniSub by animateColorAsState(miniColors.secondaryContent, animSpec, label = "fltMiniSub")
+    val bottomBg by animateColorAsState(bottomColors.container, animSpec, label = "fltBotBg")
+    val bottomSub by animateColorAsState(bottomColors.secondaryContent, animSpec, label = "fltBotSub")
+    val pillBg by animateColorAsState(pillBgRaw, animSpec, label = "fltPillBg")
+    val pillFg by animateColorAsState(pillFgRaw, animSpec, label = "fltPillFg")
 
-@Composable
-private fun ChromeTintLivePreview(
-    enabled: Boolean,
-    percent: Int,
-) {
-    val colors = chromeBarColors(MaterialTheme.colorScheme, enabled, percent)
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    val subtitleLabel = when (tintMode) {
+        ChromeBarTintMode.DEFAULT -> strings.chromeBarTintModeLabel(ChromeBarTintMode.DEFAULT)
+        ChromeBarTintMode.THEME -> "${strings.chromeBarTintModeLabel(ChromeBarTintMode.THEME)} · $themeTintPercent%"
+        ChromeBarTintMode.ARTWORK -> "${strings.chromeBarTintModeLabel(ChromeBarTintMode.ARTWORK)} · $artworkIntensityPercent%"
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = scheme.background,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            color = colors.container,
-            contentColor = colors.content,
-            border = colors.border?.let { BorderStroke(1.dp, it) },
-            tonalElevation = 2.dp,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            // Live Miniplayer Preview
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = if (miniArtworkActive) Color.Transparent else miniBg,
+                contentColor = miniFg,
+                border = miniOutline?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) },
+                tonalElevation = if (miniArtworkActive) 0.dp else 3.dp,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = colors.content,
-                            modifier = Modifier.size(16.dp),
+                Box {
+                    if (miniArtworkActive) {
+                        MiniPlayerArtworkBackground(
+                            palette = samplePalette,
+                            baseContainer = baseChrome.container,
+                            intensity = artworkIntensityPercent.coerceIn(0, 100) / 100f,
+                            animate = animateArtwork,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                    }
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Brush.linearGradient(listOf(samplePalette.accent, samplePalette.secondary))),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Sonora",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = miniFg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = subtitleLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = miniSub,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = miniFg,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { 0.45f },
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
+                            color = if (miniArtworkActive) miniFg.copy(alpha = 0.88f) else scheme.primary,
+                            trackColor = Color.Transparent,
                         )
                     }
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Sonora",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.content,
-                    )
-                    Text(
-                        text = "AAC 256k · $percent%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.secondaryContent,
-                    )
-                }
-                Icon(
-                    Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = colors.content,
-                    modifier = Modifier.size(20.dp),
-                )
             }
-        }
-        Surface(
-            shape = CircleShape,
-            color = colors.container,
-            contentColor = colors.secondaryContent,
-            border = colors.border?.let { BorderStroke(1.dp, it) },
-            tonalElevation = 2.dp,
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+
+            // Live Floating Bottom Navigation Pill Preview
+            Surface(
+                shape = CircleShape,
+                color = if (bottomArtworkActive) Color.Transparent else bottomBg,
+                contentColor = bottomSub,
+                border = bottomColors.border?.let { BorderStroke(1.dp, it) },
+                tonalElevation = if (bottomArtworkActive) 0.dp else 3.dp,
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Text(
-                        text = "Home",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
+                Box(contentAlignment = Alignment.Center) {
+                    if (bottomArtworkActive) {
+                        MiniPlayerArtworkBackground(
+                            palette = samplePalette,
+                            baseContainer = baseChrome.container,
+                            intensity = artworkIntensityPercent.coerceIn(0, 100) / 100f,
+                            animate = animateArtwork,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = pillBg,
+                            contentColor = pillFg,
+                        ) {
+                            Text(
+                                text = strings.tabHome,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = pillFg,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            )
+                        }
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                    }
                 }
-                Box(Modifier.size(8.dp).clip(CircleShape).background(colors.secondaryContent.copy(alpha = 0.65f)))
-                Box(Modifier.size(8.dp).clip(CircleShape).background(colors.secondaryContent.copy(alpha = 0.65f)))
-                Box(Modifier.size(8.dp).clip(CircleShape).background(colors.secondaryContent.copy(alpha = 0.65f)))
             }
         }
     }

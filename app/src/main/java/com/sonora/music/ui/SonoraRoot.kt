@@ -110,6 +110,7 @@ import coil3.request.ImageRequest
 import com.sonora.music.SonoraApp
 import com.sonora.music.core.Album
 import com.sonora.music.core.Artist
+import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.artworkAt
 import com.sonora.music.core.formatBytes
@@ -143,34 +144,67 @@ private fun SonoraPillNav(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    artworkUrl: String? = null,
+    artworkBackground: Boolean = false,
+    artworkIntensityPercent: Int = 75,
+    animateArtworkBackground: Boolean = true,
 ) {
-    val chromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
-        container = MaterialTheme.colorScheme.surfaceContainerHigh,
-        content = MaterialTheme.colorScheme.onSurface,
-        secondaryContent = MaterialTheme.colorScheme.onSurfaceVariant,
+    val scheme = MaterialTheme.colorScheme
+    val baseChromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
+        container = scheme.surfaceContainerHigh,
+        content = scheme.onSurface,
+        secondaryContent = scheme.onSurfaceVariant,
         border = null,
     )
+    val useArtworkTint = artworkBackground && !artworkUrl.isNullOrBlank() && artworkIntensityPercent > 0
+    val palette = if (useArtworkTint) rememberArtworkPalette(artworkUrl) else ArtworkColorPalette.Default
+    val effectiveColors = remember(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent) {
+        miniPlayerArtworkColors(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent)
+    }
+    val (selectedBg, selectedFg) = remember(scheme, baseChromeColors.container, palette, useArtworkTint, artworkIntensityPercent) {
+        bottomBarActivePillColors(
+            scheme = scheme,
+            baseContainer = baseChromeColors.container,
+            palette = palette,
+            artworkActive = useArtworkTint,
+            intensityPercent = artworkIntensityPercent,
+        )
+    }
+    val unselectedColor by animateColorAsState(effectiveColors.secondaryContent, tween(280), label = "pillUnselectedFg")
     Surface(
         modifier = modifier.height(64.dp),
         shape = CircleShape,
-        color = chromeColors.container,
-        contentColor = chromeColors.secondaryContent,
-        border = chromeColors.border?.let { BorderStroke(1.dp, it) },
+        color = if (useArtworkTint) Color.Transparent else effectiveColors.container,
+        contentColor = unselectedColor,
+        border = effectiveColors.border?.let { BorderStroke(1.dp, it) },
         shadowElevation = 8.dp,
-        tonalElevation = 3.dp,
+        tonalElevation = if (useArtworkTint) 0.dp else 3.dp,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            tabs.forEachIndexed { index, spec ->
-                PillNavButton(
-                    spec = spec,
-                    selected = index == selectedIndex,
-                    unselectedContentColor = chromeColors.secondaryContent,
-                    onClick = { onSelect(index) },
+        Box(contentAlignment = Alignment.Center) {
+            if (useArtworkTint) {
+                MiniPlayerArtworkBackground(
+                    palette = palette,
+                    baseContainer = baseChromeColors.container,
+                    intensity = artworkIntensityPercent.coerceIn(0, 100) / 100f,
+                    animate = animateArtworkBackground,
+                    modifier = Modifier.matchParentSize(),
                 )
+            }
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                tabs.forEachIndexed { index, spec ->
+                    PillNavButton(
+                        spec = spec,
+                        selected = index == selectedIndex,
+                        selectedBgColor = selectedBg,
+                        selectedFgColor = selectedFg,
+                        unselectedContentColor = unselectedColor,
+                        onClick = { onSelect(index) },
+                    )
+                }
             }
         }
     }
@@ -181,18 +215,20 @@ private fun SonoraPillNav(
 private fun PillNavButton(
     spec: TabSpec,
     selected: Boolean,
+    selectedBgColor: Color = MaterialTheme.colorScheme.primary,
+    selectedFgColor: Color = MaterialTheme.colorScheme.onPrimary,
     unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: () -> Unit,
 ) {
     val spatial = MaterialTheme.motionScheme.fastSpatialSpec<IntSize>()
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
     val bg by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        if (selected) selectedBgColor else Color.Transparent,
         animationSpec = effects,
         label = "pillNavBg",
     )
     val fg by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.onPrimary else unselectedContentColor,
+        if (selected) selectedFgColor else unselectedContentColor,
         animationSpec = effects,
         label = "pillNavFg",
     )
@@ -658,9 +694,12 @@ fun SonoraRoot() {
                 playback = container.playback,
                 tabs = tabs,
                 selectedTab = safeTab,
-                miniPlayerArtworkBackground = settings.miniPlayerArtworkBackground,
+                chromeBarTintMode = settings.chromeBarTintMode,
                 miniPlayerArtworkIntensityPercent = settings.miniPlayerArtworkIntensityPercent,
                 miniPlayerAnimateBackground = settings.miniPlayerAnimateBackground,
+                bottomBarArtworkBackground = settings.bottomBarArtworkBackground,
+                miniPlayerOutlineEnabled = settings.miniPlayerOutlineEnabled,
+                miniPlayerOutlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
                 onOpenNowPlaying = openNowPlaying,
                 onSelectTab = { selected ->
                     focusManager.clearFocus()
@@ -860,9 +899,12 @@ private fun FloatingBottomChrome(
     playback: PlaybackCoordinator,
     tabs: List<TabSpec>,
     selectedTab: Int,
-    miniPlayerArtworkBackground: Boolean,
+    chromeBarTintMode: ChromeBarTintMode,
     miniPlayerArtworkIntensityPercent: Int,
     miniPlayerAnimateBackground: Boolean,
+    bottomBarArtworkBackground: Boolean,
+    miniPlayerOutlineEnabled: Boolean,
+    miniPlayerOutlineIntensityPercent: Int,
     onOpenNowPlaying: () -> Unit,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -876,6 +918,7 @@ private fun FloatingBottomChrome(
             fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
     ) {
         val playbackState by playback.state.collectAsStateWithLifecycle()
+        val isArtworkMode = chromeBarTintMode == ChromeBarTintMode.ARTWORK
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -889,14 +932,21 @@ private fun FloatingBottomChrome(
                 onOpen = onOpenNowPlaying,
                 onTogglePlay = { playback.togglePlayPause() },
                 onNext = { playback.next() },
-                artworkBackground = miniPlayerArtworkBackground,
+                tintMode = chromeBarTintMode,
+                artworkBackground = isArtworkMode,
                 artworkIntensityPercent = miniPlayerArtworkIntensityPercent,
                 animateArtworkBackground = miniPlayerAnimateBackground,
+                outlineEnabled = miniPlayerOutlineEnabled,
+                outlineIntensityPercent = miniPlayerOutlineIntensityPercent,
             )
             SonoraPillNav(
                 tabs = tabs,
                 selectedIndex = selectedTab,
                 onSelect = onSelectTab,
+                artworkUrl = playbackState.nowPlaying?.track?.artworkUrl,
+                artworkBackground = isArtworkMode && bottomBarArtworkBackground,
+                artworkIntensityPercent = miniPlayerArtworkIntensityPercent,
+                animateArtworkBackground = miniPlayerAnimateBackground,
             )
         }
     }

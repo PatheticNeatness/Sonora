@@ -12,6 +12,8 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 enum class DynamicColorStyle { EXPRESSIVE, TONAL, VIBRANT, MONOCHROME }
 
+enum class ChromeBarTintMode { DEFAULT, THEME, ARTWORK }
+
 enum class ExpressiveSeedPalette(val seedArgb: Long) {
     SONORA(0xFFFF7A45),
     CORAL(0xFFE9566D),
@@ -50,6 +52,7 @@ data class AppSettings(
     val dynamicColor: Boolean = true,
     val dynamicColorStyle: DynamicColorStyle = DynamicColorStyle.EXPRESSIVE,
     val expressiveSeedPalette: ExpressiveSeedPalette = ExpressiveSeedPalette.SONORA,
+    val chromeBarTintMode: ChromeBarTintMode = ChromeBarTintMode.DEFAULT,
     val chromeDynamicColorEnabled: Boolean = false,
     val chromeDynamicColorPercent: Int = 50,
     val preferredStorefront: String = "",
@@ -61,6 +64,9 @@ data class AppSettings(
     val miniPlayerArtworkBackground: Boolean = false,
     val miniPlayerArtworkIntensityPercent: Int = 75,
     val miniPlayerAnimateBackground: Boolean = true,
+    val bottomBarArtworkBackground: Boolean = false,
+    val miniPlayerOutlineEnabled: Boolean = false,
+    val miniPlayerOutlineIntensityPercent: Int = 40,
     val nowPlayingProgressBarStyle: PlayerProgressBarStyle = PlayerProgressBarStyle.SLIDER,
     val appIcon: AppIconOption = AppIconOption.DEFAULT,
     val checkUpdatesOnStartup: Boolean = true,
@@ -82,6 +88,7 @@ data class AppPrefsBackup(
     val dynamicColor: Boolean = true,
     val dynamicColorStyle: String = DynamicColorStyle.EXPRESSIVE.name,
     val expressiveSeedPalette: String = ExpressiveSeedPalette.SONORA.name,
+    val chromeBarTintMode: String = "",
     val chromeDynamicColorEnabled: Boolean = false,
     val chromeDynamicColorPercent: Int = 50,
     val preferredStorefront: String = "",
@@ -93,6 +100,9 @@ data class AppPrefsBackup(
     val miniPlayerArtworkBackground: Boolean = false,
     val miniPlayerArtworkIntensityPercent: Int = 75,
     val miniPlayerAnimateBackground: Boolean = true,
+    val bottomBarArtworkBackground: Boolean = false,
+    val miniPlayerOutlineEnabled: Boolean = false,
+    val miniPlayerOutlineIntensityPercent: Int = 40,
     val nowPlayingProgressBarStyle: String = PlayerProgressBarStyle.SLIDER.name,
     val appIcon: String = AppIconOption.DEFAULT.name,
     val checkUpdatesOnStartup: Boolean = true,
@@ -133,13 +143,23 @@ class AppPrefs(context: Context) {
         val stored = prefs.getString(KEY_THEME, null)
         val theme = stored?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: systemThemeMode()
+        val legacyChromeDynamic = prefs.getBoolean(KEY_CHROME_DYNAMIC_ENABLED, false)
+        val legacyMiniArtwork = prefs.getBoolean(KEY_MINI_ARTWORK_BG, false)
+        val resolvedBarMode = prefs.getString(KEY_CHROME_BAR_TINT_MODE, null)
+            ?.let { runCatching { ChromeBarTintMode.valueOf(it) }.getOrNull() }
+            ?: when {
+                legacyMiniArtwork -> ChromeBarTintMode.ARTWORK
+                legacyChromeDynamic -> ChromeBarTintMode.THEME
+                else -> ChromeBarTintMode.DEFAULT
+            }
         return AppSettings(
             themeMode = theme,
             language = readEnum(KEY_LANGUAGE, AppLanguage.SYSTEM),
             dynamicColor = prefs.getBoolean(KEY_DYNAMIC, true),
             dynamicColorStyle = readEnum(KEY_DYNAMIC_STYLE, DynamicColorStyle.EXPRESSIVE),
             expressiveSeedPalette = readEnum(KEY_EXPRESSIVE_SEED, ExpressiveSeedPalette.SONORA),
-            chromeDynamicColorEnabled = prefs.getBoolean(KEY_CHROME_DYNAMIC_ENABLED, false),
+            chromeBarTintMode = resolvedBarMode,
+            chromeDynamicColorEnabled = resolvedBarMode == ChromeBarTintMode.THEME,
             chromeDynamicColorPercent = prefs.getInt(KEY_CHROME_DYNAMIC_PERCENT, 50).coerceIn(0, 100),
             preferredStorefront = prefs.getString(KEY_STOREFRONT, "") ?: "",
             streamingQuality = readQuality(KEY_STREAMING_QUALITY, AudioQuality.HIGH),
@@ -147,9 +167,12 @@ class AppPrefs(context: Context) {
             showDownloadQualityBadge = prefs.getBoolean(KEY_SHOW_DOWNLOAD_QUALITY_BADGE, true),
             nowPlayingArtworkBackground = prefs.getBoolean(KEY_NP_ARTWORK_BG, true),
             nowPlayingAnimateBackground = prefs.getBoolean(KEY_NP_ANIMATE_BG, true),
-            miniPlayerArtworkBackground = prefs.getBoolean(KEY_MINI_ARTWORK_BG, false),
+            miniPlayerArtworkBackground = resolvedBarMode == ChromeBarTintMode.ARTWORK,
             miniPlayerArtworkIntensityPercent = prefs.getInt(KEY_MINI_ARTWORK_INTENSITY, 75).coerceIn(0, 100),
             miniPlayerAnimateBackground = prefs.getBoolean(KEY_MINI_ANIMATE_BG, true),
+            bottomBarArtworkBackground = prefs.getBoolean(KEY_BOTTOM_BAR_ARTWORK_BG, false),
+            miniPlayerOutlineEnabled = prefs.getBoolean(KEY_MINI_OUTLINE_ENABLED, false),
+            miniPlayerOutlineIntensityPercent = prefs.getInt(KEY_MINI_OUTLINE_INTENSITY, 40).coerceIn(0, 100),
             nowPlayingProgressBarStyle = readEnum(
                 KEY_NP_PROGRESS_BAR_STYLE,
                 PlayerProgressBarStyle.SLIDER,
@@ -225,9 +248,23 @@ class AppPrefs(context: Context) {
         _settings.value = _settings.value.copy(expressiveSeedPalette = palette)
     }
 
+    fun setChromeBarTintMode(mode: ChromeBarTintMode) {
+        val isTheme = mode == ChromeBarTintMode.THEME
+        val isArtwork = mode == ChromeBarTintMode.ARTWORK
+        prefs.edit()
+            .putString(KEY_CHROME_BAR_TINT_MODE, mode.name)
+            .putBoolean(KEY_CHROME_DYNAMIC_ENABLED, isTheme)
+            .putBoolean(KEY_MINI_ARTWORK_BG, isArtwork)
+            .apply()
+        _settings.value = _settings.value.copy(
+            chromeBarTintMode = mode,
+            chromeDynamicColorEnabled = isTheme,
+            miniPlayerArtworkBackground = isArtwork,
+        )
+    }
+
     fun setChromeDynamicColorEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_CHROME_DYNAMIC_ENABLED, enabled).apply()
-        _settings.value = _settings.value.copy(chromeDynamicColorEnabled = enabled)
+        setChromeBarTintMode(if (enabled) ChromeBarTintMode.THEME else ChromeBarTintMode.DEFAULT)
     }
 
     fun setChromeDynamicColorPercent(percent: Int) {
@@ -268,8 +305,7 @@ class AppPrefs(context: Context) {
     }
 
     fun setMiniPlayerArtworkBackground(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_MINI_ARTWORK_BG, enabled).apply()
-        _settings.value = _settings.value.copy(miniPlayerArtworkBackground = enabled)
+        setChromeBarTintMode(if (enabled) ChromeBarTintMode.ARTWORK else ChromeBarTintMode.DEFAULT)
     }
 
     fun setMiniPlayerArtworkIntensityPercent(percent: Int) {
@@ -281,6 +317,22 @@ class AppPrefs(context: Context) {
     fun setMiniPlayerAnimateBackground(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_MINI_ANIMATE_BG, enabled).apply()
         _settings.value = _settings.value.copy(miniPlayerAnimateBackground = enabled)
+    }
+
+    fun setBottomBarArtworkBackground(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BOTTOM_BAR_ARTWORK_BG, enabled).apply()
+        _settings.value = _settings.value.copy(bottomBarArtworkBackground = enabled)
+    }
+
+    fun setMiniPlayerOutlineEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MINI_OUTLINE_ENABLED, enabled).apply()
+        _settings.value = _settings.value.copy(miniPlayerOutlineEnabled = enabled)
+    }
+
+    fun setMiniPlayerOutlineIntensityPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        prefs.edit().putInt(KEY_MINI_OUTLINE_INTENSITY, clamped).apply()
+        _settings.value = _settings.value.copy(miniPlayerOutlineIntensityPercent = clamped)
     }
 
     fun setNowPlayingProgressBarStyle(style: PlayerProgressBarStyle) {
@@ -441,6 +493,7 @@ class AppPrefs(context: Context) {
             dynamicColor = current.dynamicColor,
             dynamicColorStyle = current.dynamicColorStyle.name,
             expressiveSeedPalette = current.expressiveSeedPalette.name,
+            chromeBarTintMode = current.chromeBarTintMode.name,
             chromeDynamicColorEnabled = current.chromeDynamicColorEnabled,
             chromeDynamicColorPercent = current.chromeDynamicColorPercent,
             preferredStorefront = current.preferredStorefront,
@@ -452,6 +505,9 @@ class AppPrefs(context: Context) {
             miniPlayerArtworkBackground = current.miniPlayerArtworkBackground,
             miniPlayerArtworkIntensityPercent = current.miniPlayerArtworkIntensityPercent,
             miniPlayerAnimateBackground = current.miniPlayerAnimateBackground,
+            bottomBarArtworkBackground = current.bottomBarArtworkBackground,
+            miniPlayerOutlineEnabled = current.miniPlayerOutlineEnabled,
+            miniPlayerOutlineIntensityPercent = current.miniPlayerOutlineIntensityPercent,
             nowPlayingProgressBarStyle = current.nowPlayingProgressBarStyle.name,
             appIcon = current.appIcon.name,
             checkUpdatesOnStartup = current.checkUpdatesOnStartup,
@@ -484,13 +540,22 @@ class AppPrefs(context: Context) {
         for (key in prefs.all.keys) {
             if (key.startsWith("position_")) editor.remove(key)
         }
+        val importedBarMode = backup.chromeBarTintMode
+            .takeIf { it.isNotBlank() }
+            ?.let { runCatching { ChromeBarTintMode.valueOf(it) }.getOrNull() }
+            ?: when {
+                backup.miniPlayerArtworkBackground -> ChromeBarTintMode.ARTWORK
+                backup.chromeDynamicColorEnabled -> ChromeBarTintMode.THEME
+                else -> ChromeBarTintMode.DEFAULT
+            }
         editor
             .putString(KEY_THEME, backup.themeMode)
             .putString(KEY_LANGUAGE, backup.language)
             .putBoolean(KEY_DYNAMIC, backup.dynamicColor)
             .putString(KEY_DYNAMIC_STYLE, backup.dynamicColorStyle)
             .putString(KEY_EXPRESSIVE_SEED, backup.expressiveSeedPalette)
-            .putBoolean(KEY_CHROME_DYNAMIC_ENABLED, backup.chromeDynamicColorEnabled)
+            .putString(KEY_CHROME_BAR_TINT_MODE, importedBarMode.name)
+            .putBoolean(KEY_CHROME_DYNAMIC_ENABLED, importedBarMode == ChromeBarTintMode.THEME)
             .putInt(KEY_CHROME_DYNAMIC_PERCENT, backup.chromeDynamicColorPercent.coerceIn(0, 100))
             .putString(KEY_STOREFRONT, backup.preferredStorefront.lowercase().takeIf { it.matches(Regex("^[a-z]{2}$")) } ?: "")
             .putString(KEY_STREAMING_QUALITY, backup.streamingQuality)
@@ -498,9 +563,12 @@ class AppPrefs(context: Context) {
             .putBoolean(KEY_SHOW_DOWNLOAD_QUALITY_BADGE, backup.showDownloadQualityBadge)
             .putBoolean(KEY_NP_ARTWORK_BG, backup.nowPlayingArtworkBackground)
             .putBoolean(KEY_NP_ANIMATE_BG, backup.nowPlayingAnimateBackground)
-            .putBoolean(KEY_MINI_ARTWORK_BG, backup.miniPlayerArtworkBackground)
+            .putBoolean(KEY_MINI_ARTWORK_BG, importedBarMode == ChromeBarTintMode.ARTWORK)
             .putInt(KEY_MINI_ARTWORK_INTENSITY, backup.miniPlayerArtworkIntensityPercent.coerceIn(0, 100))
             .putBoolean(KEY_MINI_ANIMATE_BG, backup.miniPlayerAnimateBackground)
+            .putBoolean(KEY_BOTTOM_BAR_ARTWORK_BG, backup.bottomBarArtworkBackground)
+            .putBoolean(KEY_MINI_OUTLINE_ENABLED, backup.miniPlayerOutlineEnabled)
+            .putInt(KEY_MINI_OUTLINE_INTENSITY, backup.miniPlayerOutlineIntensityPercent.coerceIn(0, 100))
             .putString(KEY_NP_PROGRESS_BAR_STYLE, backup.nowPlayingProgressBarStyle)
             .putString(KEY_APP_ICON, backup.appIcon)
             .putBoolean(KEY_CHECK_UPDATES_STARTUP, backup.checkUpdatesOnStartup)
@@ -565,6 +633,7 @@ class AppPrefs(context: Context) {
         const val KEY_DYNAMIC = "dynamic_color"
         const val KEY_DYNAMIC_STYLE = "dynamic_color_style"
         const val KEY_EXPRESSIVE_SEED = "expressive_seed_palette"
+        const val KEY_CHROME_BAR_TINT_MODE = "chrome_bar_tint_mode"
         const val KEY_CHROME_DYNAMIC_ENABLED = "chrome_dynamic_color_enabled"
         const val KEY_CHROME_DYNAMIC_PERCENT = "chrome_dynamic_color_percent"
         const val KEY_STOREFRONT = "storefront"
@@ -576,6 +645,9 @@ class AppPrefs(context: Context) {
         const val KEY_MINI_ARTWORK_BG = "mini_artwork_bg"
         const val KEY_MINI_ARTWORK_INTENSITY = "mini_artwork_intensity"
         const val KEY_MINI_ANIMATE_BG = "mini_animate_bg"
+        const val KEY_BOTTOM_BAR_ARTWORK_BG = "bottom_bar_artwork_bg"
+        const val KEY_MINI_OUTLINE_ENABLED = "mini_outline_enabled"
+        const val KEY_MINI_OUTLINE_INTENSITY = "mini_outline_intensity"
         const val KEY_NP_PROGRESS_BAR_STYLE = "np_progress_bar_style"
         const val KEY_APP_ICON = "app_icon"
         const val KEY_CHECK_UPDATES_STARTUP = "check_updates_on_startup"

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +29,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.artworkAt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -399,6 +401,55 @@ internal fun miniPlayerArtworkColors(
         secondaryContent = secondary,
         border = borderTint.copy(alpha = 0.14f + 0.26f * fraction),
     )
+}
+
+/**
+ * Computes the optional configurable outline (`widthDp to Color`) around the floating miniplayer,
+ * adapting cleanly across Surface, Dynamic Theme, and Song Artwork modes.
+ */
+internal fun miniPlayerOutlineBorder(
+    enabled: Boolean,
+    intensityPercent: Int,
+    tintMode: ChromeBarTintMode,
+    scheme: ColorScheme,
+    palette: ArtworkColorPalette,
+    artworkActive: Boolean,
+): Pair<Float, Color>? {
+    if (!enabled || intensityPercent <= 0) return null
+    val fraction = intensityPercent.coerceIn(0, 100) / 100f
+    val widthDp = 1.0f + 0.75f * fraction
+    val color = when {
+        artworkActive -> lerp(lerp(palette.primary, palette.accent, 0.5f), Color.White, 0.48f)
+            .copy(alpha = 0.18f + 0.54f * fraction)
+        tintMode == ChromeBarTintMode.THEME -> scheme.primary.copy(alpha = 0.18f + 0.52f * fraction)
+        else -> lerp(scheme.outlineVariant, scheme.primary, 0.35f).copy(alpha = 0.22f + 0.54f * fraction)
+    }
+    return widthDp to color
+}
+
+/**
+ * Computes selected pill background & foreground colors for the floating bottom navigation capsule
+ * when extended with the playing song's artwork tones so the active tab stays harmonious & legible.
+ */
+internal fun bottomBarActivePillColors(
+    scheme: ColorScheme,
+    baseContainer: Color,
+    palette: ArtworkColorPalette,
+    artworkActive: Boolean,
+    intensityPercent: Int,
+): Pair<Color, Color> {
+    if (!artworkActive || intensityPercent <= 0) return scheme.primary to scheme.onPrimary
+    val fraction = intensityPercent.coerceIn(0, 100) / 100f
+    val targetBg = lerp(palette.base, palette.primary, 0.52f)
+    val blendedBg = lerp(baseContainer, targetBg, fraction)
+    val blendedLum = 0.2126f * blendedBg.red + 0.7152f * blendedBg.green + 0.0722f * blendedBg.blue
+    return if (blendedLum < 0.44f) {
+        val pillTint = lerp(lerp(palette.accent, palette.primary, 0.4f), Color.White, 0.38f)
+            .copy(alpha = 0.26f + 0.14f * fraction)
+        pillTint to Color.White
+    } else {
+        scheme.primary to scheme.onPrimary
+    }
 }
 
 /**

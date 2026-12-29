@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.sonora.music.core.AppSettings
+import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.DynamicColorStyle
 import com.sonora.music.core.ExpressiveSeedPalette
 import com.sonora.music.core.ThemeMode
@@ -312,7 +313,7 @@ fun SonoraTheme(settings: AppSettings, content: @Composable () -> Unit) {
     }
     val barColors = chromeBarColors(
         scheme = baseScheme,
-        enabled = settings.chromeDynamicColorEnabled,
+        enabled = settings.chromeBarTintMode == ChromeBarTintMode.THEME,
         percent = settings.chromeDynamicColorPercent,
     )
     MaterialExpressiveTheme(

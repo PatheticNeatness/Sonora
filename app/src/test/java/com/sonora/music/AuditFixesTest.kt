@@ -10,6 +10,7 @@ import com.sonora.music.api.AppleResource
 import com.sonora.music.core.Album
 import com.sonora.music.core.AppPrefsBackup
 import com.sonora.music.core.AppleSession
+import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.DynamicColorStyle
 import com.sonora.music.core.ExpressiveSeedPalette
 import com.sonora.music.core.OfflineKind
@@ -46,11 +47,13 @@ import com.sonora.music.ui.EnglishStrings
 import com.sonora.music.ui.FrenchStrings
 import com.sonora.music.ui.KoreanStrings
 import com.sonora.music.ui.RussianStrings
+import com.sonora.music.ui.bottomBarActivePillColors
 import com.sonora.music.ui.buildRecentLibraryItems
 import com.sonora.music.ui.buildSeedColorScheme
 import com.sonora.music.ui.chromeBarColors
 import com.sonora.music.ui.collectionDownloads
 import com.sonora.music.ui.miniPlayerArtworkColors
+import com.sonora.music.ui.miniPlayerOutlineBorder
 import com.sonora.music.ui.sortPlaylistsWithPinned
 import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertEquals
@@ -654,6 +657,14 @@ class AuditFixesTest {
             assertTrue(s.miniPlayerArtworkBgTitle.isNotBlank())
             assertTrue(s.miniPlayerArtworkIntensityLabel.isNotBlank())
             assertTrue(s.miniPlayerAnimateBgTitle.isNotBlank())
+            assertTrue(s.settingsGroupFloatingBars.isNotBlank())
+            assertTrue(s.bottomBarArtworkBgTitle.isNotBlank())
+            assertTrue(s.miniPlayerOutlineTitle.isNotBlank())
+            assertTrue(s.miniPlayerOutlineIntensityLabel.isNotBlank())
+            for (mode in ChromeBarTintMode.entries) {
+                assertTrue(s.chromeBarTintModeLabel(mode).isNotBlank())
+                assertTrue(s.chromeBarTintModeHint(mode).isNotBlank())
+            }
             assertTrue(s.favoriteSong.isNotBlank())
             assertTrue(s.unfavoriteSong.isNotBlank())
             assertTrue(s.favoritedSongNotice("Test").isNotBlank())
@@ -661,5 +672,33 @@ class AuditFixesTest {
         }
         assertEquals(4, allStrings.map { it.miniPlayerArtworkBgTitle }.toSet().size)
         assertEquals(4, allStrings.map { it.favoriteSong }.toSet().size)
+        assertEquals(4, allStrings.map { it.miniPlayerOutlineTitle }.toSet().size)
+    }
+
+    @Test
+    fun miniPlayerOutlineAndBottomBarPillAdaptAcrossModesAndStrengths() {
+        val scheme = darkColorScheme()
+        val palette = ArtworkColorPalette(
+            base = Color(0xFF1A1026),
+            primary = Color(0xFF7A2E62),
+            secondary = Color(0xFF1F4C73),
+            accent = Color(0xFFA8425E),
+        )
+        assertNull(miniPlayerOutlineBorder(false, 50, ChromeBarTintMode.DEFAULT, scheme, palette, false))
+        assertNull(miniPlayerOutlineBorder(true, 0, ChromeBarTintMode.ARTWORK, scheme, palette, true))
+
+        val subtle = miniPlayerOutlineBorder(true, 20, ChromeBarTintMode.ARTWORK, scheme, palette, true)
+        val strong = miniPlayerOutlineBorder(true, 100, ChromeBarTintMode.ARTWORK, scheme, palette, true)
+        assertNotNull(subtle)
+        assertNotNull(strong)
+        assertTrue(strong!!.first > subtle!!.first)
+        assertTrue(strong.second.alpha > subtle.second.alpha)
+
+        val defaultPill = bottomBarActivePillColors(scheme, scheme.surfaceContainerHigh, palette, artworkActive = false, intensityPercent = 80)
+        assertEquals(scheme.primary to scheme.onPrimary, defaultPill)
+
+        val artworkPill = bottomBarActivePillColors(scheme, scheme.surfaceContainerHigh, palette, artworkActive = true, intensityPercent = 80)
+        assertEquals(Color.White, artworkPill.second)
+        assertTrue(artworkPill.first != scheme.primary)
     }
 }

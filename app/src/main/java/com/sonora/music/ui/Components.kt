@@ -114,6 +114,7 @@ import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.downloadFor
@@ -1117,16 +1118,20 @@ fun MiniPlayerBar(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
-    artworkBackground: Boolean = false,
+    tintMode: ChromeBarTintMode = ChromeBarTintMode.DEFAULT,
+    artworkBackground: Boolean = tintMode == ChromeBarTintMode.ARTWORK,
     artworkIntensityPercent: Int = 75,
     animateArtworkBackground: Boolean = true,
+    outlineEnabled: Boolean = false,
+    outlineIntensityPercent: Int = 40,
 ) {
     val now: NowPlaying = state.nowPlaying ?: return
     val view = LocalView.current
+    val scheme = MaterialTheme.colorScheme
     val baseChromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
-        container = MaterialTheme.colorScheme.surfaceContainerHigh,
-        content = MaterialTheme.colorScheme.onSurface,
-        secondaryContent = MaterialTheme.colorScheme.onSurfaceVariant,
+        container = scheme.surfaceContainerHigh,
+        content = scheme.onSurface,
+        secondaryContent = scheme.onSurfaceVariant,
         border = null,
     )
     val useArtworkTint = artworkBackground && artworkIntensityPercent > 0
@@ -1134,9 +1139,19 @@ fun MiniPlayerBar(
     val effectiveColors = remember(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent) {
         miniPlayerArtworkColors(baseChromeColors, palette, useArtworkTint, artworkIntensityPercent)
     }
+    val outlineSpec = remember(outlineEnabled, outlineIntensityPercent, tintMode, scheme, palette, useArtworkTint) {
+        miniPlayerOutlineBorder(
+            enabled = outlineEnabled,
+            intensityPercent = outlineIntensityPercent,
+            tintMode = tintMode,
+            scheme = scheme,
+            palette = palette,
+            artworkActive = useArtworkTint,
+        )
+    }
     val contentColor by animateColorAsState(effectiveColors.content, tween(280), label = "miniContentColor")
     val secondaryColor by animateColorAsState(effectiveColors.secondaryContent, tween(280), label = "miniSecondaryColor")
-    val progressColor = if (useArtworkTint) contentColor.copy(alpha = 0.88f) else MaterialTheme.colorScheme.primary
+    val progressColor = if (useArtworkTint) contentColor.copy(alpha = 0.88f) else scheme.primary
 
     Surface(
         modifier = modifier
@@ -1146,7 +1161,7 @@ fun MiniPlayerBar(
             .clickable(onClick = onOpen),
         color = if (useArtworkTint) Color.Transparent else effectiveColors.container,
         contentColor = contentColor,
-        border = effectiveColors.border?.let { BorderStroke(1.dp, it) },
+        border = outlineSpec?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) },
         shape = RoundedCornerShape(24.dp),
         tonalElevation = if (useArtworkTint) 0.dp else 3.dp,
         shadowElevation = 2.dp,
