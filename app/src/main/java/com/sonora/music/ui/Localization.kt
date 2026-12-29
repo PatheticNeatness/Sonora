@@ -2783,6 +2783,30 @@ class SonoraStrings(
             "ko" -> "하단 탐색 메뉴 주위에 은은하고 조절 가능한 테두리를 추가합니다"
             else -> "Add a subtle configurable border around the floating bottom navigation pill"
         }
+
+    val goToArtist: String
+        get() = when (languageCode) {
+            "ru" -> "Перейти к исполнителю"
+            "fr" -> "Voir l’artiste"
+            "ko" -> "아티스트로 이동"
+            else -> "Go to artist"
+        }
+
+    val chooseArtistTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Выберите исполнителя"
+            "fr" -> "Choisir un artiste"
+            "ko" -> "아티스트 선택"
+            else -> "Choose artist"
+        }
+
+    val artistNotFoundNotice: String
+        get() = when (languageCode) {
+            "ru" -> "Не удалось найти этого исполнителя в Apple Music."
+            "fr" -> "Impossible de trouver cet artiste sur Apple Music."
+            "ko" -> "Apple Music에서 이 아티스트를 찾을 수 없습니다."
+            else -> "Could not find this artist on Apple Music."
+        }
 }
 
 val EnglishStrings = SonoraStrings(

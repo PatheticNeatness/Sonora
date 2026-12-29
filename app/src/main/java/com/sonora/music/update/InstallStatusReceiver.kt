@@ -99,19 +99,40 @@ internal fun hasActiveUpdateSession(context: Context, sessionId: Int): Boolean =
     false
 }
 
-internal fun UpdateState.Installing.afterStatus(status: Int, confirmation: Intent?): UpdateState = when (status) {
+internal fun UpdateState.Installing.afterStatus(
+    status: Int,
+    confirmation: Intent?,
+    statusMessage: String? = null,
+): UpdateState = when (status) {
     PackageInstaller.STATUS_PENDING_USER_ACTION -> confirmation?.let { copy(confirmation = it) }
         ?: UpdateState.Error("Android did not provide an installation prompt.")
     PackageInstaller.STATUS_SUCCESS -> UpdateState.Idle
     PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateState.Available(release)
-    else -> UpdateState.Error("Android could not install this update ($status).")
+    else -> {
+        val cleanMsg = statusMessage?.trim()?.takeIf { it.isNotBlank() }
+        val isSignatureConflict = status == PackageInstaller.STATUS_FAILURE_CONFLICT ||
+            (cleanMsg != null && (
+                cleanMsg.contains("UPDATE_INCOMPATIBLE", ignoreCase = true) ||
+                    cleanMsg.contains("signatures do not match", ignoreCase = true)
+                ))
+        if (isSignatureConflict) {
+            val detail = cleanMsg?.let { " ($it)" }.orEmpty()
+            UpdateState.Error(
+                "Signing certificate conflict$detail. Export a backup in Settings → Backup & Restore, uninstall the old app, then install this release.",
+            )
+        } else {
+            val detail = cleanMsg?.let { ": $it" }.orEmpty()
+            UpdateState.Error("Android could not install this update ($status)$detail.")
+        }
+    }
 }
 
 class InstallStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-        (context.applicationContext as SonoraApp).container.updater.installStatus(id, status, confirmation)
+        (context.applicationContext as SonoraApp).container.updater.installStatus(id, status, confirmation, statusMessage)
     }
 }

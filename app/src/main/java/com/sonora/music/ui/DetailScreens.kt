@@ -90,7 +90,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -1580,7 +1579,7 @@ fun ChartsScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back) }
                 },
                 actions = {
                     TopSyncAction(
@@ -1598,7 +1597,7 @@ fun ChartsScreen(
                 loading && charts == null -> AppLoading(label = strings.loadingChartLabel, modifier = Modifier.align(Alignment.Center))
                 error != null && charts == null -> ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 charts == null -> Unit
-                else -> PullToRefreshBox(
+                else -> HapticPullToRefreshBox(
                     isRefreshing = syncing,
                     onRefresh = { if (!syncing) refreshTick++ },
                     modifier = Modifier.fillMaxSize(),
@@ -1792,7 +1791,7 @@ fun ArtistScreen(
             TopAppBar(
                 title = { Text(detail?.artist?.name ?: initialName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back) }
                 },
                 actions = {
                     TopSyncAction(
@@ -1810,7 +1809,7 @@ fun ArtistScreen(
                 loading && info == null -> AppLoading(label = strings.loadingArtistLabel, modifier = Modifier.align(Alignment.Center))
                 error != null && info == null -> ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 info == null -> Unit
-                else -> PullToRefreshBox(
+                else -> HapticPullToRefreshBox(
                     isRefreshing = syncing,
                     onRefresh = { if (!syncing) refreshTick++ },
                     modifier = Modifier.fillMaxSize(),

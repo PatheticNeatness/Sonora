@@ -20,8 +20,8 @@ android {
         applicationId = "com.sonora.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 81
-        versionName = "1.13.0"
+        versionCode = 82
+        versionName = "1.13.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val githubRepo = (findProperty("sonora.githubRepo") as String?) ?: "PatheticNeatness/Sonora"
         buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
@@ -103,13 +103,21 @@ val copyReleaseApk = if (previousKey == null) {
         doLast { releaseInput.get().asFile.copyTo(releaseOutput, overwrite = true) }
     }
 } else {
-    // Official upgrades use Android's proof of rotation. The old signer is
-    // required for v2 on Android 8, the release signer takes over at API 28.
+    // Official upgrades use Android's proof of rotation. V2 & V3.0 keep compatibility
+    // with older releases, while V3.1 (API 33+, or custom rotationMinSdkVersion) rotates
+    // installs onto the dedicated release key while preserving installed data & signature permissions.
     val sdk = androidComponents.sdkComponents.sdkDirectory
     val buildTools = android.buildToolsVersion
     val signingTool = sdk.map { it.file("build-tools/$buildTools/lib/apksigner.jar") }
     val lineage = layout.buildDirectory.file("signing/sonora.lineage").get().asFile
-    val old = listOf("--ks", file(previousKey).absolutePath, "--ks-pass", "env:PREVIOUS_STORE_PASS")
+    val previousAlias = signingValue("previousKeyAlias", "PREVIOUS_KEY_ALIAS")
+    val previousKeyPass = signingValue("previousKeyPassword", "PREVIOUS_KEY_PASSWORD")
+    val rotationMinSdk = signingValue("rotationMinSdkVersion", "ROTATION_MIN_SDK_VERSION") ?: "33"
+    val old = buildList {
+        addAll(listOf("--ks", file(previousKey).absolutePath, "--ks-pass", "env:PREVIOUS_STORE_PASS"))
+        if (previousAlias != null) addAll(listOf("--ks-key-alias", previousAlias))
+        if (previousKeyPass != null) addAll(listOf("--key-pass", "env:PREVIOUS_KEY_PASS"))
+    }
     val current = listOf(
         "--ks", releaseSigning.storeFile?.absolutePath.orEmpty(), "--ks-key-alias", releaseSigning.keyAlias.orEmpty(),
         "--ks-pass", "env:CURRENT_STORE_PASS", "--key-pass", "env:CURRENT_KEY_PASS",
@@ -119,6 +127,7 @@ val copyReleaseApk = if (previousKey == null) {
         classpath(signingTool)
         mainClass.set("com.android.apksigner.ApkSignerTool")
         environment("PREVIOUS_STORE_PASS", signingValue("previousKeystorePassword", "PREVIOUS_KEYSTORE_PASSWORD").orEmpty())
+        if (previousKeyPass != null) environment("PREVIOUS_KEY_PASS", previousKeyPass)
         environment("CURRENT_STORE_PASS", releaseSigning.storePassword.orEmpty())
         environment("CURRENT_KEY_PASS", releaseSigning.keyPassword.orEmpty())
     }
@@ -127,14 +136,20 @@ val copyReleaseApk = if (previousKey == null) {
         doFirst { lineage.parentFile.mkdirs() }
         args("rotate", "--out", lineage.absolutePath, "--old-signer")
         args(old)
-        args("--set-installed-data", "true", "--set-rollback", "false", "--set-shared-uid", "false",
-            "--set-auth", "false", "--set-permission", "false", "--new-signer")
+        args(
+            "--set-installed-data", "true",
+            "--set-permission", "true",
+            "--set-auth", "true",
+            "--set-shared-uid", "false",
+            "--set-rollback", "false",
+            "--new-signer",
+        )
         args(current)
     }
     tasks.register<JavaExec>("copyReleaseApkToProjectRoot") {
         dependsOn("packageRelease", rotate)
         configureSigner()
-        args("sign", "--rotation-min-sdk-version", "28", "--lineage", lineage.absolutePath,
+        args("sign", "--rotation-min-sdk-version", rotationMinSdk, "--lineage", lineage.absolutePath,
             "--v4-signing-enabled", "false")
         args(old)
         args("--next-signer")

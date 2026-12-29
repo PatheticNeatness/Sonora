@@ -52,6 +52,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -80,6 +82,7 @@ import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -144,6 +147,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sonora.music.core.Artist
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.PlayerProgressBarStyle
 import com.sonora.music.core.Playlist
@@ -174,6 +178,7 @@ fun NowPlayingScreen(
     onRequireSignIn: () -> Unit,
     onLocateInOrigin: (PlaybackOrigin, Track) -> Unit,
     onLocateInPlaylist: (Playlist, Track) -> Unit,
+    onOpenArtist: (Artist) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val state by playback.state.collectAsStateWithLifecycle()
@@ -232,6 +237,32 @@ fun NowPlayingScreen(
     var lyricsSearched by remember(now?.track?.stableKey) { mutableStateOf(false) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
     var findingInPlaylist by remember { mutableStateOf(false) }
+    var resolvingArtist by remember(now?.track?.stableKey) { mutableStateOf(false) }
+    var artistChoices by remember(now?.track?.stableKey) { mutableStateOf<List<Artist>>(emptyList()) }
+    val playerView = LocalView.current
+    val playerStrings = LocalStrings.current
+    fun openArtistFor(track: Track) {
+        if (resolvingArtist) return
+        playerView.performSoftHaptic()
+        resolvingArtist = true
+        scope.launch {
+            try {
+                runUiCatching { repo.resolveArtistsForTrack(track) }
+                    .onSuccess { artists ->
+                        when {
+                            artists.isEmpty() -> actionFeedback = playerStrings.artistNotFoundNotice
+                            artists.size == 1 -> onOpenArtist(artists.first())
+                            else -> artistChoices = artists
+                        }
+                    }
+                    .onFailure { err ->
+                        actionFeedback = friendlyLoadMessage(err, playerStrings.artistNotFoundNotice, playerStrings)
+                    }
+            } finally {
+                resolvingArtist = false
+            }
+        }
+    }
     val favoriteKeys by repo.favoriteTrackKeys.collectAsStateWithLifecycle()
     val isCurrentFavorited = now != null && now.track.stableKey in favoriteKeys
     val toggleFavorite = rememberFavoriteToggle(
@@ -370,6 +401,63 @@ fun NowPlayingScreen(
             repo = repo,
             onDismiss = { showAddToPlaylist = false },
             onFeedback = { actionFeedback = it },
+        )
+    }
+
+    if (artistChoices.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { artistChoices = emptyList() },
+            title = { Text(strings.chooseArtistTitle, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    artistChoices.forEach { artist ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    artistChoices = emptyList()
+                                    onOpenArtist(artist)
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Artwork(
+                                    url = artist.artworkUrl,
+                                    contentDescription = artist.name,
+                                    modifier = Modifier.size(40.dp),
+                                    shape = CircleShape,
+                                    sizePx = 200,
+                                    icon = Icons.Rounded.Person,
+                                    iconSize = 20.dp,
+                                )
+                                Text(
+                                    text = artist.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { artistChoices = emptyList() }) { Text(strings.close) }
+            },
         )
     }
 
@@ -672,6 +760,19 @@ fun NowPlayingScreen(
                                                 toggleFavorite(now.track)
                                             },
                                         )
+                                        val canOpenTrackArtist = now.track.artist.isNotBlank() &&
+                                            !now.track.artist.equals("Unknown Artist", ignoreCase = true)
+                                        if (canOpenTrackArtist) {
+                                            DropdownMenuItem(
+                                                text = { Text(strings.goToArtist) },
+                                                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                                                enabled = !resolvingArtist,
+                                                onClick = {
+                                                    showMenu = false
+                                                    openArtistFor(now.track)
+                                                },
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             text = { Text(strings.addToLibrary) },
                                             leadingIcon = { Icon(Icons.Rounded.LibraryAdd, contentDescription = null) },
@@ -1016,14 +1117,44 @@ fun NowPlayingScreen(
                                 }
                             }
                             item {
-                                Text(
-                                    text = now.track.artist,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = fgSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                                val canOpenArtist = now.track.artist.isNotBlank() &&
+                                    !now.track.artist.equals("Unknown Artist", ignoreCase = true)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .then(
+                                            if (canOpenArtist && !resolvingArtist) {
+                                                Modifier.clickable { openArtistFor(now.track) }
+                                            } else Modifier,
+                                        )
+                                        .padding(vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = now.track.artist,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = fgSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (resolvingArtist) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = fgSecondary,
+                                        )
+                                    } else if (canOpenArtist) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = strings.goToArtist,
+                                            tint = fgSecondary.copy(alpha = 0.72f),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
                             }
 
                             item {

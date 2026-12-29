@@ -110,6 +110,7 @@ data class AppleTrackRelationship(
 data class AppleRelationships(
     val tracks: AppleTrackRelationship = AppleTrackRelationship(),
     val albums: AppleTrackRelationship = AppleTrackRelationship(),
+    val artists: AppleTrackRelationship = AppleTrackRelationship(),
     val catalog: AppleTrackRelationship = AppleTrackRelationship(),
 )
 

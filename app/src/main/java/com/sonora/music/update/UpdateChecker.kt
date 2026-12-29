@@ -195,10 +195,15 @@ class UpdateChecker(
         }
     }
 
-    internal fun installStatus(id: Int, status: Int, confirmation: Intent?) {
+    internal fun installStatus(
+        id: Int,
+        status: Int,
+        confirmation: Intent?,
+        statusMessage: String? = null,
+    ) {
         val current = _state.value as? UpdateState.Installing ?: return
         if (id != current.sessionId) return
-        val next = current.afterStatus(status, confirmation)
+        val next = current.afterStatus(status, confirmation, statusMessage)
         if (_state.compareAndSet(current, next) && next !is UpdateState.Installing) {
             installWatchJob?.cancel()
         }

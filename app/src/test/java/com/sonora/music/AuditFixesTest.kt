@@ -1,5 +1,6 @@
 package com.sonora.music
 
+import android.content.pm.PackageInstaller
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
@@ -35,6 +36,7 @@ import com.sonora.music.data.PlaylistOverride
 import com.sonora.music.data.PlaylistOverridesData
 import com.sonora.music.data.applyFavoriteRollback
 import com.sonora.music.data.backupJson
+import com.sonora.music.data.extractArtistSearchCandidates
 import com.sonora.music.data.inspectBackupStream
 import com.sonora.music.data.isPortableOfflineTrack
 import com.sonora.music.data.localFileUri
@@ -65,6 +67,9 @@ import com.sonora.music.ui.miniPlayerOutlineBorder
 import com.sonora.music.ui.formatAudioTrackEncoding
 import com.sonora.music.ui.formatOutputRouteCapabilities
 import com.sonora.music.ui.sortPlaylistsWithPinned
+import com.sonora.music.update.AppReleaseInfo
+import com.sonora.music.update.UpdateState
+import com.sonora.music.update.afterStatus
 import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -912,5 +917,58 @@ class AuditFixesTest {
             effect = ChromeBarEffect.COSMOS,
         )
         assertEquals(Color.White, lightCosmos.content)
+    }
+
+    @Test
+    fun artistResolutionCandidatesAndInstallerErrorReportingWorkCleanly() {
+        assertEquals(emptyList<String>(), extractArtistSearchCandidates(""))
+        assertEquals(emptyList<String>(), extractArtistSearchCandidates("Unknown Artist"))
+        assertEquals(
+            listOf("Lorien Testard, Alice Duport-Percier", "Lorien Testard", "Alice Duport-Percier"),
+            extractArtistSearchCandidates("Lorien Testard, Alice Duport-Percier"),
+        )
+        assertEquals(
+            listOf("Daft Punk", "Daft Punk (feat. Pharrell Williams)"),
+            extractArtistSearchCandidates("Daft Punk (feat. Pharrell Williams)"),
+        )
+        assertEquals(
+            listOf("Hans Zimmer & Lisa Gerrard", "Hans Zimmer", "Lisa Gerrard"),
+            extractArtistSearchCandidates("Hans Zimmer & Lisa Gerrard"),
+        )
+
+        val allStrings = listOf(EnglishStrings, RussianStrings, FrenchStrings, KoreanStrings)
+        for (s in allStrings) {
+            assertTrue(s.goToArtist.isNotBlank())
+            assertTrue(s.chooseArtistTitle.isNotBlank())
+            assertTrue(s.artistNotFoundNotice.isNotBlank())
+        }
+
+        val release = AppReleaseInfo(
+            tagName = "v1.13.1",
+            version = "1.13.1",
+            title = "v1.13.1",
+            notes = "",
+            htmlUrl = "https://github.com/PatheticNeatness/Sonora/releases/tag/v1.13.1",
+            apkUrl = null,
+            apkName = null,
+            apkSizeBytes = 0L,
+            publishedAt = "",
+            digest = null,
+        )
+        val installing = UpdateState.Installing(release = release, sessionId = 42)
+        val conflict = installing.afterStatus(
+            status = PackageInstaller.STATUS_FAILURE_CONFLICT,
+            confirmation = null,
+            statusMessage = "INSTALL_FAILED_UPDATE_INCOMPATIBLE",
+        ) as UpdateState.Error
+        assertTrue(conflict.message.contains("Signing certificate conflict"))
+        assertTrue(conflict.message.contains("Backup & Restore"))
+
+        val otherError = installing.afterStatus(
+            status = PackageInstaller.STATUS_FAILURE_STORAGE,
+            confirmation = null,
+            statusMessage = "Insufficient storage",
+        ) as UpdateState.Error
+        assertTrue(otherError.message.contains("Insufficient storage"))
     }
 }

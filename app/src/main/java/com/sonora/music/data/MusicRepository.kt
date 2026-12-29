@@ -122,6 +122,7 @@ class MusicRepository(
     private val creditsCache = mutableMapOf<String, SongCredits>()
     private val playlistArtworkMemo = mutableMapOf<String, String>()
     private val playlistTrackCountMemo = mutableMapOf<String, PlaylistTrackCountMemoEntry>()
+    private val trackArtistsCache = mutableMapOf<String, List<Artist>>()
     private val cacheLock = Any()
     private val playlistRemovalLock = Mutex()
     private val favoritesRefreshLock = Mutex()
@@ -407,6 +408,7 @@ class MusicRepository(
             releaseCache.clear()
             playlistArtworkMemo.clear()
             playlistTrackCountMemo.clear()
+            trackArtistsCache.clear()
             favoritesSessionHash = null
             checkedFavoriteKeys.clear()
             ensureFavoritesLoadedLocked(sessionHash())
@@ -1064,6 +1066,7 @@ class MusicRepository(
             creditsCache.clear()
             playlistArtworkMemo.clear()
             playlistTrackCountMemo.clear()
+            trackArtistsCache.clear()
             favoritesSessionHash = null
             checkedFavoriteKeys.clear()
             ensureFavoritesLoadedLocked(sessionHash())
@@ -1187,6 +1190,58 @@ class MusicRepository(
             topSongs = topSongs.mapNotNull { it.toTrack(storefront) },
             albums = albums,
         )
+    }
+
+    /**
+     * Resolves one or more Apple Music catalog [Artist] entries for [track].
+     * Uses an embedded catalog artist ID first, then Apple's `/songs/{id}/artists` relationship
+     * endpoint (which also returns all collaborators), and finally falls back to catalog artist
+     * search for cloud-uploaded or region-mismatched tracks.
+     */
+    suspend fun resolveArtistsForTrack(track: Track): List<Artist> = withContext(Dispatchers.IO) {
+        val storefront = activeStorefront()
+        val cacheKey = "$storefront:${track.stableKey}:${track.artist}"
+        synchronized(cacheLock) { trackArtistsCache[cacheKey]?.let { return@withContext it } }
+
+        val directId = track.artistId?.takeIf { it.isNotBlank() && !it.startsWith("r.") }
+        val catalogSongId = track.playableCatalogId
+
+        val resolved: List<Artist> = buildList {
+            if (catalogSongId != null) {
+                val linked = runCatching { api.catalogSongArtists(storefront, catalogSongId) }
+                    .getOrNull()
+                    .orEmpty()
+                    .mapNotNull { it.toArtist(storefront) }
+                addAll(linked)
+            }
+            if (isEmpty() && directId != null) {
+                add(Artist(id = directId, name = track.artist.trim().ifBlank { "Artist" }, storefront = storefront))
+            }
+            if (isEmpty()) {
+                val candidates = extractArtistSearchCandidates(track.artist)
+                for (candidate in candidates.take(3)) {
+                    val searchRes = runCatching { api.search(storefront, candidate, limit = 8) }.getOrNull()
+                        ?: continue
+                    val matches = searchRes.artists.data.mapNotNull { it.toArtist(storefront) }
+                    if (matches.isEmpty()) continue
+                    val exact = matches.firstOrNull { it.name.equals(candidate, ignoreCase = true) }
+                    val picked = exact ?: matches.firstOrNull {
+                        it.name.contains(candidate, ignoreCase = true) ||
+                            candidate.contains(it.name, ignoreCase = true)
+                    } ?: matches.first()
+                    add(picked)
+                    if (exact != null || size >= 2) break
+                }
+            }
+        }.distinctBy { it.id }
+
+        if (resolved.isNotEmpty()) {
+            synchronized(cacheLock) {
+                if (trackArtistsCache.size > 120) trackArtistsCache.clear()
+                trackArtistsCache[cacheKey] = resolved
+            }
+        }
+        resolved
     }
 
     /**
@@ -1351,6 +1406,8 @@ fun AppleResource.toTrack(storefront: String, addedOrder: Int = -1, libraryScope
         ?: attr.composerName.takeIfMeaningful()
         ?: catalogAttr?.composerName.takeIfMeaningful()
         ?: attr.artistName.trim().ifBlank { "Unknown Artist" }
+    val resolvedArtistId = relationships.artists.data.firstOrNull()?.id?.takeIf { it.isNotBlank() && !it.startsWith("r.") }
+        ?: catalogRes?.relationships?.artists?.data?.firstOrNull()?.id?.takeIf { it.isNotBlank() && !it.startsWith("r.") }
     val resolvedAlbum = attr.albumName.takeIfMeaningful()
         ?: catalogAttr?.albumName.takeIfMeaningful()
         ?: attr.albumName.trim()
@@ -1365,6 +1422,7 @@ fun AppleResource.toTrack(storefront: String, addedOrder: Int = -1, libraryScope
         id = catalogId ?: id,
         title = resolvedTitle,
         artist = resolvedArtist,
+        artistId = resolvedArtistId,
         album = resolvedAlbum,
         albumId = attr.albumId?.takeIf { it.isNotBlank() } ?: catalogAttr?.albumId?.takeIf { it.isNotBlank() },
         artworkUrl = resolvedArtwork,
@@ -1456,3 +1514,24 @@ internal fun applyFavoriteRollback(
     key: String,
     wasFavorited: Boolean,
 ): Set<String> = if (wasFavorited) current + key else current - key
+
+/**
+ * Extracts clean catalog search terms from a track's artist credit string, supporting
+ * collaborations (`A & B`, `A, B`, `A feat. B`) while ignoring placeholder names.
+ */
+internal fun extractArtistSearchCandidates(rawArtist: String): List<String> {
+    val clean = rawArtist.takeIfMeaningful() ?: return emptyList()
+    val withoutFeat = clean
+        .replace(Regex("\\s*[(\\[](?:feat\\.?|ft\\.?|featuring|with)\\s+[^)\\]]+[)\\]]", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s+(?:feat\\.?|ft\\.?|featuring)\\s+.*$", RegexOption.IGNORE_CASE), "")
+        .trim()
+    val splitParts = withoutFeat
+        .split(Regex("\\s*(?:,|&|;|\\bx\\b|\\b×\\b|\\bvs\\.?\\b)\\s*", RegexOption.IGNORE_CASE))
+        .map { it.trim() }
+        .filter { it.takeIfMeaningful() != null }
+    return buildList {
+        if (withoutFeat.takeIfMeaningful() != null) add(withoutFeat)
+        splitParts.forEach { add(it) }
+        add(clean)
+    }.distinctBy { it.lowercase() }
+}

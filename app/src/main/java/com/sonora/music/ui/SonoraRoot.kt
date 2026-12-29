@@ -830,6 +830,10 @@ fun SonoraRoot() {
                             showNowPlaying = false
                             route = Route.PlaylistRoute(playlist, focusTrackKey = track.stableKey)
                         },
+                        onOpenArtist = { artist ->
+                            showNowPlaying = false
+                            route = Route.ArtistRoute(artist.id, artist.name)
+                        },
                         onBack = { showNowPlaying = false },
                     )
                     }

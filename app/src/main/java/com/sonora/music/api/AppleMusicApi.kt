@@ -198,6 +198,25 @@ class AppleMusicApi(
         return artist to topSongs
     }
 
+    /**
+     * Resolves the official Apple Music catalog artist(s) linked to a song ID.
+     * Returns an empty list if the song has no catalog artist relationship in this storefront.
+     */
+    suspend fun catalogSongArtists(storefront: String, songId: String): List<AppleResource> {
+        val cleanId = songId.trim()
+        if (cleanId.isBlank() || cleanId.startsWith("i.")) return emptyList()
+        val body = try {
+            get(
+                path = "/v1/catalog/$storefront/songs/$cleanId/artists",
+                params = listOf("limit" to "10"),
+            )
+        } catch (err: AppleApiException) {
+            if (err.statusCode == 404) return emptyList()
+            throw err
+        }
+        return json.decodeFromString<AppleResourceResponse>(body).data
+    }
+
     suspend fun libraryPlaylists(
         limit: Int = 100,
         maxPages: Int = Int.MAX_VALUE,
