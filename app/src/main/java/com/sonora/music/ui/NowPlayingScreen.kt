@@ -1109,6 +1109,7 @@ private fun PlayerTransportSection(
     onOpenQuality: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val view = LocalView.current
     val skipSize = if (compact) 48.dp else 56.dp
     val skipIconSize = if (compact) 26.dp else 30.dp
     val playSize = if (compact) 64.dp else 76.dp
@@ -1178,7 +1179,10 @@ private fun PlayerTransportSection(
                 Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(skipIconSize))
             }
             FilledIconButton(
-                onClick = onTogglePlay,
+                onClick = {
+                    view.performSoftHaptic()
+                    onTogglePlay()
+                },
                 colors = if (useArtworkBg) {
                     IconButtonDefaults.filledIconButtonColors(
                         containerColor = Color.White,

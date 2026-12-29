@@ -117,6 +117,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,6 +134,8 @@ import com.sonora.music.core.sortedByOption
 import com.sonora.music.data.ArtistDetail
 import com.sonora.music.data.ChartsData
 import com.sonora.music.data.MusicRepository
+import com.sonora.music.data.SyncCompletion
+import com.sonora.music.data.SyncCoordinator
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
@@ -164,6 +167,7 @@ private fun ReleaseDetail.withoutRemovedTracks(removed: List<Track>): ReleaseDet
 fun PlaylistDetailScreen(
     playlist: Playlist,
     repo: MusicRepository,
+    sync: SyncCoordinator,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
     prefs: AppPrefs,
@@ -174,12 +178,16 @@ fun PlaylistDetailScreen(
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
 ) {
+    val loadKey = repo.playlistPositionKey(playlist)
     ReleaseScreen(
         title = playlist.title,
-        loadKey = repo.playlistPositionKey(playlist),
+        loadKey = loadKey,
         cached = { repo.peekPlaylist(playlist.id, playlist.isLibrary) },
         load = { force -> repo.loadPlaylist(playlist.id, playlist.isLibrary, force) },
         verifySilent = { repo.verifyPlaylistIfStale(playlist.id, playlist.isLibrary) },
+        lastSynced = { repo.lastPlaylistSyncedAt(playlist.id, playlist.isLibrary) },
+        onBackgroundSync = { sync.syncPlaylist(loadKey, playlist.id, playlist.isLibrary, playlist.title) },
+        sync = sync,
         repo = repo,
         playback = playback,
         downloads = downloads,
@@ -200,6 +208,7 @@ fun PlaylistDetailScreen(
 fun AlbumDetailScreen(
     album: Album,
     repo: MusicRepository,
+    sync: SyncCoordinator,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
     prefs: AppPrefs,
@@ -209,12 +218,16 @@ fun AlbumDetailScreen(
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
 ) {
+    val loadKey = "album:${album.isLibrary}:${album.id}"
     ReleaseScreen(
         title = album.title,
-        loadKey = "album:${album.isLibrary}:${album.id}",
+        loadKey = loadKey,
         cached = { repo.peekAlbum(album.id, album.isLibrary) },
         load = { force -> repo.loadAlbum(album.id, album.isLibrary, force) },
         verifySilent = { repo.verifyAlbumIfStale(album.id, album.isLibrary) },
+        lastSynced = { repo.lastAlbumSyncedAt(album.id, album.isLibrary) },
+        onBackgroundSync = { sync.syncAlbum(loadKey, album.id, album.isLibrary, album.title) },
+        sync = sync,
         repo = repo,
         playback = playback,
         downloads = downloads,
@@ -238,6 +251,9 @@ private fun ReleaseScreen(
     cached: suspend () -> ReleaseDetail?,
     load: suspend (force: Boolean) -> ReleaseDetail,
     verifySilent: suspend () -> ReleaseDetail?,
+    lastSynced: suspend () -> Long?,
+    onBackgroundSync: () -> Unit,
+    sync: SyncCoordinator,
     repo: MusicRepository,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
@@ -253,15 +269,20 @@ private fun ReleaseScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val view = LocalView.current
     val strings = LocalStrings.current
     val settings by prefs.settings.collectAsStateWithLifecycle()
+    val activeSyncTasks by sync.activeTasks.collectAsStateWithLifecycle()
+    val releaseSyncTask = activeSyncTasks[loadKey]
     val isAlbum = origin is PlaybackOrigin.AlbumOrigin
     val checkLicenses = rememberLicenseCheck(downloads, signedIn, onRequireSignIn)
     val kindLabel = if (isAlbum) "album" else "playlist"
     var detail by remember(loadKey) { mutableStateOf<ReleaseDetail?>(null) }
+    var lastSyncedAt by remember(loadKey) { mutableStateOf<Long?>(null) }
     var loading by remember(loadKey) { mutableStateOf(true) }
     var error by remember(loadKey) { mutableStateOf<String?>(null) }
     var syncing by remember(loadKey) { mutableStateOf(false) }
+    val isSyncing = syncing || releaseSyncTask != null
     var syncError by remember(loadKey) { mutableStateOf<String?>(null) }
     var refreshTick by remember(loadKey) { mutableIntStateOf(0) }
     var pendingRemovalKeys by remember(loadKey) { mutableStateOf(setOf<String>()) }
@@ -410,9 +431,37 @@ private fun ReleaseScreen(
         }
     }
 
+    LaunchedEffect(loadKey) {
+        sync.completions.collect { event ->
+            when (event) {
+                is SyncCompletion.ReleaseSuccess -> if (event.key == loadKey) {
+                    if (pendingRemovalKeys.isEmpty()) {
+                        detail = event.detail.withoutRemovedTracks(removedTracks)
+                    }
+                    lastSyncedAt = event.syncedAt
+                    syncError = null
+                    error = null
+                    loading = false
+                }
+                is SyncCompletion.Failure -> if (event.key == loadKey) {
+                    if (detail == null) {
+                        error = friendlyLoadMessage(event.error, "Could not load this release.", strings)
+                    } else {
+                        showTransientLoadFailure(context, event.error, "Could not load this release.", strings)
+                    }
+                    loading = false
+                }
+                else -> Unit
+            }
+        }
+    }
+
     LaunchedEffect(loadKey, refreshTick) {
         val force = refreshTick > 0
-        if (detail == null) detail = cached()?.withoutRemovedTracks(removedTracks)
+        if (detail == null) {
+            detail = cached()?.withoutRemovedTracks(removedTracks)
+            lastSyncedAt = lastSynced()
+        }
         loading = detail == null
         if (force) {
             syncing = true
@@ -420,7 +469,12 @@ private fun ReleaseScreen(
         }
         error = null
         runUiCatching { load(force) }
-            .onSuccess { detail = it.withoutRemovedTracks(removedTracks); syncError = null; error = null }
+            .onSuccess {
+                detail = it.withoutRemovedTracks(removedTracks)
+                lastSyncedAt = lastSynced()
+                syncError = null
+                error = null
+            }
             .onFailure { failure ->
                 if (detail == null) {
                     error = friendlyLoadMessage(failure, "Could not load this release.", strings)
@@ -435,11 +489,12 @@ private fun ReleaseScreen(
     }
     BackgroundCacheVerifier(
         intervalMs = MusicRepository.VERIFY_INTERVAL_MS,
-        enabled = detail != null && !loading && !syncing && pendingRemovalKeys.isEmpty(),
+        enabled = detail != null && !loading && !isSyncing && pendingRemovalKeys.isEmpty(),
     ) {
         verifySilent()?.let { updated ->
             if (pendingRemovalKeys.isEmpty()) {
                 detail = updated.withoutRemovedTracks(removedTracks)
+                lastSyncedAt = lastSynced()
             }
         }
     }
@@ -685,8 +740,13 @@ private fun ReleaseScreen(
                             }
                         }
                         TopSyncAction(
-                            syncing = syncing,
-                            onSync = { if (!syncing) refreshTick++ },
+                            syncing = isSyncing,
+                            onSync = {
+                                if (!isSyncing) {
+                                    view.performSoftHaptic()
+                                    onBackgroundSync()
+                                }
+                            },
                             contentDescription = strings.syncHome,
                         )
                         Box {
@@ -779,9 +839,9 @@ private fun ReleaseScreen(
                 loading && release == null -> AppLoading(label = strings.loadingTracksLabel, modifier = Modifier.align(Alignment.Center))
                 error != null && release == null -> ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 release == null -> Unit
-                else -> PullToRefreshBox(
-                    isRefreshing = syncing,
-                    onRefresh = { if (!syncing) refreshTick++ },
+                else -> HapticPullToRefreshBox(
+                    isRefreshing = isSyncing,
+                    onRefresh = { if (!isSyncing) onBackgroundSync() },
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     LazyColumn(
@@ -865,6 +925,10 @@ private fun ReleaseScreen(
                                 totalUniqueTracks = downloadCounts.total,
                                 downloadedCount = downloadCounts.full,
                                 inProgressCount = inProgressCount,
+                                lastSyncedAt = lastSyncedAt,
+                                syncing = isSyncing,
+                                syncLabel = releaseSyncTask?.label ?: strings.syncingPlaylistLabel(release.title),
+                                syncProgress = releaseSyncTask?.progress,
                                 canEditCover = editablePlaylist != null,
                                 pendingLicenseFixCount = pendingLicenseFixCount,
                                 licenseFixRunning = licenseFixRunning,
@@ -1198,6 +1262,10 @@ private fun ReleaseHeader(
     totalUniqueTracks: Int = detail.tracks.size,
     downloadedCount: Int = 0,
     inProgressCount: Int = 0,
+    lastSyncedAt: Long? = null,
+    syncing: Boolean = false,
+    syncLabel: String = "",
+    syncProgress: Float? = null,
     canEditCover: Boolean = false,
     pendingLicenseFixCount: Int = 0,
     licenseFixRunning: Boolean = false,
@@ -1208,10 +1276,20 @@ private fun ReleaseHeader(
     onDownloadIconClick: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
+    val view = LocalView.current
     val allDownloaded = totalUniqueTracks > 0 && downloadedCount >= totalUniqueTracks
     val remaining = (totalUniqueTracks - downloadedCount - inProgressCount).coerceAtLeast(0)
+    val lastSyncedLabel = remember(lastSyncedAt, strings.languageCode) {
+        strings.formatLastSynced(lastSyncedAt)
+    }
 
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SyncProgressStrip(
+            visible = syncing,
+            label = syncLabel,
+            progress = syncProgress,
+            modifier = Modifier.padding(horizontal = 0.dp),
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Artwork(
                 url = detail.artworkUrl ?: detail.tracks.firstNotNullOfOrNull { it.artworkUrl },
@@ -1289,6 +1367,13 @@ private fun ReleaseHeader(
                 if (meta.isNotBlank()) {
                     Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (!lastSyncedLabel.isNullOrBlank()) {
+                    Text(
+                        text = lastSyncedLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    )
+                }
                 if (pendingLicenseFixCount > 0) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1343,7 +1428,14 @@ private fun ReleaseHeader(
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = onPlay, enabled = canPlay, modifier = Modifier.weight(1f)) {
+            Button(
+                onClick = {
+                    view.performSoftHaptic()
+                    onPlay()
+                },
+                enabled = canPlay,
+                modifier = Modifier.weight(1f),
+            ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.size(6.dp))
                 Text(strings.play)

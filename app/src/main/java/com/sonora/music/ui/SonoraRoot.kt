@@ -28,6 +28,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -143,11 +144,18 @@ private fun SonoraPillNav(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val chromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
+        container = MaterialTheme.colorScheme.surfaceContainerHigh,
+        content = MaterialTheme.colorScheme.onSurface,
+        secondaryContent = MaterialTheme.colorScheme.onSurfaceVariant,
+        border = null,
+    )
     Surface(
         modifier = modifier.height(64.dp),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = chromeColors.container,
+        contentColor = chromeColors.secondaryContent,
+        border = chromeColors.border?.let { BorderStroke(1.dp, it) },
         shadowElevation = 8.dp,
         tonalElevation = 3.dp,
     ) {
@@ -160,6 +168,7 @@ private fun SonoraPillNav(
                 PillNavButton(
                     spec = spec,
                     selected = index == selectedIndex,
+                    unselectedContentColor = chromeColors.secondaryContent,
                     onClick = { onSelect(index) },
                 )
             }
@@ -172,6 +181,7 @@ private fun SonoraPillNav(
 private fun PillNavButton(
     spec: TabSpec,
     selected: Boolean,
+    unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: () -> Unit,
 ) {
     val spatial = MaterialTheme.motionScheme.fastSpatialSpec<IntSize>()
@@ -182,7 +192,7 @@ private fun PillNavButton(
         label = "pillNavBg",
     )
     val fg by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        if (selected) MaterialTheme.colorScheme.onPrimary else unselectedContentColor,
         animationSpec = effects,
         label = "pillNavFg",
     )
@@ -526,6 +536,7 @@ fun SonoraRoot() {
                                     )
                                     2 -> LibraryScreen(
                                         repo = container.repo,
+                                        sync = container.sync,
                                         playback = container.playback,
                                         downloads = container.downloads,
                                         prefs = container.prefs,
@@ -577,6 +588,7 @@ fun SonoraRoot() {
                         PlaylistDetailScreen(
                             playlist = current.playlist,
                             repo = container.repo,
+                            sync = container.sync,
                             playback = container.playback,
                             downloads = container.downloads,
                             prefs = container.prefs,
@@ -595,6 +607,7 @@ fun SonoraRoot() {
                         AlbumDetailScreen(
                             album = current.album,
                             repo = container.repo,
+                            sync = container.sync,
                             playback = container.playback,
                             downloads = container.downloads,
                             prefs = container.prefs,

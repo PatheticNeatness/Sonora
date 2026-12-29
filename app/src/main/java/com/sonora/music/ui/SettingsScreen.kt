@@ -8,8 +8,17 @@ import com.sonora.music.core.PlaylistStart
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -45,9 +54,12 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
@@ -83,12 +95,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -109,6 +123,8 @@ import com.sonora.music.core.AppIconOption
 import com.sonora.music.core.AppLanguage
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AudioQuality
+import com.sonora.music.core.DynamicColorStyle
+import com.sonora.music.core.ExpressiveSeedPalette
 import com.sonora.music.core.PlayerProgressBarStyle
 import com.sonora.music.core.SoundEnhancementPreset
 import com.sonora.music.core.SoundEnhancementSettings
@@ -126,6 +142,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+
+private enum class SettingsPage {
+    HUB,
+    ACCOUNT,
+    APPEARANCE,
+    AUDIO,
+    LIBRARY,
+    UPDATES,
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -170,6 +195,7 @@ fun SettingsScreen(
     )
     val bestSupported = AudioQuality.bestSupported(losslessPlayable, nativeFairPlaySignedIn)
 
+    var activePage by rememberSaveable { mutableStateOf(SettingsPage.HUB) }
     var confirmSignOut by remember { mutableStateOf(false) }
     var confirmNativeSignOut by remember { mutableStateOf(false) }
     var showStorefrontPicker by remember { mutableStateOf(false) }
@@ -617,638 +643,1023 @@ fun SettingsScreen(
         )
     }
 
+    BackHandler(enabled = activePage != SettingsPage.HUB) {
+        activePage = SettingsPage.HUB
+    }
+
+    val topBarTitle = when (activePage) {
+        SettingsPage.HUB -> strings.settings
+        SettingsPage.ACCOUNT -> strings.settingsCategoryAccount
+        SettingsPage.APPEARANCE -> strings.settingsCategoryAppearance
+        SettingsPage.AUDIO -> strings.settingsCategoryAudio
+        SettingsPage.LIBRARY -> strings.settingsCategoryLibrary
+        SettingsPage.UPDATES -> strings.sectionUpdatesAbout
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text(strings.settings, fontWeight = FontWeight.SemiBold) },
+                title = { Text(topBarTitle, fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = {
+                        if (activePage != SettingsPage.HUB) activePage = SettingsPage.HUB else onBack()
+                    }) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
                     }
                 },
             )
         },
     ) { padding ->
-        LazyColumn(
+        AnimatedContent(
+            targetState = activePage,
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = navBottom + 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // ── Account ──────────────────────────────────────────────
-            item { SettingsSectionLabel(strings.sectionAccount) }
-            item {
-                SettingsGroupCard {
-                    val currentSession = session
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.AccountCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(28.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (currentSession == null) "Apple Music" else strings.signedIn,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = if (currentSession == null) {
-                                    strings.signInAccountPrompt
+            transitionSpec = {
+                val forward = targetState != SettingsPage.HUB && initialState == SettingsPage.HUB
+                if (forward) {
+                    (slideInHorizontally(tween(210)) { it / 12 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(160)) { -it / 16 } + fadeOut(tween(120)))
+                } else {
+                    (slideInHorizontally(tween(210)) { -it / 12 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(160)) { it / 16 } + fadeOut(tween(120)))
+                }
+            },
+            label = "settingsPageTransition",
+        ) { page ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = navBottom + 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (page) {
+                    SettingsPage.HUB -> {
+                        item {
+                            val accountSummary = buildString {
+                                if (session != null) {
+                                    append(strings.signedIn)
+                                    append(" · ")
+                                    append(activeStorefront.uppercase())
                                 } else {
-                                    "${storefrontName(currentSession.storefront)} (${currentSession.storefront.uppercase()})"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    append(strings.signInAccountPrompt)
+                                }
+                                if (nativeState.signedIn) append(" · FairPlay")
+                            }
+                            SettingsCategoryCard(
+                                icon = Icons.Rounded.AccountCircle,
+                                title = strings.settingsCategoryAccount,
+                                subtitle = accountSummary,
+                                onClick = { activePage = SettingsPage.ACCOUNT },
                             )
                         }
-                        if (currentSession == null) {
-                            Button(onClick = onSignIn) { Text(strings.signIn) }
-                        } else {
-                            OutlinedButton(onClick = { confirmSignOut = true }) { Text(strings.signOut) }
+                        item {
+                            val appearanceSummary = buildList {
+                                add(strings.themeLabel(settings.themeMode))
+                                add(strings.dynamicColorStyleLabel(settings.dynamicColorStyle))
+                                if (settings.chromeDynamicColorEnabled) {
+                                    add("${settings.chromeDynamicColorPercent}%")
+                                }
+                            }.joinToString(" · ")
+                            SettingsCategoryCard(
+                                icon = Icons.Rounded.Palette,
+                                title = strings.settingsCategoryAppearance,
+                                subtitle = appearanceSummary,
+                                onClick = { activePage = SettingsPage.APPEARANCE },
+                            )
+                        }
+                        item {
+                            val audioSummary = buildList {
+                                add(effectiveStreaming.shortLabel)
+                                if (settings.soundEnhancement.detailRestoration) {
+                                    add(strings.detailRestorationShort)
+                                }
+                                if (settings.soundEnhancement.enabled) {
+                                    add(strings.soundPresetLabel(settings.soundEnhancement.preset))
+                                }
+                            }.joinToString(" · ")
+                            SettingsCategoryCard(
+                                icon = Icons.Rounded.GraphicEq,
+                                title = strings.settingsCategoryAudio,
+                                subtitle = audioSummary,
+                                onClick = { activePage = SettingsPage.AUDIO },
+                            )
+                        }
+                        item {
+                            val librarySummary = strings.playlistStartLabel(settings.playlistStart)
+                            SettingsCategoryCard(
+                                icon = Icons.Rounded.LibraryMusic,
+                                title = strings.settingsCategoryLibrary,
+                                subtitle = librarySummary,
+                                onClick = { activePage = SettingsPage.LIBRARY },
+                            )
+                        }
+                        item {
+                            val availableUpdate = updateState as? UpdateState.Available
+                            val updatesSummary = availableUpdate?.let {
+                                strings.updateAvailableTitle(it.release.version)
+                            } ?: "Sonora v${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}"
+                            SettingsCategoryCard(
+                                icon = Icons.Rounded.SystemUpdate,
+                                title = strings.sectionUpdatesAbout,
+                                subtitle = updatesSummary,
+                                highlightSubtitle = availableUpdate != null,
+                                onClick = { activePage = SettingsPage.UPDATES },
+                            )
                         }
                     }
-                    if (currentSession != null) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        SubscriptionStatusRow(
-                            subscriptionType = currentSession.subscriptionType,
-                            checking = subscriptionChecking,
-                            failed = subscriptionError,
-                            onRetry = { subscriptionRefreshTick++ },
-                        )
-                        KeyValueRow(
-                            label = strings.catalogPlayback,
-                            value = if (currentSession.canPlayCatalog) strings.fullTracks else strings.previewClipsOnly,
-                        )
-                        KeyValueRow(
-                            label = strings.sessionSaved,
-                            value = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
-                                .format(java.util.Date(currentSession.savedAt)),
-                        )
-                    }
-                }
-            }
-            item {
-                SettingsGroupCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(28.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Native FairPlay lossless",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = when {
-                                    !nativeState.available -> "Helper unavailable for this device ABI"
-                                    nativeState.signedIn -> buildString {
-                                        append("Signed in")
-                                        nativeState.accountName?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
-                                        nativeState.region?.takeIf { it.isNotBlank() }?.let { append(" · ${it.uppercase()}") }
+
+                    SettingsPage.ACCOUNT -> {
+                        item { SettingsSectionLabel(strings.sectionAccount) }
+                        item {
+                            SettingsGroupCard {
+                                val currentSession = session
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.AccountCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (currentSession == null) "Apple Music" else strings.signedIn,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = if (currentSession == null) {
+                                                strings.signInAccountPrompt
+                                            } else {
+                                                "${storefrontName(currentSession.storefront)} (${currentSession.storefront.uppercase()})"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
-                                    nativeState.loading -> "Checking native session…"
-                                    else -> "Not signed in"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        when {
-                            !nativeState.available -> Unit
-                            nativeState.loading && !nativeState.signedIn -> {
-                                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                            }
-                            nativeState.signedIn -> {
-                                OutlinedButton(onClick = { confirmNativeSignOut = true }) { Text("Sign out") }
-                            }
-                            else -> {
-                                Button(onClick = {
-                                    nativeError = null
-                                    showNativeLogin = true
-                                }) { Text("Sign in") }
-                            }
-                        }
-                    }
-                    Text(
-                        text = "Apple only issues lossless ALAC keys to native apps. Sonora uses an on-device FairPlay helper (amcore-hiro-go, AGPL-3.0) with 2FA; the session stays in app-private storage. Used for lossless streaming and downloads when available.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            // ── Audio & Playback ─────────────────────────────────────
-            item { SettingsSectionLabel(strings.sectionAudioPlayback) }
-            item {
-                SettingsGroupCard {
-                    QualitySelectorBlock(
-                        title = strings.streamingQuality,
-                        selected = effectiveStreaming,
-                        losslessPlayable = losslessPlayable,
-                        nativeFairPlaySignedIn = nativeFairPlaySignedIn,
-                        transcodesLossless = transcodesLossless,
-                        transcodeOutput = transcodeOutput,
-                        bestSupported = bestSupported,
-                        onSelect = { prefs.setStreamingQuality(it) },
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    QualitySelectorBlock(
-                        title = strings.downloadQuality,
-                        selected = effectiveDownload,
-                        losslessPlayable = losslessPlayable,
-                        nativeFairPlaySignedIn = nativeFairPlaySignedIn,
-                        transcodesLossless = transcodesLossless,
-                        transcodeOutput = transcodeOutput,
-                        bestSupported = bestSupported,
-                        onSelect = { prefs.setDownloadQuality(it) },
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                            .clickable { showPlaylistStartPicker = true }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Column(Modifier.weight(1f)) {
-                            Text(strings.playlistStartTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(strings.playlistStartLabel(settings.playlistStart), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null)
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    SettingsSwitchRow(
-                        title = strings.playlistNumbersTitle,
-                        subtitle = strings.playlistNumbersDescription,
-                        checked = settings.showPlaylistNumbers,
-                        onCheckedChange = prefs::setShowPlaylistNumbers,
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingsSwitchRow(
-                        title = strings.showDownloadQualityBadgeTitle,
-                        subtitle = strings.showDownloadQualityBadgeSubtitle,
-                        checked = settings.showDownloadQualityBadge,
-                        onCheckedChange = { prefs.setShowDownloadQualityBadge(it) },
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SoundEnhancementBlock(
-                        settings = settings.soundEnhancement,
-                        onChange = prefs::setSound,
-                    )
-                    if (!nativeFairPlaySignedIn || !losslessPlayable || transcodesLossless) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                when {
-                                    !nativeFairPlaySignedIn -> Icons.Rounded.Lock
-                                    transcodesLossless -> Icons.Rounded.SyncAlt
-                                    else -> Icons.Rounded.Memory
-                                },
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp).padding(top = 2.dp),
-                            )
-                            Text(
-                                text = when {
-                                    !nativeFairPlaySignedIn && !losslessPlayable ->
-                                        "Lossless and Hi-Res Lossless require Native FairPlay sign-in, and this device does not support lossless playback. Highest supported: ${bestSupported.label} (${bestSupported.shortLabel})."
-                                    !nativeFairPlaySignedIn ->
-                                        "Lossless and Hi-Res Lossless require Native FairPlay sign-in above. Highest supported: ${bestSupported.label} (${bestSupported.shortLabel})."
-                                    transcodesLossless ->
-                                        "Lossless options are transcoded on this device: Apple's ALAC stream is decrypted with Native FairPlay and converted to $transcodeOutput (shown as \"Transcoded\" next to the quality indicator while playing and in downloads)."
-                                    !losslessPlayable ->
-                                        "Lossless playback is unavailable on this device. Highest supported: ${bestSupported.label} (${bestSupported.shortLabel})."
-                                    else -> ""
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // ── Appearance & Now Playing ─────────────────────────────
-            item { SettingsSectionLabel(strings.sectionAppearancePlayer) }
-            item {
-                SettingsGroupCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { showLanguagePicker = true }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(Icons.Rounded.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.language, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                text = strings.languageDisplayName(settings.language, systemLanguage),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(
-                            Icons.Rounded.ChevronRight,
-                            contentDescription = strings.chooseLanguage,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text(strings.theme, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    }
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        val modes = ThemeMode.entries
-                        modes.forEachIndexed { index, mode ->
-                            SegmentedButton(
-                                selected = settings.themeMode == mode,
-                                onClick = { prefs.setThemeMode(mode) },
-                                shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
-                            ) {
-                                Text(
-                                    strings.themeLabel(mode),
-                                    maxLines = 1,
-                                )
+                                    if (currentSession == null) {
+                                        Button(onClick = onSignIn) { Text(strings.signIn) }
+                                    } else {
+                                        OutlinedButton(onClick = { confirmSignOut = true }) { Text(strings.signOut) }
+                                    }
+                                }
+                                if (currentSession != null) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    SubscriptionStatusRow(
+                                        subscriptionType = currentSession.subscriptionType,
+                                        checking = subscriptionChecking,
+                                        failed = subscriptionError,
+                                        onRetry = { subscriptionRefreshTick++ },
+                                    )
+                                    KeyValueRow(
+                                        label = strings.catalogPlayback,
+                                        value = if (currentSession.canPlayCatalog) strings.fullTracks else strings.previewClipsOnly,
+                                    )
+                                    KeyValueRow(
+                                        label = strings.sessionSaved,
+                                        value = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+                                            .format(java.util.Date(currentSession.savedAt)),
+                                    )
+                                }
                             }
                         }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    SettingsSwitchRow(
-                        title = strings.dynamicColor,
-                        subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            strings.dynamicColorSubtitle
-                        } else {
-                            strings.dynamicColorUnsupported
-                        },
-                        checked = settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                        enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                        onCheckedChange = { prefs.setDynamicColor(it) },
-                    )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    SettingsSwitchRow(
-                        title = strings.artworkBgTitle,
-                        subtitle = strings.artworkBgSubtitle,
-                        checked = settings.nowPlayingArtworkBackground,
-                        onCheckedChange = { prefs.setNowPlayingArtworkBackground(it) },
-                    )
-
-                    SettingsSwitchRow(
-                        title = strings.animateBgTitle,
-                        subtitle = strings.animateBgSubtitle,
-                        checked = settings.nowPlayingArtworkBackground && settings.nowPlayingAnimateBackground,
-                        enabled = settings.nowPlayingArtworkBackground,
-                        onCheckedChange = { prefs.setNowPlayingAnimateBackground(it) },
-                    )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                strings.progressBarTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = strings.progressBarStyleLabel(settings.nowPlayingProgressBarStyle),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text(
-                            strings.progressBarSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        val styles = PlayerProgressBarStyle.entries
-                        styles.chunked(2).forEach { rowStyles ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                rowStyles.forEach { style ->
-                                    val selected = settings.nowPlayingProgressBarStyle == style
-                                    Surface(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .clickable { prefs.setNowPlayingProgressBarStyle(style) },
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHigh
-                                        },
-                                        border = if (selected) {
-                                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                                        } else {
-                                            null
-                                        },
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                            ) {
-                                                Text(
-                                                    text = strings.progressBarStyleLabel(style),
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                    maxLines = 1,
-                                                )
-                                                if (selected) {
-                                                    Icon(
-                                                        Icons.Rounded.Check,
-                                                        contentDescription = strings.selected,
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(16.dp),
-                                                    )
+                        item {
+                            SettingsGroupCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Native FairPlay lossless",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = when {
+                                                !nativeState.available -> "Helper unavailable for this device ABI"
+                                                nativeState.signedIn -> buildString {
+                                                    append("Signed in")
+                                                    nativeState.accountName?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+                                                    nativeState.region?.takeIf { it.isNotBlank() }?.let { append(" · ${it.uppercase()}") }
                                                 }
-                                            }
-                                            ProgressStylePreview(style = style)
+                                                nativeState.loading -> "Checking native session…"
+                                                else -> "Not signed in"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    when {
+                                        !nativeState.available -> Unit
+                                        nativeState.loading && !nativeState.signedIn -> {
+                                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                        }
+                                        nativeState.signedIn -> {
+                                            OutlinedButton(onClick = { confirmNativeSignOut = true }) { Text("Sign out") }
+                                        }
+                                        else -> {
+                                            Button(onClick = {
+                                                nativeError = null
+                                                showNativeLogin = true
+                                            }) { Text("Sign in") }
                                         }
                                     }
                                 }
-                                if (rowStyles.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(strings.appIcon, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                text = "${settings.appIcon.label} · ${settings.appIcon.styleTag}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(AppIconOption.entries, key = { it.name }) { option ->
-                                AppIconChoiceTile(
-                                    option = option,
-                                    selected = settings.appIcon == option,
-                                    onClick = {
-                                        if (settings.appIcon != option) {
-                                            prefs.setAppIcon(option)
-                                            iconChangedNote = strings.iconSwitchedNotice(option.label)
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                        if (iconChangedNote != null) {
-                            Text(
-                                text = iconChangedNote.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // ── Catalog ──────────────────────────────────────────────
-            item { SettingsSectionLabel(strings.sectionCatalog) }
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showStorefrontPicker = true }
-                            .padding(horizontal = 18.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(Icons.Rounded.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.storefront, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                            Text(
-                                "${storefrontName(activeStorefront)} (${activeStorefront.uppercase()}) · ${strings.storefrontRegionHint}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(
-                            Icons.Rounded.ChevronRight,
-                            contentDescription = strings.chooseStorefront,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            // ── Updates & About ──────────────────────────────────────
-            item { SettingsSectionLabel(strings.sectionUpdatesAbout) }
-            item {
-                SettingsGroupCard {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Sonora v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                buildString {
-                                    append("Build ${BuildConfig.VERSION_CODE}")
-                                    if (updater.isConfigured) append(" · ${updater.githubRepo}")
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    SettingsSwitchRow(
-                        title = strings.checkUpdatesStartupTitle,
-                        subtitle = strings.checkUpdatesStartupSubtitle,
-                        checked = settings.checkUpdatesOnStartup,
-                        onCheckedChange = { prefs.setCheckUpdatesOnStartup(it) },
-                    )
-
-                    when (val state = updateState) {
-                        UpdateState.Idle -> {
-                            OutlinedButton(onClick = { updater.checkForUpdates(manual = true) }) {
-                                Text(strings.checkForUpdates)
-                            }
-                        }
-                        UpdateState.Checking -> {
-                            InlineLoading(label = strings.checkingReleases)
-                        }
-                        is UpdateState.UpToDate -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
                                 Text(
-                                    text = strings.upToDateText(state.currentVersion),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { updater.checkForUpdates(manual = true) }) {
-                                    Text(strings.checkAgain, maxLines = 1, softWrap = false)
-                                }
-                            }
-                        }
-                        is UpdateState.Available -> {
-                            Text(
-                                "${strings.updateAvailableTitle(state.release.version)} (${state.release.title})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            if (state.release.notes.isNotBlank()) {
-                                Text(
-                                    state.release.notes,
+                                    text = "Apple only issues lossless ALAC keys to native apps. Sonora uses an on-device FairPlay helper (amcore-hiro-go, AGPL-3.0) with 2FA; the session stays in app-private storage. Used for lossless streaming and downloads when available.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (!state.release.apkUrl.isNullOrBlank()) {
-                                    Button(onClick = { onUpdate(state.release) }) {
-                                        val sizeHint = state.release.apkSizeBytes.takeIf { it > 0L }
-                                            ?.let { " (${formatBytes(it)})" }.orEmpty()
-                                        Text("${strings.installUpdate}$sizeHint")
-                                    }
-                                }
-                                if (state.release.htmlUrl.isNotBlank()) {
-                                    OutlinedButton(onClick = {
-                                        try {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.release.htmlUrl)))
-                                        } catch (_: Exception) {
-                                        }
-                                    }) {
-                                        Text(strings.viewOnGitHub)
-                                    }
-                                }
-                            }
                         }
-                        is UpdateState.Downloading -> {
-                            Text(
-                                "${strings.downloadingVersionTitle(state.release.version)}… ${(state.progress * 100).toInt()}%",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            LinearProgressIndicator(
-                                progress = { state.progress.coerceIn(0f, 1f) },
+                        item { SettingsSectionLabel(strings.sectionCatalog) }
+                        item {
+                            Card(
                                 modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        is UpdateState.Installing -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                shape = RoundedCornerShape(24.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                             ) {
-                                Text(strings.installingUpdate, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { updater.cancelInstall() }) {
-                                    Text(strings.cancel)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showStorefrontPicker = true }
+                                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(strings.storefront, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            "${storefrontName(activeStorefront)} (${activeStorefront.uppercase()}) · ${strings.storefrontRegionHint}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.Rounded.ChevronRight,
+                                        contentDescription = strings.chooseStorefront,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
-                        is UpdateState.Error -> {
-                            Text(
-                                state.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { updater.checkForUpdates(manual = true) }) {
-                                    Text(strings.retry)
+                    }
+
+                    SettingsPage.AUDIO -> {
+                        item { SettingsSectionLabel(strings.settingsGroupAudioQuality) }
+                        item {
+                            SettingsGroupCard {
+                                QualitySelectorBlock(
+                                    title = strings.streamingQuality,
+                                    selected = effectiveStreaming,
+                                    losslessPlayable = losslessPlayable,
+                                    nativeFairPlaySignedIn = nativeFairPlaySignedIn,
+                                    transcodesLossless = transcodesLossless,
+                                    transcodeOutput = transcodeOutput,
+                                    bestSupported = bestSupported,
+                                    onSelect = { prefs.setStreamingQuality(it) },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                QualitySelectorBlock(
+                                    title = strings.downloadQuality,
+                                    selected = effectiveDownload,
+                                    losslessPlayable = losslessPlayable,
+                                    nativeFairPlaySignedIn = nativeFairPlaySignedIn,
+                                    transcodesLossless = transcodesLossless,
+                                    transcodeOutput = transcodeOutput,
+                                    bestSupported = bestSupported,
+                                    onSelect = { prefs.setDownloadQuality(it) },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                SettingsSwitchRow(
+                                    title = strings.showDownloadQualityBadgeTitle,
+                                    subtitle = strings.showDownloadQualityBadgeSubtitle,
+                                    checked = settings.showDownloadQualityBadge,
+                                    onCheckedChange = { prefs.setShowDownloadQualityBadge(it) },
+                                )
+                                if (!nativeFairPlaySignedIn || !losslessPlayable || transcodesLossless) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            when {
+                                                !nativeFairPlaySignedIn -> Icons.Rounded.Lock
+                                                transcodesLossless -> Icons.Rounded.SyncAlt
+                                                else -> Icons.Rounded.Memory
+                                            },
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp).padding(top = 2.dp),
+                                        )
+                                        Text(
+                                            text = when {
+                                                !nativeFairPlaySignedIn && !losslessPlayable ->
+                                                    "Lossless and Hi-Res Lossless require Native FairPlay sign-in, and this device does not support lossless playback. Highest supported: ${bestSupported.label} (${bestSupported.shortLabel})."
+                                                !nativeFairPlaySignedIn ->
+                                                    "Lossless and Hi-Res Lossless require Native FairPlay sign-in in Account & Region. Highest supported: ${bestSupported.label} (${bestSupported.shortLabel})."
+                                                transcodesLossless ->
+                                                    "Lossless options are transcoded on this device: Apple's ALAC stream is decrypted with Native FairPlay and converted to $transcodeOutput (shown as \"Transcoded\" next to the quality indicator while playing and in downloads)."
+                                                !losslessPlayable ->
+                                                    "Lossless playback is unavailable on this device. Highest supported: ${bestSupported.label} (${bestSupported.shortLabel})."
+                                                else -> ""
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
-                                updater.releasesPageUrl?.let { url ->
-                                    TextButton(onClick = {
-                                        try {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                        } catch (_: Exception) {
+                            }
+                        }
+                        item { SettingsSectionLabel(strings.soundEnhancementTitle) }
+                        item {
+                            SettingsGroupCard {
+                                SoundEnhancementBlock(
+                                    settings = settings.soundEnhancement,
+                                    onChange = prefs::setSound,
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsPage.LIBRARY -> {
+                        item { SettingsSectionLabel(strings.settingsCategoryLibrary) }
+                        item {
+                            SettingsGroupCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                        .clickable { showPlaylistStartPicker = true }.padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(strings.playlistStartTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            strings.playlistStartLabel(settings.playlistStart),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                SettingsSwitchRow(
+                                    title = strings.playlistNumbersTitle,
+                                    subtitle = strings.playlistNumbersDescription,
+                                    checked = settings.showPlaylistNumbers,
+                                    onCheckedChange = prefs::setShowPlaylistNumbers,
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsPage.APPEARANCE -> {
+                        item { SettingsSectionLabel(strings.settingsGroupDynamicColors) }
+                        item {
+                            SettingsGroupCard {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Text(strings.theme, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                }
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    val modes = ThemeMode.entries
+                                    modes.forEachIndexed { index, mode ->
+                                        SegmentedButton(
+                                            selected = settings.themeMode == mode,
+                                            onClick = { prefs.setThemeMode(mode) },
+                                            shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                                        ) {
+                                            Text(strings.themeLabel(mode), maxLines = 1)
                                         }
-                                    }) {
-                                        Text(strings.openGitHub)
+                                    }
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                val wallpaperDynamicActive = settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                                SettingsSwitchRow(
+                                    title = strings.dynamicColor,
+                                    subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        strings.dynamicColorSubtitle
+                                    } else {
+                                        strings.dynamicColorUnsupported
+                                    },
+                                    checked = wallpaperDynamicActive,
+                                    enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                                    onCheckedChange = { prefs.setDynamicColor(it) },
+                                )
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = strings.dynamicColorStyleTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                                    ) {
+                                        DynamicColorStyle.entries.forEach { style ->
+                                            val selected = settings.dynamicColorStyle == style
+                                            FilterChip(
+                                                selected = selected,
+                                                onClick = { prefs.setDynamicColorStyle(style) },
+                                                label = { Text(strings.dynamicColorStyleLabel(style)) },
+                                                leadingIcon = if (selected) {
+                                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                                } else null,
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = strings.dynamicColorStyleHint(settings.dynamicColorStyle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                if (!wallpaperDynamicActive) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = strings.expressivePaletteTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            ExpressiveSeedPalette.entries.forEach { seed ->
+                                                val selected = settings.expressiveSeedPalette == seed
+                                                val swatch = Color(seed.seedArgb)
+                                                Surface(
+                                                    onClick = { prefs.setExpressiveSeedPalette(seed) },
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = if (selected) {
+                                                        MaterialTheme.colorScheme.secondaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                                    },
+                                                    border = if (selected) {
+                                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                                    } else null,
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(16.dp)
+                                                                .clip(CircleShape)
+                                                                .background(swatch),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            if (selected) {
+                                                                Icon(
+                                                                    Icons.Rounded.Check,
+                                                                    contentDescription = null,
+                                                                    tint = Color.White,
+                                                                    modifier = Modifier.size(11.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = strings.expressiveSeedLabel(seed),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                SettingsSwitchRow(
+                                    title = strings.chromeDynamicColorTitle,
+                                    subtitle = strings.chromeDynamicColorSubtitle,
+                                    checked = settings.chromeDynamicColorEnabled,
+                                    onCheckedChange = { prefs.setChromeDynamicColorEnabled(it) },
+                                )
+                                if (settings.chromeDynamicColorEnabled) {
+                                    SoundBoostSlider(
+                                        label = strings.chromeDynamicColorPercentLabel,
+                                        percent = settings.chromeDynamicColorPercent,
+                                        onPercentChange = { prefs.setChromeDynamicColorPercent(it) },
+                                        signed = false,
+                                        steps = 19,
+                                    )
+                                    ChromeTintLivePreview(
+                                        enabled = settings.chromeDynamicColorEnabled,
+                                        percent = settings.chromeDynamicColorPercent,
+                                    )
+                                }
+                            }
+                        }
+
+                        item { SettingsSectionLabel(strings.settingsGroupNowPlaying) }
+                        item {
+                            SettingsGroupCard {
+                                SettingsSwitchRow(
+                                    title = strings.artworkBgTitle,
+                                    subtitle = strings.artworkBgSubtitle,
+                                    checked = settings.nowPlayingArtworkBackground,
+                                    onCheckedChange = { prefs.setNowPlayingArtworkBackground(it) },
+                                )
+                                SettingsSwitchRow(
+                                    title = strings.animateBgTitle,
+                                    subtitle = strings.animateBgSubtitle,
+                                    checked = settings.nowPlayingArtworkBackground && settings.nowPlayingAnimateBackground,
+                                    enabled = settings.nowPlayingArtworkBackground,
+                                    onCheckedChange = { prefs.setNowPlayingAnimateBackground(it) },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            strings.progressBarTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = strings.progressBarStyleLabel(settings.nowPlayingProgressBarStyle),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text(
+                                        strings.progressBarSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    val styles = PlayerProgressBarStyle.entries
+                                    styles.chunked(2).forEach { rowStyles ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            rowStyles.forEach { style ->
+                                                val selected = settings.nowPlayingProgressBarStyle == style
+                                                Surface(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(16.dp))
+                                                        .clickable { prefs.setNowPlayingProgressBarStyle(style) },
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = if (selected) {
+                                                        MaterialTheme.colorScheme.primaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                                    },
+                                                    border = if (selected) {
+                                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                                    } else null,
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                        ) {
+                                                            Text(
+                                                                text = strings.progressBarStyleLabel(style),
+                                                                style = MaterialTheme.typography.titleSmall,
+                                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                                maxLines = 1,
+                                                            )
+                                                            if (selected) {
+                                                                Icon(
+                                                                    Icons.Rounded.Check,
+                                                                    contentDescription = strings.selected,
+                                                                    tint = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(16.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                        ProgressStylePreview(style = style)
+                                                    }
+                                                }
+                                            }
+                                            if (rowStyles.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item { SettingsSectionLabel(strings.settingsGroupAppAndLanguage) }
+                        item {
+                            SettingsGroupCard {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { showLanguagePicker = true }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(strings.language, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = strings.languageDisplayName(settings.language, systemLanguage),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.Rounded.ChevronRight,
+                                        contentDescription = strings.chooseLanguage,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(strings.appIcon, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = "${settings.appIcon.label} · ${settings.appIcon.styleTag}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        items(AppIconOption.entries, key = { it.name }) { option ->
+                                            AppIconChoiceTile(
+                                                option = option,
+                                                selected = settings.appIcon == option,
+                                                onClick = {
+                                                    if (settings.appIcon != option) {
+                                                        prefs.setAppIcon(option)
+                                                        iconChangedNote = strings.iconSwitchedNotice(option.label)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                    if (iconChangedNote != null) {
+                                        Text(
+                                            text = iconChangedNote.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
                                     }
                                 }
                             }
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SettingsPage.UPDATES -> {
+                        item { SettingsSectionLabel(strings.sectionUpdatesAbout) }
+                        item {
+                            SettingsGroupCard {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Sonora v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            buildString {
+                                                append("Build ${BuildConfig.VERSION_CODE}")
+                                                if (updater.isConfigured) append(" · ${updater.githubRepo}")
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
 
-                    Row(
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                                SettingsSwitchRow(
+                                    title = strings.checkUpdatesStartupTitle,
+                                    subtitle = strings.checkUpdatesStartupSubtitle,
+                                    checked = settings.checkUpdatesOnStartup,
+                                    onCheckedChange = { prefs.setCheckUpdatesOnStartup(it) },
+                                )
+
+                                when (val state = updateState) {
+                                    UpdateState.Idle -> {
+                                        OutlinedButton(onClick = { updater.checkForUpdates(manual = true) }) {
+                                            Text(strings.checkForUpdates)
+                                        }
+                                    }
+                                    UpdateState.Checking -> {
+                                        InlineLoading(label = strings.checkingReleases)
+                                    }
+                                    is UpdateState.UpToDate -> {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            Text(
+                                                text = strings.upToDateText(state.currentVersion),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            TextButton(onClick = { updater.checkForUpdates(manual = true) }) {
+                                                Text(strings.checkAgain, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
+                                    is UpdateState.Available -> {
+                                        Text(
+                                            "${strings.updateAvailableTitle(state.release.version)} (${state.release.title})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        if (state.release.notes.isNotBlank()) {
+                                            Text(
+                                                state.release.notes,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (!state.release.apkUrl.isNullOrBlank()) {
+                                                Button(onClick = { onUpdate(state.release) }) {
+                                                    val sizeHint = state.release.apkSizeBytes.takeIf { it > 0L }
+                                                        ?.let { " (${formatBytes(it)})" }.orEmpty()
+                                                    Text("${strings.installUpdate}$sizeHint")
+                                                }
+                                            }
+                                            if (state.release.htmlUrl.isNotBlank()) {
+                                                OutlinedButton(onClick = {
+                                                    try {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.release.htmlUrl)))
+                                                    } catch (_: Exception) {
+                                                    }
+                                                }) {
+                                                    Text(strings.viewOnGitHub)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    is UpdateState.Downloading -> {
+                                        Text(
+                                            "${strings.downloadingVersionTitle(state.release.version)}… ${(state.progress * 100).toInt()}%",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        LinearProgressIndicator(
+                                            progress = { state.progress.coerceIn(0f, 1f) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    is UpdateState.Installing -> {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(strings.installingUpdate, modifier = Modifier.weight(1f))
+                                            TextButton(onClick = { updater.cancelInstall() }) {
+                                                Text(strings.cancel)
+                                            }
+                                        }
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                    is UpdateState.Error -> {
+                                        Text(
+                                            state.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(onClick = { updater.checkForUpdates(manual = true) }) {
+                                                Text(strings.retry)
+                                            }
+                                            updater.releasesPageUrl?.let { url ->
+                                                TextButton(onClick = {
+                                                    try {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                    } catch (_: Exception) {
+                                                    }
+                                                }) {
+                                                    Text(strings.openGitHub)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Info,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp).padding(top = 2.dp),
+                                    )
+                                    Text(
+                                        strings.aboutFooter,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCategoryCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    highlightSubtitle: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                modifier = Modifier.size(44.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (highlightSubtitle) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = if (highlightSubtitle) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChromeTintLivePreview(
+    enabled: Boolean,
+    percent: Int,
+) {
+    val colors = chromeBarColors(MaterialTheme.colorScheme, enabled, percent)
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = colors.container,
+            contentColor = colors.content,
+            border = colors.border?.let { BorderStroke(1.dp, it) },
+            tonalElevation = 2.dp,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.Rounded.Info,
+                            Icons.Rounded.MusicNote,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp).padding(top = 2.dp),
-                        )
-                        Text(
-                            strings.aboutFooter,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = colors.content,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Sonora",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.content,
+                    )
+                    Text(
+                        text = "AAC 256k · $percent%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.secondaryContent,
+                    )
+                }
+                Icon(
+                    Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = colors.content,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Surface(
+            shape = CircleShape,
+            color = colors.container,
+            contentColor = colors.secondaryContent,
+            border = colors.border?.let { BorderStroke(1.dp, it) },
+            tonalElevation = 2.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) {
+                    Text(
+                        text = "Home",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                Box(Modifier.size(8.dp).clip(CircleShape).background(colors.secondaryContent.copy(alpha = 0.65f)))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(colors.secondaryContent.copy(alpha = 0.65f)))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(colors.secondaryContent.copy(alpha = 0.65f)))
             }
         }
     }
@@ -1579,6 +1990,7 @@ private fun SoundBoostSlider(
     percent: Int,
     onPercentChange: (Int) -> Unit,
     signed: Boolean = false,
+    steps: Int = if (signed) 19 else 9,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
@@ -1600,7 +2012,7 @@ private fun SoundBoostSlider(
                 if (rounded != percent) onPercentChange(rounded)
             },
             valueRange = if (signed) -100f..100f else 0f..100f,
-            steps = if (signed) 19 else 9,
+            steps = steps,
         )
     }
 }

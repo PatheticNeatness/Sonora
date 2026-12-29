@@ -6,8 +6,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import com.sonora.music.core.AlbumSortOption
 import com.sonora.music.core.AppLanguage
 import com.sonora.music.core.AudioQuality
+import com.sonora.music.core.DynamicColorStyle
+import com.sonora.music.core.ExpressiveSeedPalette
 import com.sonora.music.core.PlayerProgressBarStyle
 import com.sonora.music.core.PlaylistSortOption
+import com.sonora.music.core.SongDownloadFilter
 import com.sonora.music.core.SongSortOption
 import com.sonora.music.core.SoundEnhancementPreset
 import com.sonora.music.core.ThemeMode
@@ -622,6 +625,343 @@ class SonoraStrings(
             "fr" -> "AudioTrack indique la sortie de l’application. Format final après Android ou Bluetooth inconnu."
             "ko" -> "AudioTrack은 앱 출력입니다. Android 또는 Bluetooth 처리 후 최종 형식은 알 수 없습니다."
             else -> "AudioTrack shows the app output. Final device format after Android or Bluetooth processing is unknown."
+        }
+
+    // ── Sync progress & timestamps ───────────────────────────────
+    val syncingLibraryLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Синхронизация медиатеки…"
+            "fr" -> "Synchronisation de la bibliothèque…"
+            "ko" -> "보관함 동기화 중…"
+            else -> "Syncing library…"
+        }
+
+    fun syncingPlaylistLabel(title: String): String = when (languageCode) {
+        "ru" -> "Синхронизация «$title»…"
+        "fr" -> "Synchronisation de « $title »…"
+        "ko" -> "‘$title’ 동기화 중…"
+        else -> "Syncing “$title”…"
+    }
+
+    val syncNotificationChannel: String
+        get() = when (languageCode) {
+            "ru" -> "Синхронизация медиатеки"
+            "fr" -> "Synchronisation de la bibliothèque"
+            "ko" -> "보관함 동기화"
+            else -> "Library sync"
+        }
+
+    val syncNotificationTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Синхронизация Sonora"
+            "fr" -> "Synchronisation Sonora"
+            "ko" -> "Sonora 동기화"
+            else -> "Syncing Sonora"
+        }
+
+    fun formatLastSynced(timestampMs: Long?, nowMs: Long = System.currentTimeMillis()): String? {
+        if (timestampMs == null || timestampMs <= 0L) return null
+        val locale = when (languageCode) {
+            "ru" -> Locale.forLanguageTag("ru")
+            "fr" -> Locale.FRENCH
+            "ko" -> Locale.KOREAN
+            else -> Locale.ENGLISH
+        }
+        val calNow = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
+        val calThen = java.util.Calendar.getInstance().apply { timeInMillis = timestampMs }
+        val sameDay = calNow.get(java.util.Calendar.YEAR) == calThen.get(java.util.Calendar.YEAR) &&
+            calNow.get(java.util.Calendar.DAY_OF_YEAR) == calThen.get(java.util.Calendar.DAY_OF_YEAR)
+        val calYesterday = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }
+        val yesterday = calYesterday.get(java.util.Calendar.YEAR) == calThen.get(java.util.Calendar.YEAR) &&
+            calYesterday.get(java.util.Calendar.DAY_OF_YEAR) == calThen.get(java.util.Calendar.DAY_OF_YEAR)
+        val timeText = java.text.SimpleDateFormat("HH:mm", locale).format(java.util.Date(timestampMs))
+        val dateText = java.text.SimpleDateFormat("d MMM, HH:mm", locale).format(java.util.Date(timestampMs))
+        return when {
+            sameDay -> when (languageCode) {
+                "ru" -> "Синхр. сегодня, $timeText"
+                "fr" -> "Synchro aujourd’hui, $timeText"
+                "ko" -> "오늘 $timeText 동기화"
+                else -> "Synced today, $timeText"
+            }
+            yesterday -> when (languageCode) {
+                "ru" -> "Синхр. вчера, $timeText"
+                "fr" -> "Synchro hier, $timeText"
+                "ko" -> "어제 $timeText 동기화"
+                else -> "Synced yesterday, $timeText"
+            }
+            else -> when (languageCode) {
+                "ru" -> "Синхр. $dateText"
+                "fr" -> "Synchro le $dateText"
+                "ko" -> "$dateText 동기화"
+                else -> "Synced $dateText"
+            }
+        }
+    }
+
+    // ── Library Songs counts & download filter ───────────────────
+    fun songsOfflineSummary(total: Int, offline: Int): String = when (languageCode) {
+        "ru" -> "${trackCountText(total)} · $offline офлайн"
+        "fr" -> "${trackCountText(total)} · $offline hors ligne"
+        "ko" -> "${trackCountText(total)} · 오프라인 $offline"
+        else -> "${trackCountText(total)} · $offline offline"
+    }
+
+    fun songDownloadFilterLabel(filter: SongDownloadFilter): String = when (filter) {
+        SongDownloadFilter.ALL -> when (languageCode) {
+            "ru" -> "Все"
+            "fr" -> "Tous"
+            "ko" -> "전체"
+            else -> "All"
+        }
+        SongDownloadFilter.DOWNLOADED -> when (languageCode) {
+            "ru" -> "Загруженные"
+            "fr" -> "Téléchargés"
+            "ko" -> "다운로드됨"
+            else -> "Downloaded"
+        }
+        SongDownloadFilter.NOT_DOWNLOADED -> when (languageCode) {
+            "ru" -> "Не загруженные"
+            "fr" -> "Non téléchargés"
+            "ko" -> "미다운로드"
+            else -> "Not downloaded"
+        }
+    }
+
+    val noDownloadedSongsTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Нет загруженных песен"
+            "fr" -> "Aucun titre téléchargé"
+            "ko" -> "다운로드된 노래 없음"
+            else -> "No downloaded songs"
+        }
+
+    val noDownloadedSongsMessage: String
+        get() = when (languageCode) {
+            "ru" -> "Скачайте треки, чтобы они появились в этом фильтре и были доступны офлайн."
+            "fr" -> "Téléchargez des titres pour les voir ici et les écouter hors ligne."
+            "ko" -> "오프라인으로 들을 수 있도록 노래를 다운로드하면 여기에 표시됩니다."
+            else -> "Download songs to see them here and listen offline."
+        }
+
+    val allSongsDownloadedTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Все песни уже загружены"
+            "fr" -> "Tous les titres sont déjà téléchargés"
+            "ko" -> "모든 노래가 이미 다운로드됨"
+            else -> "All songs are downloaded"
+        }
+
+    val allSongsDownloadedMessage: String
+        get() = when (languageCode) {
+            "ru" -> "Все песни в вашей медиатеке доступны офлайн."
+            "fr" -> "Tous les titres de votre bibliothèque sont disponibles hors ligne."
+            "ko" -> "보관함의 모든 노래를 오프라인에서 재생할 수 있습니다."
+            else -> "Every song in your library is already available offline."
+        }
+
+    val showAllSongs: String
+        get() = when (languageCode) {
+            "ru" -> "Показать все"
+            "fr" -> "Tout afficher"
+            "ko" -> "전체 보기"
+            else -> "Show all"
+        }
+
+    // ── Material 3 Expressive dynamic colors & chrome tint ───────
+    val dynamicColorStyleTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Стиль Material 3 Expressive"
+            "fr" -> "Style Material 3 Expressive"
+            "ko" -> "Material 3 Expressive 스타일"
+            else -> "Material 3 Expressive style"
+        }
+
+    fun dynamicColorStyleLabel(style: DynamicColorStyle): String = when (style) {
+        DynamicColorStyle.EXPRESSIVE -> when (languageCode) {
+            "ru" -> "Выразительный"
+            "fr" -> "Expressif"
+            "ko" -> "익스프레시브"
+            else -> "Expressive"
+        }
+        DynamicColorStyle.TONAL -> when (languageCode) {
+            "ru" -> "Сбалансированный"
+            "fr" -> "Tonal"
+            "ko" -> "토널"
+            else -> "Tonal"
+        }
+        DynamicColorStyle.VIBRANT -> when (languageCode) {
+            "ru" -> "Насыщенный"
+            "fr" -> "Vibrant"
+            "ko" -> "선명하게"
+            else -> "Vibrant"
+        }
+        DynamicColorStyle.MONOCHROME -> when (languageCode) {
+            "ru" -> "Монохром"
+            "fr" -> "Monochrome"
+            "ko" -> "모노크롬"
+            else -> "Monochrome"
+        }
+    }
+
+    fun dynamicColorStyleHint(style: DynamicColorStyle): String = when (style) {
+        DynamicColorStyle.EXPRESSIVE -> when (languageCode) {
+            "ru" -> "Яркие акценты и контрастная дополнительная палитра Material 3 Expressive."
+            "fr" -> "Accents vifs et teintes tertiaires contrastées Material 3 Expressive."
+            "ko" -> "풍부한 강조색과 대비되는 보조 팔레트를 사용하는 Material 3 Expressive 스타일."
+            else -> "Playful chroma and contrasting tertiary accents in Material 3 Expressive style."
+        }
+        DynamicColorStyle.TONAL -> when (languageCode) {
+            "ru" -> "Спокойная стандартная палитра Material You."
+            "fr" -> "Palette Material You standard et équilibrée."
+            "ko" -> "차분하고 균형 잡힌 기본 Material You 팔레트."
+            else -> "Balanced standard Material You tonal palette."
+        }
+        DynamicColorStyle.VIBRANT -> when (languageCode) {
+            "ru" -> "Максимально сочные акценты и тонированные поверхности."
+            "fr" -> "Couleurs d’accent très riches et surfaces teintées."
+            "ko" -> "강조색과 표면 색조의 채도를 높인 생생한 팔레트."
+            else -> "Bold, high-chroma accents and richer tinted containers."
+        }
+        DynamicColorStyle.MONOCHROME -> when (languageCode) {
+            "ru" -> "Спокойная нейтральная палитра без лишних цветов."
+            "fr" -> "Palette neutre et sobre à faible saturation."
+            "ko" -> "채도를 낮춘 차분한 무채색 팔레트."
+            else -> "Minimal low-saturation palette for a quiet studio look."
+        }
+    }
+
+    val expressivePaletteTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Акцентный цвет (без обоев)"
+            "fr" -> "Couleur d’accent (hors fond d’écran)"
+            "ko" -> "기본 강조색 (배경화면 미사용 시)"
+            else -> "Accent palette (when wallpaper color is off)"
+        }
+
+    fun expressiveSeedLabel(palette: ExpressiveSeedPalette): String = when (palette) {
+        ExpressiveSeedPalette.SONORA -> "Sonora"
+        ExpressiveSeedPalette.CORAL -> when (languageCode) {
+            "ru" -> "Коралл"
+            "fr" -> "Corail"
+            "ko" -> "코랄"
+            else -> "Coral"
+        }
+        ExpressiveSeedPalette.VIOLET -> when (languageCode) {
+            "ru" -> "Фиолет"
+            "fr" -> "Violet"
+            "ko" -> "바이올렛"
+            else -> "Violet"
+        }
+        ExpressiveSeedPalette.OCEAN -> when (languageCode) {
+            "ru" -> "Океан"
+            "fr" -> "Océan"
+            "ko" -> "오션"
+            else -> "Ocean"
+        }
+        ExpressiveSeedPalette.EMERALD -> when (languageCode) {
+            "ru" -> "Изумруд"
+            "fr" -> "Émeraude"
+            "ko" -> "에메랄드"
+            else -> "Emerald"
+        }
+        ExpressiveSeedPalette.AMBER -> when (languageCode) {
+            "ru" -> "Янтарь"
+            "fr" -> "Ambre"
+            "ko" -> "앰버"
+            else -> "Amber"
+        }
+    }
+
+    val chromeDynamicColorTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Динамический цвет мини-плеера и нижней панели"
+            "fr" -> "Couleur dynamique du mini-lecteur et de la barre"
+            "ko" -> "미니 플레이어 및 하단 바 다이내믹 컬러"
+            else -> "Miniplayer & bottom bar dynamic color"
+        }
+
+    val chromeDynamicColorSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Тонировать мини-плеер и плавающую навигацию в динамический акцент"
+            "fr" -> "Teinter le mini-lecteur et la barre flottante avec la couleur dynamique"
+            "ko" -> "미니 플레이어와 하단 내비게이션 바에 다이내믹 컬러 색조 적용"
+            else -> "Tint the miniplayer and floating navigation bar with the active dynamic palette"
+        }
+
+    val chromeDynamicColorPercentLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Интенсивность цвета"
+            "fr" -> "Intensité de la couleur"
+            "ko" -> "색상 적용 비율"
+            else -> "Color intensity"
+        }
+
+    // ── Reorganized Settings hub categories ──────────────────────
+    val settingsCategoryAccount: String
+        get() = when (languageCode) {
+            "ru" -> "Аккаунт и регион"
+            "fr" -> "Compte et région"
+            "ko" -> "계정 및 지역"
+            else -> "Account & Region"
+        }
+
+    val settingsCategoryAppearance: String
+        get() = when (languageCode) {
+            "ru" -> "Оформление и цвета"
+            "fr" -> "Apparence et couleurs"
+            "ko" -> "외관 및 색상"
+            else -> "Appearance & Colors"
+        }
+
+    val settingsCategoryAudio: String
+        get() = when (languageCode) {
+            "ru" -> "Звук и качество"
+            "fr" -> "Audio et amélioration"
+            "ko" -> "오디오 및 음질 향상"
+            else -> "Audio & Sound"
+        }
+
+    val settingsCategoryLibrary: String
+        get() = when (languageCode) {
+            "ru" -> "Медиатека и плейлисты"
+            "fr" -> "Bibliothèque et playlists"
+            "ko" -> "보관함 및 플레이리스트"
+            else -> "Library & Playlists"
+        }
+
+    val settingsGroupNowPlaying: String
+        get() = when (languageCode) {
+            "ru" -> "Экран плеера"
+            "fr" -> "Lecteur plein écran"
+            "ko" -> "지금 재생 중 화면"
+            else -> "Now Playing"
+        }
+
+    val settingsGroupAppAndLanguage: String
+        get() = when (languageCode) {
+            "ru" -> "Значок и язык"
+            "fr" -> "Icône et langue"
+            "ko" -> "앱 아이콘 및 언어"
+            else -> "App Icon & Language"
+        }
+
+    val settingsGroupAudioQuality: String
+        get() = when (languageCode) {
+            "ru" -> "Качество аудио"
+            "fr" -> "Qualité audio"
+            "ko" -> "오디오 음질"
+            else -> "Audio Quality"
+        }
+
+    val settingsGroupDynamicColors: String
+        get() = when (languageCode) {
+            "ru" -> "Динамические цвета и панели"
+            "fr" -> "Couleurs dynamiques et barres"
+            "ko" -> "다이내믹 컬러 및 하단 바"
+            else -> "Dynamic Colors & Bars"
         }
 
     fun licenseCheckResult(requested: Int, failed: Int): String {

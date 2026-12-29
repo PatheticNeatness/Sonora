@@ -9,6 +9,19 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+enum class DynamicColorStyle { EXPRESSIVE, TONAL, VIBRANT, MONOCHROME }
+
+enum class ExpressiveSeedPalette(val seedArgb: Long) {
+    SONORA(0xFFFF7A45),
+    CORAL(0xFFE9566D),
+    VIOLET(0xFF7B61FF),
+    OCEAN(0xFF2E86DE),
+    EMERALD(0xFF1F9D75),
+    AMBER(0xFFE09F24),
+}
+
+enum class SongDownloadFilter { ALL, DOWNLOADED, NOT_DOWNLOADED }
+
 enum class AppLanguage(val tag: String, val nativeName: String) {
     SYSTEM("system", "System"),
     ENGLISH("en", "English"),
@@ -30,6 +43,10 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val dynamicColor: Boolean = true,
+    val dynamicColorStyle: DynamicColorStyle = DynamicColorStyle.EXPRESSIVE,
+    val expressiveSeedPalette: ExpressiveSeedPalette = ExpressiveSeedPalette.SONORA,
+    val chromeDynamicColorEnabled: Boolean = false,
+    val chromeDynamicColorPercent: Int = 50,
     val preferredStorefront: String = "",
     val streamingQuality: AudioQuality = AudioQuality.HIGH,
     val downloadQuality: AudioQuality = AudioQuality.HIGH,
@@ -70,6 +87,10 @@ class AppPrefs(context: Context) {
             themeMode = theme,
             language = readEnum(KEY_LANGUAGE, AppLanguage.SYSTEM),
             dynamicColor = prefs.getBoolean(KEY_DYNAMIC, true),
+            dynamicColorStyle = readEnum(KEY_DYNAMIC_STYLE, DynamicColorStyle.EXPRESSIVE),
+            expressiveSeedPalette = readEnum(KEY_EXPRESSIVE_SEED, ExpressiveSeedPalette.SONORA),
+            chromeDynamicColorEnabled = prefs.getBoolean(KEY_CHROME_DYNAMIC_ENABLED, false),
+            chromeDynamicColorPercent = prefs.getInt(KEY_CHROME_DYNAMIC_PERCENT, 50).coerceIn(0, 100),
             preferredStorefront = prefs.getString(KEY_STOREFRONT, "") ?: "",
             streamingQuality = readQuality(KEY_STREAMING_QUALITY, AudioQuality.HIGH),
             downloadQuality = readQuality(KEY_DOWNLOAD_QUALITY, AudioQuality.HIGH),
@@ -139,6 +160,27 @@ class AppPrefs(context: Context) {
     fun setDynamicColor(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_DYNAMIC, enabled).apply()
         _settings.value = _settings.value.copy(dynamicColor = enabled)
+    }
+
+    fun setDynamicColorStyle(style: DynamicColorStyle) {
+        prefs.edit().putString(KEY_DYNAMIC_STYLE, style.name).apply()
+        _settings.value = _settings.value.copy(dynamicColorStyle = style)
+    }
+
+    fun setExpressiveSeedPalette(palette: ExpressiveSeedPalette) {
+        prefs.edit().putString(KEY_EXPRESSIVE_SEED, palette.name).apply()
+        _settings.value = _settings.value.copy(expressiveSeedPalette = palette)
+    }
+
+    fun setChromeDynamicColorEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CHROME_DYNAMIC_ENABLED, enabled).apply()
+        _settings.value = _settings.value.copy(chromeDynamicColorEnabled = enabled)
+    }
+
+    fun setChromeDynamicColorPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        prefs.edit().putInt(KEY_CHROME_DYNAMIC_PERCENT, clamped).apply()
+        _settings.value = _settings.value.copy(chromeDynamicColorPercent = clamped)
     }
 
     fun setPreferredStorefront(code: String) {
@@ -333,6 +375,10 @@ class AppPrefs(context: Context) {
         const val KEY_THEME = "theme_mode"
         const val KEY_LANGUAGE = "app_language"
         const val KEY_DYNAMIC = "dynamic_color"
+        const val KEY_DYNAMIC_STYLE = "dynamic_color_style"
+        const val KEY_EXPRESSIVE_SEED = "expressive_seed_palette"
+        const val KEY_CHROME_DYNAMIC_ENABLED = "chrome_dynamic_color_enabled"
+        const val KEY_CHROME_DYNAMIC_PERCENT = "chrome_dynamic_color_percent"
         const val KEY_STOREFRONT = "storefront"
         const val KEY_STREAMING_QUALITY = "streaming_quality"
         const val KEY_DOWNLOAD_QUALITY = "download_quality"

@@ -1,9 +1,12 @@
 package com.sonora.music
 
+import androidx.compose.material3.darkColorScheme
 import androidx.media3.common.Player
 import com.sonora.music.api.AppleAttributes
 import com.sonora.music.api.AppleResource
 import com.sonora.music.core.Album
+import com.sonora.music.core.DynamicColorStyle
+import com.sonora.music.core.ExpressiveSeedPalette
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Playlist
@@ -23,6 +26,8 @@ import com.sonora.music.ui.FrenchStrings
 import com.sonora.music.ui.KoreanStrings
 import com.sonora.music.ui.RussianStrings
 import com.sonora.music.ui.buildRecentLibraryItems
+import com.sonora.music.ui.buildSeedColorScheme
+import com.sonora.music.ui.chromeBarColors
 import com.sonora.music.ui.collectionDownloads
 import com.sonora.music.ui.sortPlaylistsWithPinned
 import kotlinx.serialization.builtins.serializer
@@ -261,5 +266,67 @@ class AuditFixesTest {
         )
         assertNull(allUnavailable.adjacentPlayable(1, canPlay))
         assertNull(allUnavailable.adjacentPlayable(-1, canPlay))
+    }
+
+    @Test
+    fun chromeBarColorsBlendsProgressivelyFromZeroToFullDynamicTint() {
+        val scheme = buildSeedColorScheme(ExpressiveSeedPalette.VIOLET, dark = true, style = DynamicColorStyle.EXPRESSIVE)
+        val disabled = chromeBarColors(scheme, enabled = false, percent = 80)
+        assertEquals(scheme.surfaceContainerHigh, disabled.container)
+        assertNull(disabled.border)
+
+        val zero = chromeBarColors(scheme, enabled = true, percent = 0)
+        assertEquals(scheme.surfaceContainerHigh, zero.container)
+        assertNull(zero.border)
+
+        val half = chromeBarColors(scheme, enabled = true, percent = 50)
+        val full = chromeBarColors(scheme, enabled = true, percent = 100)
+        assertNotNull(half.border)
+        assertNotNull(full.border)
+        assertTrue(full.border!!.alpha > half.border!!.alpha)
+        assertTrue(half.container != scheme.surfaceContainerHigh)
+        assertTrue(full.container != half.container)
+    }
+
+    @Test
+    fun expressiveDynamicColorStylesGenerateDistinctPalettesAndMonochromeDesaturates() {
+        val expressive = buildSeedColorScheme(ExpressiveSeedPalette.CORAL, dark = true, style = DynamicColorStyle.EXPRESSIVE)
+        val vibrant = buildSeedColorScheme(ExpressiveSeedPalette.CORAL, dark = true, style = DynamicColorStyle.VIBRANT)
+        val mono = buildSeedColorScheme(ExpressiveSeedPalette.CORAL, dark = true, style = DynamicColorStyle.MONOCHROME)
+
+        assertTrue(expressive.primary != mono.primary)
+        assertTrue(expressive.tertiary != vibrant.tertiary)
+        val monoChroma = maxOf(mono.primary.red, mono.primary.green, mono.primary.blue) -
+            minOf(mono.primary.red, mono.primary.green, mono.primary.blue)
+        val vibrantChroma = maxOf(vibrant.primary.red, vibrant.primary.green, vibrant.primary.blue) -
+            minOf(vibrant.primary.red, vibrant.primary.green, vibrant.primary.blue)
+        assertTrue("monochrome chroma ($monoChroma) should be much lower than vibrant ($vibrantChroma)", monoChroma < vibrantChroma * 0.25f)
+    }
+
+    @Test
+    fun formatLastSyncedAndSongsOfflineSummaryAcrossLanguages() {
+        val now = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 29, 12, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val sameDay = now - 15 * 60 * 1000L
+        val yesterday = now - 24 * 60 * 60 * 1000L
+        val older = now - 5 * 24 * 60 * 60 * 1000L
+
+        assertNull(EnglishStrings.formatLastSynced(null, now))
+        assertNull(EnglishStrings.formatLastSynced(0L, now))
+        assertTrue(EnglishStrings.formatLastSynced(sameDay, now)!!.startsWith("Synced today,"))
+        assertTrue(EnglishStrings.formatLastSynced(yesterday, now)!!.startsWith("Synced yesterday,"))
+        assertTrue(EnglishStrings.formatLastSynced(older, now)!!.startsWith("Synced "))
+
+        assertTrue(RussianStrings.formatLastSynced(sameDay, now)!!.startsWith("Синхр. сегодня,"))
+        assertTrue(RussianStrings.formatLastSynced(yesterday, now)!!.startsWith("Синхр. вчера,"))
+        assertTrue(FrenchStrings.formatLastSynced(sameDay, now)!!.startsWith("Synchro aujourd’hui,"))
+        assertTrue(KoreanStrings.formatLastSynced(sameDay, now)!!.startsWith("오늘 "))
+
+        assertEquals("21 tracks · 5 offline", EnglishStrings.songsOfflineSummary(21, 5))
+        assertEquals("21 трек · 5 офлайн", RussianStrings.songsOfflineSummary(21, 5))
+        assertEquals("21 titres · 5 hors ligne", FrenchStrings.songsOfflineSummary(21, 5))
+        assertEquals("21곡 · 오프라인 5", KoreanStrings.songsOfflineSummary(21, 5))
     }
 }

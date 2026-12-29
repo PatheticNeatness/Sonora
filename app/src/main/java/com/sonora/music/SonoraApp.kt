@@ -12,6 +12,7 @@ import com.sonora.music.core.AppPrefs
 import com.sonora.music.data.MusicDiskCache
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.PlaylistOverridesStore
+import com.sonora.music.data.SyncCoordinator
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.fairplay.NativeFairPlay
 import com.sonora.music.lyrics.LyricsRepository
@@ -42,6 +43,7 @@ class AppContainer(application: Application) {
     val hls = AppleHlsResolver(application, api, httpClient, sessionStore, prefs, authManager, nativeFairPlay)
     val regionAvailability = RegionAvailabilityChecker(hls, sessionStore, authManager, httpClient, musicDiskCache)
     val repo = MusicRepository(api, sessionStore, prefs, playlistOverrides, musicDiskCache, regionAvailability)
+    val sync = SyncCoordinator(application, repo, prefs)
     val downloads = DownloadRepository(application, httpClient, api, sessionStore, authManager, hls, prefs, lyrics, repo)
     val playback = PlaybackCoordinator(application, sessionStore, hls, downloads, prefs)
     val updater = UpdateChecker(application, httpClient)

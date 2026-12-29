@@ -9,12 +9,14 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +52,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -62,6 +65,8 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -90,6 +95,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -1025,13 +1031,22 @@ fun MiniPlayerBar(
     modifier: Modifier = Modifier,
 ) {
     val now: NowPlaying = state.nowPlaying ?: return
+    val view = LocalView.current
+    val chromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
+        container = MaterialTheme.colorScheme.surfaceContainerHigh,
+        content = MaterialTheme.colorScheme.onSurface,
+        secondaryContent = MaterialTheme.colorScheme.onSurfaceVariant,
+        border = null,
+    )
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(24.dp))
             .clickable(onClick = onOpen),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = chromeColors.container,
+        contentColor = chromeColors.content,
+        border = chromeColors.border?.let { BorderStroke(1.dp, it) },
         shape = RoundedCornerShape(24.dp),
         tonalElevation = 3.dp,
         shadowElevation = 2.dp,
@@ -1054,6 +1069,7 @@ fun MiniPlayerBar(
                         text = now.track.title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        color = chromeColors.content,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1067,7 +1083,7 @@ fun MiniPlayerBar(
                             now.track.artist
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = chromeColors.secondaryContent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1075,7 +1091,10 @@ fun MiniPlayerBar(
                 if (state.isLoading || state.isBuffering) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                 } else {
-                    IconButton(onClick = onTogglePlay) {
+                    IconButton(onClick = {
+                        view.performSoftHaptic()
+                        onTogglePlay()
+                    }) {
                         Icon(
                             imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (state.isPlaying) "Pause" else "Play",
@@ -1297,6 +1316,107 @@ fun PeriodicSync(intervalMs: Long, enabled: Boolean = true, onTick: () -> Unit) 
         while (true) {
             delay(intervalMs)
             callback()
+        }
+    }
+}
+
+/**
+ * Pull-to-refresh wrapper that triggers a soft tactile pulse right as the drag crosses the
+ * refresh threshold (and on manual refresh release if no drag pulse already fired).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HapticPullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val view = LocalView.current
+    val state = rememberPullToRefreshState()
+    var thresholdPulsed by remember { mutableStateOf(false) }
+    LaunchedEffect(state, isRefreshing) {
+        snapshotFlow { state.distanceFraction }
+            .collect { fraction ->
+                if (!isRefreshing && fraction >= 1f && !thresholdPulsed) {
+                    thresholdPulsed = true
+                    view.performPullRefreshHaptic()
+                } else if (fraction < 0.75f) {
+                    thresholdPulsed = false
+                }
+            }
+    }
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            if (!thresholdPulsed) view.performPullRefreshHaptic()
+            thresholdPulsed = false
+            onRefresh()
+        },
+        state = state,
+        modifier = modifier,
+        content = content,
+    )
+}
+
+/**
+ * Compact inline progress bar shown while a manual library or playlist synchronization is running.
+ */
+@Composable
+fun SyncProgressStrip(
+    visible: Boolean,
+    label: String,
+    progress: Float?,
+    modifier: Modifier = Modifier,
+) {
+    if (!visible) return
+    val clamped = progress?.coerceIn(0f, 1f)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (clamped != null && clamped > 0.01f) {
+                Text(
+                    text = "${(clamped * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+        if (clamped != null && clamped > 0.01f) {
+            val animated by animateFloatAsState(targetValue = clamped, label = "syncStripProgress")
+            LinearProgressIndicator(
+                progress = { animated },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+        } else {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
         }
     }
 }

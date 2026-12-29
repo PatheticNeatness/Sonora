@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,6 +60,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -90,6 +93,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,11 +106,15 @@ import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AppleSession
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.PlaylistSortOption
+import com.sonora.music.core.SongDownloadFilter
 import com.sonora.music.core.SongSortOption
 import com.sonora.music.core.Track
+import com.sonora.music.core.downloadFor
 import com.sonora.music.core.sortedByOption
 import com.sonora.music.data.LibraryData
 import com.sonora.music.data.MusicRepository
+import com.sonora.music.data.SyncCompletion
+import com.sonora.music.data.SyncCoordinator
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
@@ -131,6 +139,7 @@ private fun Track.isSameLibraryEntry(removed: Track): Boolean {
 @Composable
 fun LibraryScreen(
     repo: MusicRepository,
+    sync: SyncCoordinator,
     playback: PlaybackCoordinator,
     downloads: DownloadRepository,
     prefs: AppPrefs,
@@ -147,11 +156,15 @@ fun LibraryScreen(
     val checkLicenses = rememberLicenseCheck(downloads, session != null, onSignIn)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val view = LocalView.current
     val focusManager = LocalFocusManager.current
     val strings = LocalStrings.current
     val settings by prefs.settings.collectAsStateWithLifecycle()
+    val activeSyncTasks by sync.activeTasks.collectAsStateWithLifecycle()
+    val librarySyncTask = activeSyncTasks[SyncCoordinator.KEY_LIBRARY]
     val cacheKey = "${token.orEmpty()}:$storefront"
     var data by remember(cacheKey) { mutableStateOf<LibraryData?>(null) }
+    var lastSyncedAt by remember(cacheKey) { mutableStateOf<Long?>(null) }
     var loading by remember(cacheKey) { mutableStateOf(token != null) }
     var error by remember(cacheKey) { mutableStateOf<String?>(null) }
     var syncing by remember(cacheKey) { mutableStateOf(false) }
@@ -159,6 +172,8 @@ fun LibraryScreen(
     var refreshTick by remember(cacheKey) { mutableIntStateOf(0) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val currentTab = if (selectedTab in 0..2) selectedTab else 0
+    var songDownloadFilter by rememberSaveable { mutableStateOf(SongDownloadFilter.ALL) }
+    val isSyncing = syncing || librarySyncTask != null
     var showSortMenu by remember { mutableStateOf(false) }
     var showSongsMenu by remember { mutableStateOf(false) }
     var showRemoveAllSongDownloadsConfirm by remember { mutableStateOf(false) }
@@ -250,6 +265,7 @@ fun LibraryScreen(
             if (focusRequest.first == 1) {
                 songsSearchQuery = ""
                 songsSearchRevealed = false
+                songDownloadFilter = SongDownloadFilter.ALL
             }
             selectedTab = focusRequest.first
             pendingFocusTrackKey = focusRequest.second
@@ -257,13 +273,13 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(pendingFocusTrackKey, currentTab, data?.songs?.size, settings.librarySongSort, syncError) {
+    LaunchedEffect(pendingFocusTrackKey, currentTab, data?.songs?.size, settings.librarySongSort, syncError, songDownloadFilter) {
         val key = pendingFocusTrackKey ?: return@LaunchedEffect
         val songs = data?.songs?.sortedByOption(settings.librarySongSort) ?: return@LaunchedEffect
         if (currentTab != 1) return@LaunchedEffect
         val idx = songs.indexOfFirst { it.stableKey == key }
         if (idx >= 0) {
-            val headers = if (syncError != null) 1 else 0
+            val headers = (if (syncError != null) 1 else 0) + (if (songs.isNotEmpty()) 1 else 0)
             listState.animateScrollToItem(idx + headers)
             pendingFocusTrackKey = null
         }
@@ -317,16 +333,49 @@ fun LibraryScreen(
         }
     }
 
+    LaunchedEffect(cacheKey, token) {
+        if (token == null) return@LaunchedEffect
+        sync.completions.collect { event ->
+            when (event) {
+                is SyncCompletion.LibrarySuccess -> {
+                    if (removedSongs.isNotEmpty()) {
+                        removedSongs = removedSongs.filter { removed ->
+                            event.data.songs.any { it.isSameLibraryEntry(removed) }
+                        }
+                    }
+                    data = event.data.withoutRemovedSongs()
+                    lastSyncedAt = event.syncedAt
+                    syncError = null
+                    error = null
+                    loading = false
+                }
+                is SyncCompletion.Failure -> if (event.key == SyncCoordinator.KEY_LIBRARY) {
+                    if (data == null) {
+                        error = friendlyLoadMessage(event.error, "Could not load your library.", strings)
+                    } else {
+                        showTransientLoadFailure(context, event.error, "Could not load your library.", strings)
+                    }
+                    loading = false
+                }
+                else -> Unit
+            }
+        }
+    }
+
     LaunchedEffect(token, storefront, refreshTick, revision) {
         if (token == null) {
             data = null
+            lastSyncedAt = null
             error = null
             syncing = false
             loading = false
             return@LaunchedEffect
         }
         val force = refreshTick > 0 || revision > 0
-        if (data == null) data = repo.peekLibrary()?.withoutRemovedSongs()
+        if (data == null) {
+            data = repo.peekLibrary()?.withoutRemovedSongs()
+            lastSyncedAt = repo.lastLibrarySyncedAt()
+        }
         loading = data == null
         if (force) {
             syncing = true
@@ -341,6 +390,7 @@ fun LibraryScreen(
                     }
                 }
                 data = loaded.withoutRemovedSongs()
+                lastSyncedAt = repo.lastLibrarySyncedAt()
                 syncError = null
                 error = null
             }
@@ -358,7 +408,7 @@ fun LibraryScreen(
     }
     BackgroundCacheVerifier(
         intervalMs = MusicRepository.VERIFY_INTERVAL_MS,
-        enabled = token != null && data != null && !loading && !syncing && pendingSongRemovalKeys.isEmpty(),
+        enabled = token != null && data != null && !loading && !isSyncing && pendingSongRemovalKeys.isEmpty(),
     ) {
         repo.verifyLibraryIfStale()?.let { updated ->
             if (removedSongs.isNotEmpty()) {
@@ -367,6 +417,7 @@ fun LibraryScreen(
                 }
             }
             data = updated.withoutRemovedSongs()
+            lastSyncedAt = repo.lastLibrarySyncedAt()
         }
     }
 
@@ -618,8 +669,13 @@ fun LibraryScreen(
                             }
                         }
                         TopSyncAction(
-                            syncing = syncing,
-                            onSync = { if (!syncing) refreshTick++ },
+                            syncing = isSyncing,
+                            onSync = {
+                                if (!isSyncing) {
+                                    view.performSoftHaptic()
+                                    sync.syncLibrary()
+                                }
+                            },
                             contentDescription = strings.syncHome,
                         )
                         if (currentTab == 1 && uniqueLibrarySongs.isNotEmpty()) {
@@ -873,16 +929,21 @@ fun LibraryScreen(
                         }
                     },
                     listState = listState,
-                    syncing = syncing,
+                    syncing = isSyncing,
+                    syncProgress = librarySyncTask?.progress,
+                    syncLabel = librarySyncTask?.label ?: strings.syncingLibraryLabel,
+                    lastSyncedAt = lastSyncedAt,
+                    songDownloadFilter = songDownloadFilter,
+                    onSongDownloadFilterChange = { songDownloadFilter = it },
                     syncError = syncError,
-                    onSync = { if (!syncing) refreshTick++ },
+                    onSync = { if (!isSyncing) sync.syncLibrary() },
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun KeyedLibraryContent(
     tab: Int,
@@ -921,6 +982,11 @@ private fun KeyedLibraryContent(
     onRestoreHidden: () -> Unit,
     listState: LazyListState,
     syncing: Boolean,
+    syncProgress: Float?,
+    syncLabel: String,
+    lastSyncedAt: Long?,
+    songDownloadFilter: SongDownloadFilter,
+    onSongDownloadFilterChange: (SongDownloadFilter) -> Unit,
     syncError: String?,
     onSync: () -> Unit,
 ) {
@@ -929,14 +995,25 @@ private fun KeyedLibraryContent(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val recentGridRows = remember(recentItems) { recentItems.chunked(2) }
-    val displayedSongs = remember(data.songs, songsSearchQuery) {
+    val lastSyncedLabel = remember(lastSyncedAt, strings.languageCode) {
+        strings.formatLastSynced(lastSyncedAt)
+    }
+    val offlineSongsCount = remember(data.songs, offlineByKey) {
+        data.songs.count { offlineByKey.downloadFor(it) != null }
+    }
+    val displayedSongs = remember(data.songs, songsSearchQuery, songDownloadFilter, offlineByKey) {
+        val byFilter = when (songDownloadFilter) {
+            SongDownloadFilter.ALL -> data.songs
+            SongDownloadFilter.DOWNLOADED -> data.songs.filter { offlineByKey.downloadFor(it) != null }
+            SongDownloadFilter.NOT_DOWNLOADED -> data.songs.filter { offlineByKey.downloadFor(it) == null }
+        }
         if (songsSearchQuery.isBlank()) {
-            data.songs
+            byFilter
         } else {
             val terms = songsSearchQuery.trim().lowercase()
                 .split(Regex("\\s+"))
                 .filter { it.isNotBlank() }
-            data.songs.filter { track ->
+            byFilter.filter { track ->
                 val haystack = listOf(track.title, track.album, track.artist)
                     .joinToString(" ")
                     .lowercase()
@@ -944,22 +1021,38 @@ private fun KeyedLibraryContent(
             }
         }
     }
-    PullToRefreshBox(
-        isRefreshing = syncing,
-        onRefresh = { if (!syncing) onSync() },
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        when (tab) {
-            0 -> LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
-            ) {
-                if (syncError != null) {
-                    item(key = "library-playlists-error") {
-                        TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
+    Column(modifier = Modifier.fillMaxSize()) {
+        SyncProgressStrip(
+            visible = syncing,
+            label = syncLabel,
+            progress = syncProgress,
+        )
+        HapticPullToRefreshBox(
+            isRefreshing = syncing,
+            onRefresh = { if (!syncing) onSync() },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            when (tab) {
+                0 -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = bottomOverlayPadding + 16.dp),
+                ) {
+                    if (syncError != null) {
+                        item(key = "library-playlists-error") {
+                            TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
+                        }
                     }
-                }
+                    if (!lastSyncedLabel.isNullOrBlank()) {
+                        item(key = "library-playlists-synced-at") {
+                            Text(
+                                text = lastSyncedLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                 if (data.playlists.isEmpty()) {
                     item {
                         EmptyState(
@@ -1085,6 +1178,54 @@ private fun KeyedLibraryContent(
                         TopSyncErrorBanner(error = syncError, onRetry = { if (!syncing) onSync() })
                     }
                 }
+                if (data.songs.isNotEmpty()) {
+                    item(key = "library-songs-summary-filter") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = strings.songsOfflineSummary(data.songs.size, offlineSongsCount),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (!lastSyncedLabel.isNullOrBlank()) {
+                                    Text(
+                                        text = lastSyncedLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(0.dp),
+                            ) {
+                                SongDownloadFilter.entries.forEach { filter ->
+                                    val selected = songDownloadFilter == filter
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSongDownloadFilterChange(filter) },
+                                        label = { Text(strings.songDownloadFilterLabel(filter)) },
+                                        leadingIcon = if (selected) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 if (data.songs.isEmpty()) {
                     item {
                         EmptyState(
@@ -1099,6 +1240,24 @@ private fun KeyedLibraryContent(
                             icon = Icons.Rounded.Search,
                             title = strings.noMatchingSongsTitle,
                             message = strings.noMatchingLibrarySongsMessage(songsSearchQuery.trim()),
+                        )
+                    }
+                } else if (displayedSongs.isEmpty()) {
+                    item {
+                        EmptyState(
+                            icon = Icons.Rounded.Download,
+                            title = if (songDownloadFilter == SongDownloadFilter.DOWNLOADED) {
+                                strings.noDownloadedSongsTitle
+                            } else {
+                                strings.allSongsDownloadedTitle
+                            },
+                            message = if (songDownloadFilter == SongDownloadFilter.DOWNLOADED) {
+                                strings.noDownloadedSongsMessage
+                            } else {
+                                strings.allSongsDownloadedMessage
+                            },
+                            actionLabel = strings.showAllSongs,
+                            onAction = { onSongDownloadFilterChange(SongDownloadFilter.ALL) },
                         )
                     }
                 }
@@ -1258,6 +1417,7 @@ private fun KeyedLibraryContent(
                 }
             }
             else -> Unit
+        }
         }
     }
 }

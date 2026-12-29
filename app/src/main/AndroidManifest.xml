@@ -144,6 +144,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <service
+            android:name=".data.SyncForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <receiver android:name=".update.InstallStatusReceiver" android:exported="false" />
     </application>
 

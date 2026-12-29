@@ -142,9 +142,21 @@ class MusicRepository(
     internal fun playlistPositionKey(playlist: Playlist): String =
         releaseKey("playlist", playlist.id, playlist.isLibrary)
 
-    private suspend fun resolveRegionAvailability(tracks: List<Track>, storefront: String): List<Track> {
-        val checker = regionAvailability ?: return tracks
-        if (tracks.none { it.regionUnavailable }) return tracks
+    private suspend fun resolveRegionAvailability(
+        tracks: List<Track>,
+        storefront: String,
+        onProgress: (Float) -> Unit = {},
+    ): List<Track> {
+        val checker = regionAvailability ?: run {
+            onProgress(1f)
+            return tracks
+        }
+        val candidates = tracks.count { it.regionUnavailable }
+        if (candidates == 0) {
+            onProgress(1f)
+            return tracks
+        }
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
         val gate = Semaphore(4)
         return coroutineScope {
             tracks.map { track ->
@@ -159,6 +171,8 @@ class MusicRepository(
                                 throw cancel
                             } catch (_: Throwable) {
                                 false
+                            } finally {
+                                onProgress(done.incrementAndGet().toFloat() / candidates.toFloat())
                             }
                         }
                         track.copy(regionUnavailable = unavailable)
@@ -196,6 +210,18 @@ class MusicRepository(
         val key = releaseKey("playlist", id, library)
         val entry = getOrLoadReleaseEntry(key) ?: return@withContext null
         applyReleaseOverride(entry.value, id, library)
+    }
+
+    suspend fun lastLibrarySyncedAt(): Long? = withContext(Dispatchers.IO) {
+        getOrLoadLibraryEntry(libraryKey())?.at
+    }
+
+    suspend fun lastPlaylistSyncedAt(id: String, library: Boolean): Long? = withContext(Dispatchers.IO) {
+        getOrLoadReleaseEntry(releaseKey("playlist", id, library))?.at
+    }
+
+    suspend fun lastAlbumSyncedAt(id: String, library: Boolean): Long? = withContext(Dispatchers.IO) {
+        getOrLoadReleaseEntry(releaseKey("album", id, library))?.at
     }
 
     suspend fun peekAlbum(id: String, library: Boolean): ReleaseDetail? = withContext(Dispatchers.IO) {
@@ -492,32 +518,46 @@ class MusicRepository(
         )
     }
 
-    suspend fun loadLibrary(force: Boolean = false): LibraryData =
-        loadLibraryInternal(force = force, forceRefreshUnstampedCounts = force)
+    suspend fun loadLibrary(
+        force: Boolean = false,
+        onProgress: (Float) -> Unit = {},
+    ): LibraryData =
+        loadLibraryInternal(
+            force = force,
+            forceRefreshUnstampedCounts = force,
+            onProgress = onProgress,
+        )
 
     private suspend fun loadLibraryInternal(
         force: Boolean,
         forceRefreshUnstampedCounts: Boolean,
+        onProgress: (Float) -> Unit = {},
     ): LibraryData = withContext(Dispatchers.IO) {
         playlistMemos.value
         val storefront = activeStorefront()
         val key = libraryKey()
         if (!force) {
             getOrLoadLibraryEntry(key)?.takeIf { fresh(it, LIBRARY_TTL) }?.let {
+                onProgress(1f)
                 return@withContext it.value.copy(playlists = applyPlaylistOverrides(it.value.playlists))
             }
         }
+        onProgress(0.06f)
         val data = coroutineScope {
             val playlistsDeferred = async {
                 val page = api.libraryPlaylists(100)
+                onProgress(0.22f)
                 val playlists = page.items.mapIndexedNotNull { idx, res ->
                     res.toPlaylist(storefront, addedOrder = if (page.sortedByDateAddedDesc) idx else -1)
                 }
+                val withCounts = attachPlaylistTrackCounts(
+                    playlists = playlists,
+                    forceRefreshUnstamped = forceRefreshUnstampedCounts,
+                    onProgress = { p -> onProgress(0.22f + p * 0.30f) },
+                )
                 attachMissingPlaylistArtwork(
-                    attachPlaylistTrackCounts(
-                        playlists = playlists,
-                        forceRefreshUnstamped = forceRefreshUnstampedCounts,
-                    ),
+                    playlists = withCounts,
+                    onProgress = { p -> onProgress(0.52f + p * 0.16f) },
                 )
             }
             val songsDeferred = async { api.librarySongs(100) }
@@ -525,11 +565,13 @@ class MusicRepository(
             val playlists = playlistsDeferred.await()
             val songsPage = songsDeferred.await()
             val albumsPage = albumsDeferred.await()
+            onProgress(0.72f)
             val songs = resolveRegionAvailability(
                 songsPage.items.mapIndexedNotNull { idx, res ->
                     res.toTrack(storefront, addedOrder = if (songsPage.sortedByDateAddedDesc) idx else -1, libraryScope = sessionHash())
                 },
                 storefront,
+                onProgress = { p -> onProgress(0.72f + p * 0.24f) },
             )
             val albums = albumsPage.items.mapIndexedNotNull { idx, res ->
                 res.toAlbum(storefront, addedOrder = if (albumsPage.sortedByDateAddedDesc) idx else -1)
@@ -543,6 +585,7 @@ class MusicRepository(
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { libraryCache[key] = CacheEntry(data, now) }
         diskCache?.write("library_v6_$key", data, LibraryData.serializer(), now)
+        onProgress(1f)
         data
     }
 
@@ -551,8 +594,16 @@ class MusicRepository(
      * artwork at all. Fetch a lightweight fallback (playlist cover or first track cover) for
      * those entries so they no longer show a blank placeholder forever.
      */
-    private suspend fun attachMissingPlaylistArtwork(playlists: List<Playlist>): List<Playlist> {
-        if (playlists.none { it.artworkUrl.isNullOrBlank() }) return playlists
+    private suspend fun attachMissingPlaylistArtwork(
+        playlists: List<Playlist>,
+        onProgress: (Float) -> Unit = {},
+    ): List<Playlist> {
+        val missingCount = playlists.count { it.artworkUrl.isNullOrBlank() }
+        if (missingCount == 0) {
+            onProgress(1f)
+            return playlists
+        }
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
         val gate = Semaphore(6)
         var memoChanged = false
         val enriched = coroutineScope {
@@ -566,6 +617,7 @@ class MusicRepository(
                         val artwork = memo ?: gate.withPermit {
                             runCatching { api.libraryPlaylistArtworkFallback(playlist.id) }.getOrNull()
                         }
+                        onProgress(done.incrementAndGet().toFloat() / missingCount.toFloat())
                         if (artwork.isNullOrBlank()) {
                             playlist
                         } else {
@@ -594,8 +646,14 @@ class MusicRepository(
     private suspend fun attachPlaylistTrackCounts(
         playlists: List<Playlist>,
         forceRefreshUnstamped: Boolean = false,
+        onProgress: (Float) -> Unit = {},
     ): List<Playlist> {
-        if (playlists.isEmpty()) return playlists
+        if (playlists.isEmpty()) {
+            onProgress(1f)
+            return playlists
+        }
+        val total = playlists.size
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
         val now = System.currentTimeMillis()
         val libKey = libraryKey()
         val gate = Semaphore(4)
@@ -603,33 +661,37 @@ class MusicRepository(
         val enriched = coroutineScope {
             playlists.map { playlist ->
                 async {
-                    if (playlist.id.isBlank()) return@async playlist
-                    val memoKey = "$libKey:${playlist.id}"
-                    val memo = synchronized(cacheLock) { playlistTrackCountMemo[memoKey] }
-                    val canReuseMemo = memo != null && when {
-                        playlist.lastModifiedDate.isNotBlank() && memo.lastModifiedDate == playlist.lastModifiedDate -> true
-                        !forceRefreshUnstamped && (now - memo.fetchedAt) < TRACK_COUNT_MEMO_TTL -> true
-                        else -> false
-                    }
-                    if (canReuseMemo) {
-                        return@async playlist.copy(trackCount = memo.count)
-                    }
-                    val fetched = gate.withPermit {
-                        runCatching { api.libraryPlaylistTrackCount(playlist.id) }.getOrNull()
-                    }
-                    if (fetched != null) {
-                        val entry = PlaylistTrackCountMemoEntry(
-                            count = fetched,
-                            lastModifiedDate = playlist.lastModifiedDate,
-                            fetchedAt = now,
-                        )
-                        synchronized(cacheLock) { playlistTrackCountMemo[memoKey] = entry }
-                        memoChanged = true
-                        playlist.copy(trackCount = fetched)
-                    } else if (memo != null) {
-                        playlist.copy(trackCount = memo.count)
-                    } else {
-                        playlist
+                    try {
+                        if (playlist.id.isBlank()) return@async playlist
+                        val memoKey = "$libKey:${playlist.id}"
+                        val memo = synchronized(cacheLock) { playlistTrackCountMemo[memoKey] }
+                        val canReuseMemo = memo != null && when {
+                            playlist.lastModifiedDate.isNotBlank() && memo.lastModifiedDate == playlist.lastModifiedDate -> true
+                            !forceRefreshUnstamped && (now - memo.fetchedAt) < TRACK_COUNT_MEMO_TTL -> true
+                            else -> false
+                        }
+                        if (canReuseMemo) {
+                            return@async playlist.copy(trackCount = memo.count)
+                        }
+                        val fetched = gate.withPermit {
+                            runCatching { api.libraryPlaylistTrackCount(playlist.id) }.getOrNull()
+                        }
+                        if (fetched != null) {
+                            val entry = PlaylistTrackCountMemoEntry(
+                                count = fetched,
+                                lastModifiedDate = playlist.lastModifiedDate,
+                                fetchedAt = now,
+                            )
+                            synchronized(cacheLock) { playlistTrackCountMemo[memoKey] = entry }
+                            memoChanged = true
+                            playlist.copy(trackCount = fetched)
+                        } else if (memo != null) {
+                            playlist.copy(trackCount = memo.count)
+                        } else {
+                            playlist
+                        }
+                    } finally {
+                        onProgress(done.incrementAndGet().toFloat() / total.toFloat())
                     }
                 }
             }.awaitAll()
@@ -645,15 +707,21 @@ class MusicRepository(
         return enriched
     }
 
-    suspend fun loadPlaylist(id: String, library: Boolean = false, force: Boolean = false): ReleaseDetail = withContext(Dispatchers.IO) {
+    suspend fun loadPlaylist(
+        id: String,
+        library: Boolean = false,
+        force: Boolean = false,
+        onProgress: (Float) -> Unit = {},
+    ): ReleaseDetail = withContext(Dispatchers.IO) {
         val storefront = activeStorefront()
         val key = releaseKey("playlist", id, library)
         if (!force) {
             getOrLoadReleaseEntry(key)?.takeIf { fresh(it, RELEASE_TTL) }?.let {
+                onProgress(1f)
                 return@withContext applyReleaseOverride(it.value, id, library)
             }
         }
-        fetchPlaylist(id, library, storefront, key)
+        fetchPlaylist(id, library, storefront, key, onProgress = onProgress)
     }
 
     private suspend fun fetchPlaylist(
@@ -662,13 +730,17 @@ class MusicRepository(
         storefront: String,
         key: String,
         searchTarget: Track? = null,
+        onProgress: (Float) -> Unit = {},
     ): ReleaseDetail {
+        onProgress(0.10f)
         val (resource, tracks) = if (library) api.libraryPlaylist(id) else api.catalogPlaylist(storefront, id)
+        onProgress(0.35f)
         val playlist = applyPlaylistOverride(resource.toPlaylist(storefront, library))
         val rawTracks = tracks.mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) }
         // A search may visit hundreds of playlists. Skip region probing and cache writes for misses.
         if (searchTarget != null && rawTracks.none(searchTarget::matches)) {
             val resolvedCount = maxOf(playlist.trackCount.coerceAtLeast(0), rawTracks.size)
+            onProgress(1f)
             return ReleaseDetail(
                 id = id,
                 title = playlist.title,
@@ -680,7 +752,11 @@ class MusicRepository(
                 isLibrary = library,
             )
         }
-        val mappedTracks = resolveRegionAvailability(rawTracks, storefront)
+        val mappedTracks = resolveRegionAvailability(
+            rawTracks,
+            storefront,
+            onProgress = { p -> onProgress(0.35f + p * 0.60f) },
+        )
         val resolvedCount = maxOf(playlist.trackCount.coerceAtLeast(0), mappedTracks.size)
         val detail = ReleaseDetail(
             id = id,
@@ -715,6 +791,7 @@ class MusicRepository(
                 MapSerializer(String.serializer(), PlaylistTrackCountMemoEntry.serializer()),
             )
         }
+        onProgress(1f)
         return detail
     }
 
@@ -898,13 +975,23 @@ class MusicRepository(
         )
     }
 
-    suspend fun loadAlbum(id: String, library: Boolean = false, force: Boolean = false): ReleaseDetail = withContext(Dispatchers.IO) {
+    suspend fun loadAlbum(
+        id: String,
+        library: Boolean = false,
+        force: Boolean = false,
+        onProgress: (Float) -> Unit = {},
+    ): ReleaseDetail = withContext(Dispatchers.IO) {
         val storefront = activeStorefront()
         val key = releaseKey("album", id, library)
         if (!force) {
-            getOrLoadReleaseEntry(key)?.takeIf { fresh(it, RELEASE_TTL) }?.let { return@withContext it.value }
+            getOrLoadReleaseEntry(key)?.takeIf { fresh(it, RELEASE_TTL) }?.let {
+                onProgress(1f)
+                return@withContext it.value
+            }
         }
+        onProgress(0.10f)
         val (resource, tracks) = if (library) api.libraryAlbum(id) else api.catalogAlbum(storefront, id)
+        onProgress(0.40f)
         val album = resource.toAlbum(storefront, library) ?: Album(
             id = id,
             title = resource.attributes.name.ifBlank { "Untitled Album" },
@@ -916,6 +1003,7 @@ class MusicRepository(
         val mappedTracks = resolveRegionAvailability(
             tracks.mapNotNull { it.toTrack(storefront, libraryScope = sessionHash()) },
             storefront,
+            onProgress = { p -> onProgress(0.40f + p * 0.55f) },
         )
         val detail = ReleaseDetail(
             id = id,
@@ -931,6 +1019,7 @@ class MusicRepository(
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
         diskCache?.write("release_v3_$key", detail, ReleaseDetail.serializer(), now)
+        onProgress(1f)
         detail
     }
 
