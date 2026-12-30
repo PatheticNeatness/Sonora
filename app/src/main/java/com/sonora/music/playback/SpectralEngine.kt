@@ -64,6 +64,12 @@ internal class SpectralEngine(
     private val specRr = FloatArray(half)
     private val specRi = FloatArray(half)
     private val binPower = FloatArray(half)
+    // Read-only access for Aurora 2 after each completed analysis window.
+    internal val windowNumber get() = framesSeen
+    internal val resolutionHz get() = binHz
+    internal val lastBin get() = kMaxAnalysis
+    internal fun powerAt(bin: Int) = binPower[bin] * normScale
+
     private val prevBinPower = FloatArray(half)
     private val tonality = FloatArray(half)
     private val prevPhase = FloatArray(half)

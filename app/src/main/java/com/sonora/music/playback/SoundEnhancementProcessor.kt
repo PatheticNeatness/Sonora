@@ -21,6 +21,8 @@ internal class SoundEnhancementProcessor(
     private var requestedSettings = initialSettings.forPlayback()
     @Volatile
     var mediaVolume = 1f
+    @Volatile var auroraReading: AuroraReading? = null
+        private set
     private var lookAhead: AuroraLimiter? = null
     val bufferedFrames: Int get() = lookAhead?.pending ?: 0
     private var passedDry = false
@@ -44,6 +46,7 @@ internal class SoundEnhancementProcessor(
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
         passedDry = false
         lookAhead = null
+        auroraReading = null
         current = null
         fading = null
         remaining = 0
@@ -105,6 +108,7 @@ internal class SoundEnhancementProcessor(
                 if (!active.settings.aurora.enabled) drainLookAhead(output)
             }
         }
+        auroraReading = active.reading(lookAhead?.appliedGain ?: 1f)
         // Copy the dry tail byte for byte, including 32-bit LSBs and incomplete frames.
         input.position(processedFrames * format.bytesPerFrame)
         output.put(input).flip()
@@ -156,6 +160,7 @@ internal class SoundEnhancementProcessor(
             AuroraEngine(settings.aurora.tuning, rate, channels)
         } else null
         private val sound = settings.adaptive.normalized()
+        fun reading(gain: Float) = aurora?.reading(gain)
         private val adaptive = if (sound.active) AdaptiveEnhancer(sound, rate, channels) else null
         private val loudness = if (sound.active) LoudnessControl(rate, channels) else null
         private val target = if (sound.preserveVolume) 1f else 1f + 0.1885f * sound.intensity / 100f

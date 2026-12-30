@@ -181,6 +181,8 @@ class PlaybackCoordinator(
     private val listeningHistory: ListeningHistoryStore? = null,
 ) {
     private val appContext = context.applicationContext
+    internal val auroraRoutes = AuroraRoutes(appContext)
+    internal val auroraReading = MutableStateFlow<AuroraReading?>(null)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlaybackUiState())
     internal data class AudioOutput(val encoding: Int, val rate: Int, val channels: Int, val offload: Boolean)

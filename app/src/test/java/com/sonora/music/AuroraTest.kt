@@ -75,6 +75,101 @@ class AuroraTest {
     private fun rms(x: FloatArray): Double =
         sqrt((x.size / 2 until x.size).sumOf { x[it].toDouble().pow(2) } * 2 / x.size)
 
+    @Test fun v2IsOptInAndBothVersionsSurviveProfileAndSettingsRoundTrips() {
+        val old = AuroraSettings.decode("""{"enabled":true,"tuning":{"bass":17}}""")
+        assertFalse(old.tuning.isV2)
+        val v2 = old.switchVersion()
+        assertEquals(AuroraStyle.ADAPTIVE, v2.tuning.style)
+        val custom = v2.withTuning(v2.tuning.copy(style = AuroraStyle.CUSTOM, crossfeed = 34, virtualBass = 10))
+            .saveProfile("Custom")
+        val restored = AuroraSettings.decode(custom.encode())
+        assertEquals(custom, restored)
+        assertEquals(old.tuning, restored.switchVersion().tuning)
+        assertEquals(custom, restored.switchVersion().switchVersion())
+        assertEquals(custom, restored.switchVersion().withTuning(restored.profiles.single().tuning))
+    }
+
+    @Test fun outputCorrectionAppliesOnlyToActiveV2AndLeavesTheSavedTuningIntact() {
+        val route = AuroraOutput(8, "Headset", HeadphoneSignature.BRIGHT)
+        val classic = SoundEnhancementSettings()
+        assertSame(classic, classic.forOutput(route))
+        val legacy = settings(defaults)
+        assertSame(legacy, legacy.forOutput(route))
+        val current = settings(defaults.preset(AuroraStyle.STUDIO))
+        assertEquals(HeadphoneSignature.BRIGHT, current.forOutput(route).forPlayback().aurora.tuning.headphones)
+        assertEquals(HeadphoneSignature.NEUTRAL, current.forOutput(null).aurora.tuning.headphones)
+        val disabled = current.selectAurora(false)
+        assertSame(disabled, disabled.forOutput(route))
+    }
+
+    @Test fun v2StylesAreChunkIndependentAndKeepStereoMonoCompatible() {
+        val x = FloatArray(33600) { 0.6f * wave(400, it / 2) + 0.5f * wave(6000, it / 2) }
+        for (style in AuroraStyle.entries.drop(1)) {
+            val t = defaults.preset(style).copy(crossfeed = 70, virtualBass = 45)
+            val a = render(x, t, channels = 2)
+            val b = render(x, t, channels = 2, block = 37)
+            assertArrayEquals(a, b, 0f)
+            for (i in a.indices step 2) {
+                assertTrue(abs(a[i]) <= 1f)
+                assertEquals(a[i], a[i + 1], 0f)
+            }
+        }
+        for (rate in listOf(8000, 16000, 44100, 96000, 192000, 384000)) {
+            val t = defaults.preset(AuroraStyle.RESTORE)
+            val y = render(FloatArray(16000) { wave(510, it, rate) }, t, rate)
+            assertTrue(y.all { it.isFinite() && abs(it) <= 1f })
+        }
+    }
+
+    @Test fun v2VirtualBassAddsAnOctaveAndCrossfeedReducesHardPanning() {
+        val t = flat.copy(style = AuroraStyle.CUSTOM)
+        val sub = FloatArray(48000) { 0.2f * wave(60, it) }
+        assertTrue(amplitude(render(sub, t), 120) < 0.0001)
+        assertTrue(amplitude(render(sub, t.copy(virtualBass = 100)), 120) > 0.02)
+        val left = FloatArray(48000) { if (it % 2 == 0) 0.3f * wave(500, it / 2) else 0f }
+        val mixed = render(left, t.copy(crossfeed = 100), channels = 2)
+        assertTrue(abs(mixed[40001]) > 0.01f)
+        assertTrue(render(FloatArray(20000), t.copy(virtualBass = 100)).all { it == 0f })
+    }
+
+    @Test fun v2MeasuresAfterEqAndReportsRealInputPeaks() {
+        val t = flat.copy(graphic = listOf(0, 0, 0, 0, 0, 4, 0, 0, 0, 0), autoPreamp = false)
+        val x = FloatArray(96000) { 0.1f * wave(1000, it) }
+        var reading: AuroraReading? = null
+        val y = render(x, t.copy(style = AuroraStyle.CUSTOM)) { _, p -> reading = p.auroraReading }
+        assertTrue(rms(y) < rms(render(x, t)) * 0.8)
+        val r = checkNotNull(reading)
+        assertEquals(-20f, r.peakDb, 0.15f)
+        assertEquals(3f, r.crestDb, 0.6f)
+        assertTrue(r.gainDb < -2f)
+        assertEquals(0f, r.limiterDb, 0.01f)
+        assertTrue(r.cutoffHz in 900..1900)
+    }
+
+    @Test fun v2RelievesCongestionAndAddsHarmonicsOnlyWhereNeeded() {
+        val t = defaults.preset(AuroraStyle.RESTORE).copy(intensity = 100)
+        val mix = FloatArray(96000) { 0.2f * wave(630, it) + 0.08f * wave(2100, it) }
+        fun ratio(y: FloatArray) = amplitude(y, 2100) / amplitude(y, 630)
+        assertTrue(ratio(render(mix, t.copy(separation = 100))) > 1.15 * ratio(render(mix, t.copy(separation = 0))))
+        val dull = FloatArray(96000) { 0.14f * wave(4600, it) + 0.08f * wave(5900, it) }
+        assertTrue(amplitude(render(dull, t), 9200) > 0.001)
+        val bright = FloatArray(dull.size) { dull[it] + 0.04f * wave(9200, it) }
+        assertEquals(amplitude(render(bright, t.copy(detail = 0)), 9200), amplitude(render(bright, t), 9200), 0.0003)
+    }
+
+    @Test fun v2ControlsTameSharpTrebleAndPreserveTonalDetail() {
+        val t = defaults.preset(AuroraStyle.STUDIO).copy(intensity = 100, noise = 0, detail = 0)
+        val x = FloatArray(48000) { 0.15f * wave(6700, it) + 0.06f * wave(1100, it) }
+        fun ratio(y: FloatArray) = amplitude(y, 6700) / amplitude(y, 1100)
+        assertTrue(ratio(render(x, t.copy(deEss = 100))) < ratio(render(x, t.copy(deEss = 0))) * 0.85)
+        val quiet = flat.copy(style = AuroraStyle.CUSTOM, noise = 100)
+        val tone = FloatArray(48000) { wave(9600, it) * 0.002f }
+        assertEquals(1.0, rms(render(tone, quiet)) / rms(tone), 0.015)
+        val random = Random(31)
+        val hiss = FloatArray(96000) { (random.nextFloat() - 0.5f) * 0.04f }
+        assertTrue(rms(render(hiss, quiet)) < 0.92 * rms(hiss))
+    }
+
     @Test fun classicAndAuroraAreMutuallyExclusiveIncludingRestoredProfiles() {
         val classic = SoundEnhancementSettings(enabled = true, preset = SoundEnhancementPreset.BASS_BOOST,
             adaptive = AdaptiveSound(mode = EnhancementMode.COMBINED, intensity = 100))

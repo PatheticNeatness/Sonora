@@ -211,7 +211,9 @@ class PlaybackService : MediaSessionService() {
 
     private fun createDeck(id: Int, handleAudioFocus: Boolean): Deck {
         lateinit var deck: Deck
-        val processor = SoundEnhancementProcessor(container.prefs.settings.value.soundEnhancement).apply {
+        val processor = SoundEnhancementProcessor(
+            container.prefs.settings.value.soundEnhancement.forOutput(container.playback.auroraRoutes.route.value)
+        ).apply {
             mediaVolume = lastMediaVolume
         }
         val tailAnalyzer = AudioTailAnalyzer { snapshot ->
@@ -667,12 +669,31 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         }
+        val routes = container.playback.auroraRoutes
+        serviceScope.launch {
+            container.prefs.settings.map {
+                val sound = it.soundEnhancement
+                sound.aurora.enabled && sound.aurora.tuning.isV2 && !sound.compareDry
+            }.distinctUntilChanged().combine(
+                container.playback.state.map { it.isPlaying }.distinctUntilChanged(),
+            ) { selected, playing -> selected && playing }.distinctUntilChanged().collectLatest { enabled ->
+                container.playback.auroraReading.value = null
+                if (!enabled) routes.route.value = null
+                var tick = 0
+                while (enabled && isActive) {
+                    if (tick++ % 4 == 0) routes.refresh()
+                    container.playback.auroraReading.value = activeDeck?.processor?.auroraReading
+                    delay(250L)
+                }
+            }
+        }
         val primary = createDeck(id = 1, handleAudioFocus = true)
         activeDeck = primary
 
         serviceScope.launch {
             container.prefs.settings
                 .map { it.soundEnhancement }
+                .combine(routes.route) { sound, route -> sound.forOutput(route) }
                 .distinctUntilChanged()
                 .collect { sound ->
                     activeDeck?.processor?.updateSettings(sound)
@@ -742,6 +763,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        container.playback.auroraReading.value = null
+        container.playback.auroraRoutes.route.value = null
         container.playback.attachCrossfadeHost(null)
         crossfadeJob?.cancel()
         crossfadeJob = null

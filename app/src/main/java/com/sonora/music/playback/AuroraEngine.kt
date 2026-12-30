@@ -15,6 +15,28 @@ internal class AuroraEngine(private val t: AuroraTuning, private val rate: Int, 
     private val detail = strength * t.detail / 50f
     private val noise = t.noise * 0.01f
     private val spectrum = SpectralEngine(rate, detail > 0 && rate >= 32000, aurora = true)
+    private val analysis = if (t.isV2) AuroraAnalysis(spectrum) else null
+    private val adaptiveStage = if (t.isV2) AuroraStage(t, rate, channels) else null
+    private var countdown = rate / 4
+    private var lastReading: AuroraReading? = null
+    private var harmonicPeak = 0f
+    private var attackPeak = 0f
+    private var dualMono = t.isV2
+
+    fun reading(limiterGain: Float): AuroraReading? {
+        val a = analysis ?: return null
+        val fx = checkNotNull(adaptiveStage)
+        if (countdown <= 0) {
+            countdown = rate / 4
+            lastReading = AuroraReading(a.crestDb, a.noise, a.cutoffHz.toInt(), fx.correlation,
+                harmonicPeak, fx.separation, -amplitudeDb(1f - 0.499f * fx.essCut), amplitudeDb(fx.gain),
+                -amplitudeDb(limiterGain), a.peakDb, attackPeak, bass)
+            harmonicPeak = 0f
+            attackPeak = 0f
+        }
+        return lastReading
+    }
+
     private val equalizer = AuroraEqualizer(t, rate, channels)
     private val loudness = LoudnessControl(rate, channels)
     private val levelTarget = if (t.preserveVolume) 1f else 1f + 0.20f * strength
@@ -55,7 +77,12 @@ internal class AuroraEngine(private val t: AuroraTuning, private val rate: Int, 
     private val attacks = FloatArray(channels)
 
     fun process(samples: FloatArray, original: FloatArray, volume: Float) {
-        spectrum.push(original[0], original.last(), detail, noise)
+        val restoration = if (analysis == null) detail else detail *
+            (0.65f + 0.65f * analysis.bandwidthLoss) * (1f - analysis.sibilance) *
+            (1f - analysis.noise) * (1f - analysis.clippingRisk)
+        spectrum.push(original[0], original.last(), restoration, noise)
+        analysis?.push(original[0], original.last())
+        if (dualMono && original[0] != original.last()) dualMono = false
         val bands = spectrum.bands
         val total = 0.0005f + bands[0] + bands[1] + bands[2] + bands[3]
         val bassShare = bands[0] / total
@@ -88,7 +115,12 @@ internal class AuroraEngine(private val t: AuroraTuning, private val rate: Int, 
         fastLevel += (level - fastLevel) * fast
         slowLevel += (level - slowLevel) * slow
         val onset = ((fastLevel - slowLevel * 1.55f) / (slowLevel + 0.004f)).coerceIn(0f, 1f)
-        val transient = onset * strength * t.transients / 100f * 0.55f * clean
+        var transient = onset * strength * t.transients / 100f * 0.55f * clean
+        if (analysis != null) {
+            transient *= (1f - 0.5f * analysis.density) * (-analysis.peakDb / 3f).unit()
+            attackPeak = maxOf(attackPeak, transient)
+            countdown--
+        }
         for (ch in samples.indices) {
             var y = samples[ch]
             y += bass * (body[ch].process(y) - y)
@@ -97,7 +129,9 @@ internal class AuroraEngine(private val t: AuroraTuning, private val rate: Int, 
             y += soften * (edge[ch].process(y) - y)
             samples[ch] = y
         }
-        if (samples.size == 2) {
+        if (adaptiveStage != null) {
+            adaptiveStage.shape(samples, original, checkNotNull(analysis), onset)
+        } else if (samples.size == 2) {
             val mid = (samples[0] + samples[1]) * 0.5f
             val side = (samples[0] - samples[1]) * 0.5f
             midEnergy += (mid * mid - midEnergy) * slow
@@ -112,10 +146,11 @@ internal class AuroraEngine(private val t: AuroraTuning, private val rate: Int, 
 
         // Measure the tonal balance before attack enhancement. A short drum hit must
         // not cause the level controller to duck the following sustained notes.
-        val gain = loudness.update(original, samples, levelTarget)
+        val gain = if (adaptiveStage == null) loudness.update(original, samples, levelTarget) else 1f
         for (i in attenuation.indices) {
             val filters = denoise[i] ?: continue
-            val desired = spectrum.nrAttenuation[i] * (1f - onset)
+            var desired = spectrum.nrAttenuation[i] * (1f - onset)
+            if (analysis != null) desired = (desired * (0.45f + analysis.hiss[i])).unit()
             attenuation[i] += (desired - attenuation[i]) * if (desired < attenuation[i]) open else slow
             for (ch in samples.indices) {
                 val x = samples[ch]
@@ -123,9 +158,11 @@ internal class AuroraEngine(private val t: AuroraTuning, private val rate: Int, 
             }
         }
         for (ch in samples.indices) {
-            val harmonic = if (ch == 0) spectrum.harmonicLeft else spectrum.harmonicRight
+            val harmonic = if (ch == 0 || dualMono) spectrum.harmonicLeft else spectrum.harmonicRight
+            if (analysis != null) harmonicPeak = maxOf(harmonicPeak, abs(air * harmonic))
             samples[ch] = gain * (samples[ch] + attacks[ch] * transient + air * harmonic)
         }
         equalizer.process(samples)
+        adaptiveStage?.level(original, samples, levelTarget, checkNotNull(analysis).noise)
     }
 }

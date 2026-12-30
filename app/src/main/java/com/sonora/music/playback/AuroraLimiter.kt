@@ -28,6 +28,8 @@ internal class AuroraLimiter(rate: Int, private val channels: Int) {
     private var cursor = 0
     private var quietFrames = 0
     val output = FloatArray(channels)
+    var appliedGain = 1f
+        private set
     var pending = 0
         private set
 
@@ -65,6 +67,7 @@ internal class AuroraLimiter(rate: Int, private val channels: Int) {
         val ready = pending == delay
         if (ready) {
             val gain = (sum / ramp).toFloat()
+            appliedGain = gain
             for (ch in 0 until channels) output[ch] = ring[cursor + ch] * gain
         } else pending++
         return ready

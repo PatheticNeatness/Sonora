@@ -26,6 +26,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sonora.music.SonoraApp
+import com.sonora.music.core.AuroraStyle
+import com.sonora.music.playback.PlaybackCoordinator
+import com.sonora.music.playback.amplitudeDb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -45,6 +51,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 internal fun auroraActiveSummary(tuning: AuroraTuning, s: SonoraStrings): String = when {
+    tuning.isV2 -> "Aurora 2.0 · ${tuning.style.label(s)}"
     tuning.intensity > 0 -> "Aurora · ${tuning.intensity}%"
     tuning.hasEqOrCorrection -> "Aurora · EQ"
     tuning.noise > 0 -> "Aurora · ${s.audioText("Noise", "Шумопод.", "Bruit", "노이즈")} ${tuning.noise}%"
@@ -337,7 +344,13 @@ private fun Hint(text: String) {
 internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -> Unit) {
     val s = LocalStrings.current
     val t = settings.tuning
-    fun update(next: AuroraTuning) = change(settings.copy(tuning = next))
+    val playback = (LocalContext.current.applicationContext as SonoraApp).container.playback
+    val routes = playback.auroraRoutes
+    val output = if (t.isV2) routes.route.collectAsStateWithLifecycle().value else null
+    val correction = output?.correction ?: t.headphones
+    fun update(next: AuroraTuning) = change(settings.withTuning(
+        if (t.isV2) next.copy(style = AuroraStyle.CUSTOM) else next
+    ))
     var advanced by rememberSaveable { mutableStateOf(false) }
     var equalizer by rememberSaveable { mutableStateOf(false) }
     Row(
@@ -363,6 +376,22 @@ internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -
         "Adapte les graves et la présence vocale au mixage, préserve les attaques et complète les aigus atténués.",
         "곡에 맞춰 저음과 보컬을 조절하고 어택을 보호하며 부족한 고역에 배음을 더합니다.",
     ))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (v2 in listOf(false, true)) {
+            FilterChip(selected = v2 == t.isV2, onClick = {
+                if (v2 != t.isV2) change(settings.switchVersion())
+            }, label = { Text(if (v2) "Aurora 2.0" else "Aurora 1.0") })
+        }
+    }
+    if (t.isV2) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (style in AuroraStyle.entries.drop(1)) {
+                FilterChip(selected = style == t.style, onClick = { change(settings.withTuning(t.preset(style))) },
+                    label = { Text(style.label(s)) })
+            }
+        }
+        LiveAnalysis(playback)
+    }
     AuroraSlider(s.intensity, t.intensity) { update(t.copy(intensity = it)) }
     AuroraSlider(s.noiseLevel, t.noise) { update(t.copy(noise = it)) }
     SettingsSwitchRow(s.preserveVolume, s.preserveVolumeHint, t.preserveVolume) { update(t.copy(preserveVolume = it)) }
@@ -385,6 +414,12 @@ internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (t.isV2) {
+                    AuroraSlider(s.audioText("Separation", "Разделение", "Séparation", "분리도"), t.separation) { update(t.copy(separation = it)) }
+                    AuroraSlider(s.audioText("De-essing", "Смягчение свистящих", "Réduction des sifflantes", "치찰음 완화"), t.deEss) { update(t.copy(deEss = it)) }
+                    AuroraSlider(s.audioText("Virtual bass", "Виртуальный бас", "Graves virtuels", "가상 저음"), t.virtualBass) { update(t.copy(virtualBass = it)) }
+                    AuroraSlider(s.audioText("Crossfeed", "Подмешивание каналов", "Mélange des canaux", "크로스피드"), t.crossfeed) { update(t.copy(crossfeed = it)) }
+                }
                 AuroraSlider(s.fullness, t.bass) { update(t.copy(bass = it)) }
                 AuroraSlider(s.vocalPresence, t.presence) { update(t.copy(presence = it)) }
                 AuroraSlider(s.stereoWidth, t.width) { update(t.copy(width = it)) }
@@ -402,6 +437,12 @@ internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -
         "Выберите характер звука до коррекции. Это универсальные профили.",
         "Choisissez le son avant correction. Ces profils sont génériques.",
         "보정 전 들리는 음색을 선택하세요. 범용 프로필입니다."))
+    if (output != null) {
+        SettingsSwitchRow(s.audioText("Remember correction for this output", "Запомнить коррекцию для этого выхода",
+            "Mémoriser la correction pour cette sortie", "이 출력의 보정 기억"), output.name, output.correction != null) {
+            routes.bind(output, if (it) t.headphones else null)
+        }
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (h in HeadphoneSignature.entries) {
             val label = when (h) {
@@ -411,10 +452,13 @@ internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -
                 HeadphoneSignature.BRIGHT -> s.audioText("Too bright", "Резкие ВЧ", "Trop brillant", "고음 과다")
                 HeadphoneSignature.RECESSED_MIDS -> s.audioText("Distant vocals", "Далёкий вокал", "Voix en retrait", "묻히는 보컬")
             }
-            val selected = t.headphones == h
+            val selected = correction == h
             FilterChip(
                 selected = selected,
-                onClick = { update(t.copy(headphones = h)) },
+                onClick = {
+                    if (output?.correction != null) routes.bind(output, h)
+                    else change(settings.withTuning(t.copy(headphones = h)))
+                },
                 label = { Text(label) },
                 leadingIcon = if (selected) {
                     { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
@@ -422,14 +466,17 @@ internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -
             )
         }
     }
-    ResponseGraph(t)
+    ResponseGraph(t.copy(headphones = correction))
     OutlinedButton(onClick = { equalizer = !equalizer }, modifier = Modifier.fillMaxWidth()) {
         Text(if (equalizer) s.hide else s.soundEqualizerTitle)
     }
     if (equalizer) EqualizerControls(t, ::update)
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
     ProfileControls(settings, change)
-    TextButton(onClick = { update(AuroraTuning()) }) { Text(s.resetSound) }
+    TextButton(onClick = {
+        val defaults = AuroraTuning()
+        change(settings.withTuning(if (t.isV2) defaults.preset(AuroraStyle.ADAPTIVE) else defaults))
+    }) { Text(s.resetSound) }
 }
 
 // Preview the value during a drag. Commit on release to avoid rebuilding an FFT bank every frame.
@@ -602,7 +649,7 @@ private fun ProfileControls(a: AuroraSettings, change: (AuroraSettings) -> Unit)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(
                 selected = activeProfile,
-                onClick = { change(a.copy(tuning = profile.tuning)) },
+                onClick = { change(a.withTuning(profile.tuning)) },
                 leadingIcon = if (activeProfile) {
                     { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 } else null,
@@ -638,4 +685,55 @@ private fun ProfileControls(a: AuroraSettings, change: (AuroraSettings) -> Unit)
             },
         )
     }
+}
+
+private fun AuroraStyle.label(s: SonoraStrings) = when (this) {
+    AuroraStyle.ORIGINAL -> "Aurora 1.0"
+    AuroraStyle.ADAPTIVE -> s.audioText("Adaptive", "Адаптивный", "Adaptatif", "적응형")
+    AuroraStyle.REFERENCE -> s.audioText("Reference", "Эталонный", "Référence", "레퍼런스")
+    AuroraStyle.IMMERSIVE -> s.audioText("Immersive", "Объёмный", "Immersif", "몰입형")
+    AuroraStyle.STUDIO -> s.audioText("Studio", "Студия", "Studio", "스튜디오")
+    AuroraStyle.RESTORE -> s.audioText("Restore", "Восстановление", "Restauration", "복원")
+    AuroraStyle.IMPACT -> s.audioText("Impact", "Драйв", "Impact", "임팩트")
+    AuroraStyle.CUSTOM -> s.audioText("Custom", "Свой", "Personnalisé", "사용자 설정")
+}
+
+@Composable
+private fun LiveAnalysis(playback: PlaybackCoordinator) {
+    val s = LocalStrings.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    OutlinedButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+        Text(s.audioText("Live analysis", "Анализ звука", "Analyse en direct", "실시간 분석") + if (expanded) " −" else " +")
+    }
+    if (!expanded) return
+    val r = playback.auroraReading.collectAsStateWithLifecycle().value
+    if (r == null) {
+        Hint(s.audioText("Play audio with Aurora 2.0 to see estimates.", "Включите музыку с Aurora 2.0 для оценки звука.",
+            "Lancez la lecture avec Aurora 2.0 pour voir les estimations.", "Aurora 2.0으로 재생하면 추정치가 표시됩니다."))
+        return
+    }
+    fun db(value: Float) = String.format(Locale.getDefault(), "%.1f dB", value)
+    fun percent(value: Float) = "${(100 * value).roundToInt()}%"
+    Hint(s.audioText("Input peak", "Пик входа", "Crête d’entrée", "입력 피크") + " ${db(r.peakDb)}FS  ·  " +
+        s.audioText("Crest factor", "Пик-фактор", "Facteur de crête", "파고율") + " ${db(r.crestDb)}")
+    Hint(s.audioText("Estimated bandwidth", "Оценка полосы", "Bande estimée", "추정 대역폭") + " ≈ ${r.cutoffHz} Hz")
+    Hint(s.audioText("Stereo coherence", "Связность стерео", "Cohérence stéréo", "스테레오 일관성") + " ${percent(r.correlation)}")
+    Hint(s.audioText("Gain", "Усиление", "Gain", "게인") + " ${db(r.gainDb)}  ·  " +
+        s.audioText("Limiter reduction", "Ослабление лимитером", "Réduction du limiteur", "리미터 감쇠") + " ${db(r.limiterDb)}")
+    Meter(s.audioText("Hiss estimate", "Оценка шума", "Souffle estimé", "히스 추정치"), r.noise, percent(r.noise))
+    Meter(s.audioText("Bass", "Бас", "Graves", "저음"), r.bass, percent(r.bass))
+    Meter(s.audioText("Separation", "Разделение", "Séparation", "분리도"), r.separation, percent(r.separation))
+    Meter(s.audioText("Attack", "Атака", "Attaque", "어택"), r.transient, percent(r.transient))
+    Meter(s.audioText("De-essing", "Смягчение свистящих", "Réduction des sifflantes", "치찰음 완화"), r.deEssDb / 6f, db(r.deEssDb))
+    val peak = amplitudeDb(r.harmonics)
+    Meter(s.audioText("Harmonic peak", "Пик гармоник", "Crête harmonique", "배음 피크"), (peak + 100f) / 100f, db(peak) + "FS")
+}
+
+@Composable
+private fun Meter(label: String, amount: Float, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Hint(label)
+        Hint(value)
+    }
+    LinearProgressIndicator(progress = { amount.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
 }
