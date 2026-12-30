@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
@@ -125,6 +126,7 @@ fun DownloadsScreen(
     session: AppleSession?,
     focusTrackKey: String? = null,
     onFocusHandled: () -> Unit = {},
+    onBack: (() -> Unit)? = null,
     onSignIn: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -193,6 +195,13 @@ fun DownloadsScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                        }
+                    }
+                },
                 title = {
                     Column {
                         Text(strings.tabDownloads, fontWeight = FontWeight.SemiBold)

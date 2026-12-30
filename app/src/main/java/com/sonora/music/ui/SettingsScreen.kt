@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -160,6 +161,7 @@ import com.sonora.music.core.formatBytes
 import com.sonora.music.data.BackupManager
 import com.sonora.music.data.BackupOptions
 import com.sonora.music.data.BackupPhase
+import com.sonora.music.data.ListeningHistoryStore
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.PortableAudioSummary
 import com.sonora.music.download.DownloadRepository
@@ -193,11 +195,14 @@ fun SettingsScreen(
     repo: MusicRepository,
     backup: BackupManager,
     downloads: DownloadRepository,
+    listeningHistory: ListeningHistoryStore,
     updater: UpdateChecker,
     onUpdate: (AppReleaseInfo) -> Unit,
     nativeFairPlay: NativeFairPlay,
     onBack: () -> Unit = {},
     onSignIn: () -> Unit,
+    onOpenDownloads: () -> Unit = {},
+    onOpenHistory: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -252,6 +257,7 @@ fun SettingsScreen(
     var subscriptionRefreshTick by remember { mutableIntStateOf(0) }
 
     val downloadedEntries by downloads.downloads.collectAsStateWithLifecycle()
+    val historyData by listeningHistory.data.collectAsStateWithLifecycle()
     var audioSummary by remember { mutableStateOf(PortableAudioSummary(downloadedEntries.size, 0, 0L, 0)) }
     LaunchedEffect(downloadedEntries) {
         audioSummary = withContext(Dispatchers.IO) { backup.summarizePortableOfflineAudio() }
@@ -856,6 +862,41 @@ fun SettingsScreen(
             ) {
                 when (page) {
                     SettingsPage.HUB -> {
+                        if (!settings.showDownloadsInBottomBar || !settings.showHistoryInBottomBar) {
+                            item { SettingsSectionLabel(strings.settingsQuickAccessSection) }
+                            if (!settings.showDownloadsInBottomBar) {
+                                item {
+                                    val totalBytes = remember(downloadedEntries) { downloadedEntries.sumOf { it.bytes } }
+                                    val downloadsSummary = if (downloadedEntries.isNotEmpty()) {
+                                        strings.savedCountSummary(downloadedEntries.size, formatBytes(totalBytes))
+                                    } else {
+                                        strings.noDownloadsYet
+                                    }
+                                    SettingsCategoryCard(
+                                        icon = Icons.Rounded.Download,
+                                        title = strings.tabDownloads,
+                                        subtitle = downloadsSummary,
+                                        onClick = onOpenDownloads,
+                                    )
+                                }
+                            }
+                            if (!settings.showHistoryInBottomBar) {
+                                item {
+                                    val historySummary = if (historyData.totalPlayCount > 0) {
+                                        strings.historySummary(historyData.totalPlayCount, historyData.uniqueTrackCount)
+                                    } else {
+                                        strings.noHistoryYet
+                                    }
+                                    SettingsCategoryCard(
+                                        icon = Icons.Rounded.History,
+                                        title = strings.listeningHistoryTitle,
+                                        subtitle = historySummary,
+                                        onClick = onOpenHistory,
+                                    )
+                                }
+                            }
+                            item { SettingsSectionLabel(strings.settings) }
+                        }
                         item {
                             val accountSummary = buildString {
                                 if (session != null) {
@@ -1446,6 +1487,9 @@ fun SettingsScreen(
                                     outlineEnabled = settings.miniPlayerOutlineEnabled,
                                     bottomBarOutlineEnabled = settings.bottomBarOutlineEnabled,
                                     outlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
+                                    bottomBarTabCount = 3 +
+                                        (if (settings.showDownloadsInBottomBar) 1 else 0) +
+                                        (if (settings.showHistoryInBottomBar) 1 else 0),
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
@@ -1562,6 +1606,24 @@ fun SettingsScreen(
                                 MiniPlayerButtonsConfigurator(
                                     buttons = settings.miniPlayerButtons,
                                     onChange = { prefs.setMiniPlayerButtons(it) },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Text(
+                                    text = strings.bottomBarTabsTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                SettingsSwitchRow(
+                                    title = strings.showDownloadsInBottomBarTitle,
+                                    subtitle = strings.showDownloadsInBottomBarSubtitle,
+                                    checked = settings.showDownloadsInBottomBar,
+                                    onCheckedChange = { prefs.setShowDownloadsInBottomBar(it) },
+                                )
+                                SettingsSwitchRow(
+                                    title = strings.showHistoryInBottomBarTitle,
+                                    subtitle = strings.showHistoryInBottomBarSubtitle,
+                                    checked = settings.showHistoryInBottomBar,
+                                    onCheckedChange = { prefs.setShowHistoryInBottomBar(it) },
                                 )
                             }
                         }
@@ -2799,6 +2861,7 @@ private fun FloatingBarsLivePreview(
     outlineEnabled: Boolean,
     bottomBarOutlineEnabled: Boolean,
     outlineIntensityPercent: Int,
+    bottomBarTabCount: Int = 5,
 ) {
     val strings = LocalStrings.current
     val scheme = MaterialTheme.colorScheme
@@ -3049,10 +3112,9 @@ private fun FloatingBarsLivePreview(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                 )
                             }
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                            repeat((bottomBarTabCount - 1).coerceAtLeast(1)) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                            }
                         }
                     }
                 }

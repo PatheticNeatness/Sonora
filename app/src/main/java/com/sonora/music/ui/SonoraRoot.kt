@@ -138,7 +138,11 @@ private sealed interface Route {
     data class AlbumRoute(val album: Album, val focusTrackKey: String? = null) : Route
     data class ArtistRoute(val id: String, val name: String) : Route
     data class ChartsRoute(val type: String, val focusTrackKey: String? = null) : Route
+    data class DownloadsRoute(val focusTrackKey: String? = null, val returnToSettings: Boolean = false) : Route
+    data class HistoryRoute(val focusTrackKey: String? = null, val returnToSettings: Boolean = false) : Route
 }
+
+private enum class BottomTab { HOME, SEARCH, LIBRARY, DOWNLOADS, HISTORY }
 
 private data class TabSpec(val label: String, val icon: ImageVector)
 
@@ -357,7 +361,7 @@ fun SonoraRoot() {
     }
 
     val scope = rememberCoroutineScope()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableStateOf(BottomTab.HOME) }
     var route by remember { mutableStateOf<Route>(Route.Tabs) }
     var showSettings by remember { mutableStateOf(false) }
     var showLogin by remember { mutableStateOf(false) }
@@ -435,7 +439,7 @@ fun SonoraRoot() {
             }
         }
     }
-    LaunchedEffect(tab, route) {
+    LaunchedEffect(selectedTab, route) {
         chromeRevealJob.value?.cancel()
         chromeVisible.value = true
     }
@@ -532,21 +536,43 @@ fun SonoraRoot() {
                 chromeVisible.value = true
             }
         }
+        val closeRoute: () -> Unit = {
+            val reopenSettings = when (val current = route) {
+                is Route.DownloadsRoute -> current.returnToSettings
+                is Route.HistoryRoute -> current.returnToSettings
+                else -> false
+            }
+            route = Route.Tabs
+            if (reopenSettings) showSettings = true
+        }
         BackHandler(enabled = showLogin) { showLogin = false }
         BackHandler(enabled = nowPlayingOpen && !showLogin) { showNowPlaying = false }
         BackHandler(enabled = showSettings && !nowPlayingOpen && !showLogin) { showSettings = false }
-        BackHandler(enabled = route != Route.Tabs && !showSettings && !nowPlayingOpen && !showLogin) { route = Route.Tabs }
+        BackHandler(enabled = route != Route.Tabs && !showSettings && !nowPlayingOpen && !showLogin) { closeRoute() }
 
         // Layer tabs, detail, Settings, Now Playing and sign-in instead of replacing them, so the
         // Home/Search scroll position, search results and loaded detail pages survive navigation.
-        val tabs = listOf(
-            TabSpec(strings.tabHome, Icons.Rounded.Home),
-            TabSpec(strings.tabSearch, Icons.Rounded.Search),
-            TabSpec(strings.tabLibrary, Icons.Rounded.LibraryMusic),
-            TabSpec(strings.tabDownloads, Icons.Rounded.Download),
-            TabSpec(strings.tabHistory, Icons.Rounded.History),
-        )
-        val safeTab = tab.coerceIn(0, tabs.lastIndex)
+        val visibleTabEntries = buildList {
+            add(BottomTab.HOME to TabSpec(strings.tabHome, Icons.Rounded.Home))
+            add(BottomTab.SEARCH to TabSpec(strings.tabSearch, Icons.Rounded.Search))
+            add(BottomTab.LIBRARY to TabSpec(strings.tabLibrary, Icons.Rounded.LibraryMusic))
+            if (settings.showDownloadsInBottomBar) {
+                add(BottomTab.DOWNLOADS to TabSpec(strings.tabDownloads, Icons.Rounded.Download))
+            }
+            if (settings.showHistoryInBottomBar) {
+                add(BottomTab.HISTORY to TabSpec(strings.tabHistory, Icons.Rounded.History))
+            }
+        }
+        val tabs = visibleTabEntries.map { it.second }
+        LaunchedEffect(settings.showDownloadsInBottomBar, settings.showHistoryInBottomBar) {
+            if (selectedTab == BottomTab.DOWNLOADS && !settings.showDownloadsInBottomBar) {
+                selectedTab = BottomTab.HOME
+            } else if (selectedTab == BottomTab.HISTORY && !settings.showHistoryInBottomBar) {
+                selectedTab = BottomTab.HOME
+            }
+        }
+        val activeTab = selectedTab.takeIf { current -> visibleTabEntries.any { it.first == current } } ?: BottomTab.HOME
+        val selectedTabIndex = visibleTabEntries.indexOfFirst { it.first == activeTab }.coerceAtLeast(0)
         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val bottomOverlayClearance = navBarBottom + if (hasNowPlaying) 172.dp else 96.dp
 
@@ -576,7 +602,7 @@ fun SonoraRoot() {
                         color = MaterialTheme.colorScheme.background,
                     ) {
                         AnimatedContent(
-                            targetState = safeTab,
+                            targetState = activeTab,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
@@ -588,7 +614,7 @@ fun SonoraRoot() {
                                 if (targetState == initialState) {
                                     EnterTransition.None togetherWith ExitTransition.None
                                 } else {
-                                    val direction = if (targetState > initialState) 1 else -1
+                                    val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
                                     (slideInHorizontally(tween(190)) { direction * it / 18 } +
                                         fadeIn(tween(170))) togetherWith
                                         (slideOutHorizontally(tween(160)) { -direction * it / 20 } +
@@ -596,10 +622,10 @@ fun SonoraRoot() {
                                 }
                             },
                             label = "Bottom tabs",
-                        ) { tabIndex ->
+                        ) { currentTab ->
                             Box(modifier = Modifier.fillMaxSize()) {
-                                when (tabIndex) {
-                                    0 -> HomeScreen(
+                                when (currentTab) {
+                                    BottomTab.HOME -> HomeScreen(
                                         repo = container.repo,
                                         playback = container.playback,
                                         downloads = container.downloads,
@@ -612,7 +638,7 @@ fun SonoraRoot() {
                                         onOpenArtist = { route = Route.ArtistRoute(it.id, it.name) },
                                         onOpenCharts = { route = Route.ChartsRoute(it) },
                                     )
-                                    1 -> SearchScreen(
+                                    BottomTab.SEARCH -> SearchScreen(
                                         repo = container.repo,
                                         playback = container.playback,
                                         downloads = container.downloads,
@@ -623,7 +649,7 @@ fun SonoraRoot() {
                                         onOpenAlbum = { route = Route.AlbumRoute(it) },
                                         onOpenArtist = { route = Route.ArtistRoute(it.id, it.name) },
                                     )
-                                    2 -> LibraryScreen(
+                                    BottomTab.LIBRARY -> LibraryScreen(
                                         repo = container.repo,
                                         sync = container.sync,
                                         playback = container.playback,
@@ -638,7 +664,7 @@ fun SonoraRoot() {
                                         onOpenPlaylist = { route = Route.PlaylistRoute(it) },
                                         onOpenAlbum = { route = Route.AlbumRoute(it) },
                                     )
-                                    3 -> DownloadsScreen(
+                                    BottomTab.DOWNLOADS -> DownloadsScreen(
                                         repo = container.repo,
                                         downloads = container.downloads,
                                         playback = container.playback,
@@ -647,7 +673,7 @@ fun SonoraRoot() {
                                         onFocusHandled = { downloadsFocusTrackKey = null },
                                         onSignIn = { showLogin = true },
                                     )
-                                    else -> HistoryScreen(
+                                    BottomTab.HISTORY -> HistoryScreen(
                                         history = container.listeningHistory,
                                         repo = container.repo,
                                         downloads = container.downloads,
@@ -748,6 +774,40 @@ fun SonoraRoot() {
                             onOpenAlbum = { route = Route.AlbumRoute(it) },
                         )
                     }
+                    is Route.DownloadsRoute -> ScreenLayer(covered = detailCovered) {
+                        DownloadsScreen(
+                            repo = container.repo,
+                            downloads = container.downloads,
+                            playback = container.playback,
+                            session = session,
+                            focusTrackKey = current.focusTrackKey,
+                            onFocusHandled = {
+                                if (route is Route.DownloadsRoute) {
+                                    route = current.copy(focusTrackKey = null)
+                                }
+                            },
+                            onBack = closeRoute,
+                            onSignIn = { showLogin = true },
+                        )
+                    }
+                    is Route.HistoryRoute -> ScreenLayer(covered = detailCovered) {
+                        HistoryScreen(
+                            history = container.listeningHistory,
+                            repo = container.repo,
+                            downloads = container.downloads,
+                            playback = container.playback,
+                            session = session,
+                            focusTrackKey = current.focusTrackKey,
+                            onFocusHandled = {
+                                if (route is Route.HistoryRoute) {
+                                    route = current.copy(focusTrackKey = null)
+                                }
+                            },
+                            onBack = closeRoute,
+                            onSignIn = { showLogin = true },
+                            onLibraryMutated = { libraryRevision++ },
+                        )
+                    }
                 }
             }
 
@@ -772,7 +832,7 @@ fun SonoraRoot() {
                 hiddenByOverlay = showSettings || nowPlayingOpen || showLogin,
                 playback = container.playback,
                 tabs = tabs,
-                selectedTab = safeTab,
+                selectedTab = selectedTabIndex,
                 favoriteKeys = favoriteKeys,
                 onToggleFavorite = toggleMiniFavorite,
                 chromeBarTintMode = settings.chromeBarTintMode,
@@ -788,7 +848,9 @@ fun SonoraRoot() {
                 onOpenNowPlaying = openNowPlaying,
                 onSelectTab = { selected ->
                     focusManager.clearFocus()
-                    tab = selected
+                    visibleTabEntries.getOrNull(selected)?.first?.let { target ->
+                        selectedTab = target
+                    }
                     route = Route.Tabs
                 },
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -806,11 +868,20 @@ fun SonoraRoot() {
                         repo = container.repo,
                         backup = container.backup,
                         downloads = container.downloads,
+                        listeningHistory = container.listeningHistory,
                         updater = container.updater,
                         onUpdate = startUpdate,
                         nativeFairPlay = container.nativeFairPlay,
                         onBack = { showSettings = false },
                         onSignIn = { showLogin = true },
+                        onOpenDownloads = {
+                            showSettings = false
+                            route = Route.DownloadsRoute(returnToSettings = true)
+                        },
+                        onOpenHistory = {
+                            showSettings = false
+                            route = Route.HistoryRoute(returnToSettings = true)
+                        },
                     )
                 }
             }
@@ -849,18 +920,26 @@ fun SonoraRoot() {
                                     }
                                     PlaybackOrigin.LibrarySongsOrigin -> {
                                         route = Route.Tabs
-                                        tab = 2
+                                        selectedTab = BottomTab.LIBRARY
                                         libraryFocusRequest = 1 to track.stableKey
                                     }
                                     PlaybackOrigin.DownloadsOrigin -> {
-                                        route = Route.Tabs
-                                        tab = 3
-                                        downloadsFocusTrackKey = track.stableKey
+                                        if (settings.showDownloadsInBottomBar) {
+                                            route = Route.Tabs
+                                            selectedTab = BottomTab.DOWNLOADS
+                                            downloadsFocusTrackKey = track.stableKey
+                                        } else {
+                                            route = Route.DownloadsRoute(focusTrackKey = track.stableKey)
+                                        }
                                     }
                                     PlaybackOrigin.HistoryOrigin -> {
-                                        route = Route.Tabs
-                                        tab = 4
-                                        historyFocusTrackKey = track.stableKey
+                                        if (settings.showHistoryInBottomBar) {
+                                            route = Route.Tabs
+                                            selectedTab = BottomTab.HISTORY
+                                            historyFocusTrackKey = track.stableKey
+                                        } else {
+                                            route = Route.HistoryRoute(focusTrackKey = track.stableKey)
+                                        }
                                     }
                                     PlaybackOrigin.None -> Unit
                                 }

@@ -3249,6 +3249,55 @@ class SonoraStrings(
             }
         }
     }
+
+    // ── Bottom bar tab visibility & Settings quick access ────────
+    val bottomBarTabsTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Вкладки нижней панели"
+            "fr" -> "Onglets de la barre inférieure"
+            "ko" -> "하단 바 탭"
+            else -> "Bottom bar tabs"
+        }
+
+    val showDownloadsInBottomBarTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Показывать «Загрузки» на нижней панели"
+            "fr" -> "Afficher Téléchargements dans la barre"
+            "ko" -> "하단 바에 다운로드 표시"
+            else -> "Show Downloads in bottom bar"
+        }
+
+    val showDownloadsInBottomBarSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Если выключено, «Загрузки» перемещаются в Настройки"
+            "fr" -> "Si désactivé, Téléchargements est accessible dans les Paramètres"
+            "ko" -> "끄면 설정에서 다운로드에 접근할 수 있습니다"
+            else -> "When off, Downloads moves to Settings"
+        }
+
+    val showHistoryInBottomBarTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Показывать «Историю» на нижней панели"
+            "fr" -> "Afficher Historique dans la barre"
+            "ko" -> "하단 바에 재생 기록 표시"
+            else -> "Show History in bottom bar"
+        }
+
+    val showHistoryInBottomBarSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Если выключено, «История прослушиваний» перемещается в Настройки"
+            "fr" -> "Si désactivé, l’Historique d’écoute est accessible dans les Paramètres"
+            "ko" -> "끄면 설정에서 재생 기록에 접근할 수 있습니다"
+            else -> "When off, Listening history moves to Settings"
+        }
+
+    val settingsQuickAccessSection: String
+        get() = when (languageCode) {
+            "ru" -> "Быстрый доступ"
+            "fr" -> "Accès rapide"
+            "ko" -> "빠른 접근"
+            else -> "Quick access"
+        }
 }
 
 val EnglishStrings = SonoraStrings(

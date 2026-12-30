@@ -1,6 +1,8 @@
 package com.sonora.music
 
 import com.sonora.music.core.AppLanguage
+import com.sonora.music.core.AppPrefsBackup
+import com.sonora.music.core.AppSettings
 import com.sonora.music.core.Track
 import com.sonora.music.data.ListeningHistoryStore
 import com.sonora.music.data.buildHistoryDayGroups
@@ -211,5 +213,24 @@ class ListeningHistoryTest {
 
         val ko = stringsFor(AppLanguage.KOREAN)
         assertEquals("4회", ko.playCountText(4))
+    }
+
+    @Test
+    fun bottomBarVisibilityOptionsDefaultToEnabledAndHaveLocalizedLabels() {
+        val defaults = AppSettings()
+        assertTrue(defaults.showDownloadsInBottomBar)
+        assertTrue(defaults.showHistoryInBottomBar)
+
+        val backupDefaults = AppPrefsBackup()
+        assertTrue(backupDefaults.showDownloadsInBottomBar)
+        assertTrue(backupDefaults.showHistoryInBottomBar)
+
+        for (lang in listOf(AppLanguage.ENGLISH, AppLanguage.RUSSIAN, AppLanguage.FRENCH, AppLanguage.KOREAN)) {
+            val s = stringsFor(lang)
+            assertTrue(s.bottomBarTabsTitle.isNotBlank())
+            assertTrue(s.showDownloadsInBottomBarTitle.isNotBlank())
+            assertTrue(s.showHistoryInBottomBarTitle.isNotBlank())
+            assertTrue(s.settingsQuickAccessSection.isNotBlank())
+        }
     }
 }

@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.ArrowCircleDown
 import androidx.compose.material.icons.rounded.Close
@@ -126,6 +127,7 @@ fun HistoryScreen(
     session: AppleSession?,
     focusTrackKey: String? = null,
     onFocusHandled: () -> Unit = {},
+    onBack: (() -> Unit)? = null,
     onSignIn: () -> Unit,
     onLibraryMutated: () -> Unit = {},
 ) {
@@ -336,6 +338,13 @@ fun HistoryScreen(
                             containerColor = Color.Transparent,
                             scrolledContainerColor = Color.Transparent,
                         ),
+                        navigationIcon = {
+                            if (onBack != null) {
+                                IconButton(onClick = onBack) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                                }
+                            }
+                        },
                         title = {
                             Column {
                                 Text(

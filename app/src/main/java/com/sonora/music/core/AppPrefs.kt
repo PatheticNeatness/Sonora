@@ -100,6 +100,8 @@ data class AppSettings(
     val miniPlayerOutlineEnabled: Boolean = false,
     val miniPlayerOutlineIntensityPercent: Int = 40,
     val bottomBarOutlineEnabled: Boolean = false,
+    val showDownloadsInBottomBar: Boolean = true,
+    val showHistoryInBottomBar: Boolean = true,
     val miniPlayerButtons: List<MiniPlayerButton> = DEFAULT_MINI_PLAYER_BUTTONS,
     val nowPlayingProgressBarStyle: PlayerProgressBarStyle = PlayerProgressBarStyle.SLIDER,
     val appIcon: AppIconOption = AppIconOption.DEFAULT,
@@ -140,6 +142,8 @@ data class AppPrefsBackup(
     val miniPlayerOutlineIntensityPercent: Int = 40,
     val bottomBarOutlineEnabled: Boolean = false,
     val bottomBarOutlineIntensityPercent: Int? = null,
+    val showDownloadsInBottomBar: Boolean = true,
+    val showHistoryInBottomBar: Boolean = true,
     val miniPlayerButtons: List<String> = DEFAULT_MINI_PLAYER_BUTTONS.map { it.name },
     val nowPlayingProgressBarStyle: String = PlayerProgressBarStyle.SLIDER.name,
     val appIcon: String = AppIconOption.DEFAULT.name,
@@ -234,6 +238,8 @@ class AppPrefs(context: Context) {
             miniPlayerOutlineEnabled = prefs.getBoolean(KEY_MINI_OUTLINE_ENABLED, false),
             miniPlayerOutlineIntensityPercent = sharedOutlineIntensity,
             bottomBarOutlineEnabled = prefs.getBoolean(KEY_BOTTOM_OUTLINE_ENABLED, false),
+            showDownloadsInBottomBar = prefs.getBoolean(KEY_SHOW_DOWNLOADS_IN_BOTTOM_BAR, true),
+            showHistoryInBottomBar = prefs.getBoolean(KEY_SHOW_HISTORY_IN_BOTTOM_BAR, true),
             miniPlayerButtons = readMiniPlayerButtons(),
             nowPlayingProgressBarStyle = readEnum(
                 KEY_NP_PROGRESS_BAR_STYLE,
@@ -408,6 +414,16 @@ class AppPrefs(context: Context) {
     fun setBottomBarOutlineEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_BOTTOM_OUTLINE_ENABLED, enabled).apply()
         _settings.value = _settings.value.copy(bottomBarOutlineEnabled = enabled)
+    }
+
+    fun setShowDownloadsInBottomBar(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_DOWNLOADS_IN_BOTTOM_BAR, enabled).apply()
+        _settings.value = _settings.value.copy(showDownloadsInBottomBar = enabled)
+    }
+
+    fun setShowHistoryInBottomBar(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_HISTORY_IN_BOTTOM_BAR, enabled).apply()
+        _settings.value = _settings.value.copy(showHistoryInBottomBar = enabled)
     }
 
     fun setMiniPlayerButtons(buttons: List<MiniPlayerButton>) {
@@ -623,6 +639,8 @@ class AppPrefs(context: Context) {
             miniPlayerOutlineEnabled = current.miniPlayerOutlineEnabled,
             miniPlayerOutlineIntensityPercent = current.miniPlayerOutlineIntensityPercent,
             bottomBarOutlineEnabled = current.bottomBarOutlineEnabled,
+            showDownloadsInBottomBar = current.showDownloadsInBottomBar,
+            showHistoryInBottomBar = current.showHistoryInBottomBar,
             miniPlayerButtons = current.miniPlayerButtons.map { it.name },
             nowPlayingProgressBarStyle = current.nowPlayingProgressBarStyle.name,
             appIcon = current.appIcon.name,
@@ -696,6 +714,8 @@ class AppPrefs(context: Context) {
             .putInt(KEY_MINI_OUTLINE_INTENSITY, importedOutlineIntensity)
             .putBoolean(KEY_BOTTOM_OUTLINE_ENABLED, backup.bottomBarOutlineEnabled)
             .remove(KEY_BOTTOM_OUTLINE_INTENSITY)
+            .putBoolean(KEY_SHOW_DOWNLOADS_IN_BOTTOM_BAR, backup.showDownloadsInBottomBar)
+            .putBoolean(KEY_SHOW_HISTORY_IN_BOTTOM_BAR, backup.showHistoryInBottomBar)
             .putString(
                 KEY_MINI_PLAYER_BUTTONS,
                 normalizeMiniPlayerButtons(
@@ -791,6 +811,8 @@ class AppPrefs(context: Context) {
         const val KEY_MINI_OUTLINE_INTENSITY = "mini_outline_intensity"
         const val KEY_BOTTOM_OUTLINE_ENABLED = "bottom_outline_enabled"
         const val KEY_BOTTOM_OUTLINE_INTENSITY = "bottom_outline_intensity"
+        const val KEY_SHOW_DOWNLOADS_IN_BOTTOM_BAR = "show_downloads_in_bottom_bar"
+        const val KEY_SHOW_HISTORY_IN_BOTTOM_BAR = "show_history_in_bottom_bar"
         const val KEY_MINI_PLAYER_BUTTONS = "mini_player_buttons"
         const val KEY_NP_PROGRESS_BAR_STYLE = "np_progress_bar_style"
         const val KEY_APP_ICON = "app_icon"
