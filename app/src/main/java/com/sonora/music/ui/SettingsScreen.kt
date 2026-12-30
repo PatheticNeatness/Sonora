@@ -3571,7 +3571,7 @@ private fun SoundEnhancementBlock(
         if (settings.compareDry) onChange(settings.copy(compareDry = false))
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SoundMethodTabs(settings.aurora.enabled) { useAurora ->
+        SoundMethodTabs(settings) { useAurora ->
             onChange(settings.selectAurora(useAurora))
         }
         if (settings.hasActiveProcessing) {

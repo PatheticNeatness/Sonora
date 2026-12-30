@@ -1,13 +1,22 @@
 package com.sonora.music.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
+import com.sonora.music.core.SoundEnhancementSettings
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -24,22 +33,53 @@ import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SoundMethodTabs(aurora: Boolean, select: (Boolean) -> Unit) {
+internal fun SoundMethodTabs(settings: SoundEnhancementSettings, select: (Boolean) -> Unit) {
     val s = LocalStrings.current
-    PrimaryTabRow(selectedTabIndex = if (aurora) 1 else 0) {
-        Tab(selected = !aurora, onClick = { select(false) }, text = {
-            Text(s.audioText("Classic", "Классика", "Classique", "클래식"))
-        })
-        Tab(selected = aurora, onClick = { select(true) }, text = { Text("Aurora") })
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.surface.luminance() < 0.5f
+    val inactive = if (dark) Color(0xFF353535) else Color(0xFFE7E7E7)
+    val mutedText = if (dark) Color(0xFFC6C6C6) else Color(0xFF555555)
+    val classic = s.audioText("Classic", "Классика", "Classique", "클래식")
+    val aurora = settings.aurora.enabled
+    Row(
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (useAurora in listOf(false, true)) {
+            val selected = useAurora == aurora
+            val foreground = if (selected) scheme.onPrimary else mutedText
+            Tab(
+                selected = selected,
+                onClick = { select(useAurora) },
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                    .background(if (selected) scheme.primary else inactive)
+                    .heightIn(min = 52.dp),
+                selectedContentColor = foreground,
+                unselectedContentColor = foreground,
+            ) {
+                Row(
+                    modifier = Modifier.padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    if (selected) Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(
+                        if (useAurora) "Aurora" else classic,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
     }
-    Hint(s.audioText(
-        "Tap a tab to switch sound. Each keeps its settings. Only the selected method plays.",
-        "Нажмите вкладку, чтобы сменить звук. Работает только выбранный режим. Настройки обоих сохраняются.",
-        "Touchez un onglet pour changer de son. Seul le mode sélectionné est actif. Chaque mode garde ses réglages.",
-        "탭을 누르면 소리가 바뀝니다. 각 설정은 저장되며 선택한 모드만 적용됩니다.",
-    ))
+    val method = if (aurora) "Aurora" else classic
+    val status = when {
+        settings.compareDry -> s.compareDryActive
+        !settings.hasActiveProcessing -> s.effectBypass
+        else -> s.audioText("Active", "Активно", "Actif", "사용 중")
+    }
+    Text("$method · $status", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
 }
 
 @Composable

@@ -190,10 +190,15 @@ internal class SoundEnhancementProcessor(
                     original[ch] = source[offset + ch]
                     frame[ch] = original[ch]
                 }
-                aurora?.process(frame, original, volume)
-                adaptive?.process(frame)
-                eq?.process(frame)
-                val gain = loudness?.update(original, frame, target) ?: 1f
+                // Even during a tab switch each profile receives the original PCM independently.
+                val gain = if (aurora != null) {
+                    aurora.process(frame, original, volume)
+                    1f
+                } else {
+                    adaptive?.process(frame)
+                    eq?.process(frame)
+                    loudness?.update(original, frame, target) ?: 1f
+                }
                 for (ch in frame.indices) result[offset + ch] = frame[ch] * gain
             }
             limiter?.apply(result, frames)

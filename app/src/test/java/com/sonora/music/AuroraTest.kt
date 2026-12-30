@@ -100,6 +100,28 @@ class AuroraTest {
         assertEquals(AuroraBand(30, -9, 3), bad.bands.first())
     }
 
+    @Test fun switchingTabsLeavesOnlyTheSelectedEngineAfterTheFade() {
+        val classic = SoundEnhancementSettings(
+            enabled = true, preset = SoundEnhancementPreset.BASS_BOOST,
+            adaptive = AdaptiveSound(mode = EnhancementMode.COMBINED),
+        )
+        val aurora = classic.selectAurora(true)
+        val block = 1024
+        val section = block * 12
+        val x = FloatArray(3 * section) { 0.06f * wave(80, it) + 0.03f * wave(4600, it) }
+        val switched = render(x, config = classic, block = block) { offset, processor ->
+            if (offset == section) processor.updateSettings(aurora)
+            if (offset == 2 * section) processor.updateSettings(aurora.selectAurora(false))
+        }
+        // Each incoming engine starts from fresh PCM. After the 30 ms transition its
+        // samples must be identical to rendering the same section alone.
+        for ((start, isolated) in listOf(section to settings(defaults), 2 * section to classic)) {
+            val reference = render(x.copyOfRange(start, start + section), config = isolated, block = block)
+            assertArrayEquals(reference.copyOfRange(1440, section),
+                switched.copyOfRange(start + 1440, start + section), 0f)
+        }
+    }
+
     @Test fun lookAheadIsChunkInvariantAndIncludesFirstAndLastSamples() {
         val x = FloatArray(4096)
         x[0] = 0.1f

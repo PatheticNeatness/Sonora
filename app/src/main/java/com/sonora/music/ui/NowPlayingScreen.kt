@@ -631,7 +631,7 @@ fun NowPlayingScreen(
                                     },
                                 )
                                 if (supportsEffects && !sink.offload) {
-                                    SoundMethodTabs(effects.aurora.enabled, playback::selectAurora)
+                                    SoundMethodTabs(effects, playback::selectAurora)
                                 }
                             } ?: QualityDetailRow("AudioTrack", strings.unknownOutput)
                         }
