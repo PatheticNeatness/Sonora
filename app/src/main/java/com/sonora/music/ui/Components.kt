@@ -720,6 +720,7 @@ fun TrackDownloadButton(
     modifier: Modifier = Modifier,
     progress: Float? = null,
     showDownloadedIcon: Boolean = true,
+    buttonSize: Dp = 36.dp,
 ) {
     when (state) {
         TrackDownloadState.OFFLINE_FULL, TrackDownloadState.OFFLINE_PREVIEW,
@@ -729,7 +730,7 @@ fun TrackDownloadButton(
         TrackDownloadState.DOWNLOADING -> {
             val clamped = progress?.coerceIn(0f, 1f)
             Box(
-                modifier = modifier.size(36.dp),
+                modifier = modifier.size(buttonSize),
                 contentAlignment = Alignment.Center,
             ) {
                 if (clamped != null && clamped > 0.01f) {
@@ -745,7 +746,7 @@ fun TrackDownloadButton(
             }
         }
         TrackDownloadState.QUEUED -> Box(
-            modifier = modifier.size(36.dp),
+            modifier = modifier.size(buttonSize),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -757,7 +758,7 @@ fun TrackDownloadButton(
         }
         TrackDownloadState.FAILED -> IconButton(
             onClick = onClick,
-            modifier = modifier.size(36.dp),
+            modifier = modifier.size(buttonSize),
         ) {
             Icon(
                 Icons.Rounded.Error,
@@ -768,7 +769,7 @@ fun TrackDownloadButton(
         }
         TrackDownloadState.NONE -> IconButton(
             onClick = onClick,
-            modifier = modifier.size(36.dp),
+            modifier = modifier.size(buttonSize),
         ) {
             Icon(
                 Icons.Rounded.Download,
@@ -851,6 +852,7 @@ fun TrackRow(
     showArtwork: Boolean = true,
     trailingNumber: Int? = null,
     showDownload: Boolean = true,
+    showInlineDownloadButton: Boolean = true,
     statusBadge: String? = null,
     muted: Boolean = false,
     albumLayout: Boolean = false,
@@ -981,14 +983,35 @@ fun TrackRow(
                 }
             }
             if (showArtwork) {
-                Artwork(
-                    url = track.artworkUrl,
-                    contentDescription = null,
-                    modifier = Modifier.size(52.dp),
-                    sizePx = 200,
-                    shape = RoundedCornerShape(12.dp),
-                    iconSize = 22.dp,
-                )
+                val artSize = if (albumLayout) 44.dp else 52.dp
+                val artShape = RoundedCornerShape(if (albumLayout) 10.dp else 12.dp)
+                Box(
+                    modifier = Modifier.size(artSize),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Artwork(
+                        url = track.artworkUrl,
+                        contentDescription = null,
+                        modifier = Modifier.matchParentSize(),
+                        sizePx = 200,
+                        shape = artShape,
+                        iconSize = if (albumLayout) 20.dp else 22.dp,
+                    )
+                    if (albumLayout && trailingNumber == null && isCurrent && !isRemoving) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(artShape)
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TrackPlayingIndicator(
+                                isPlaying = isPlaying,
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1258,7 +1281,7 @@ fun TrackRow(
                     )
                 }
             }
-            if (!isRemoving && showDownload && !isOffline) {
+            if (!isRemoving && showDownload && showInlineDownloadButton && !isOffline) {
                 TrackDownloadButton(
                     state = downloadState,
                     onClick = {

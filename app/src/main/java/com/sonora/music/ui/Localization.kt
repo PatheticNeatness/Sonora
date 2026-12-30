@@ -313,18 +313,18 @@ class SonoraStrings(
 
     val playlistNumbersTitle: String
         get() = when (languageCode) {
-            "ru" -> "Номера треков в плейлистах"
-            "fr" -> "Numéros des titres dans les playlists"
-            "ko" -> "플레이리스트 곡 번호"
-            else -> "Playlist track numbers"
+            "ru" -> "Номера треков в плейлистах и альбомах"
+            "fr" -> "Numéros des titres (playlists et albums)"
+            "ko" -> "플레이리스트 및 앨범 곡 번호"
+            else -> "Track numbers in playlists & albums"
         }
 
     val playlistNumbersDescription: String
         get() = when (languageCode) {
-            "ru" -> "Показывать порядковый номер перед каждым треком"
-            "fr" -> "Afficher la position de chaque titre"
-            "ko" -> "각 곡 앞에 순서 표시"
-            else -> "Show each song’s position before its title"
+            "ru" -> "Показывать порядковый номер перед каждым треком в плейлистах и альбомах"
+            "fr" -> "Afficher le numéro de chaque titre dans les playlists et albums"
+            "ko" -> "플레이리스트와 앨범에서 각 곡 앞에 번호 표시"
+            else -> "Show each song’s number before its title in playlists and albums"
         }
 
     val checkOfflineLicenses: String

@@ -1518,10 +1518,10 @@ private fun ReleaseScreen(
                             ) {
                                 TrackRow(
                                     track = offlineDisplayTrack(track, offlineByKey),
-                                    trailingNumber = if (isAlbum || settings.showPlaylistNumbers) {
+                                    trailingNumber = if (settings.showPlaylistNumbers) {
                                         track.trackNumber.takeIf { isAlbum && it > 0 } ?: (index + 1)
                                     } else null,
-                                    showArtwork = !isAlbum,
+                                    showArtwork = true,
                                     albumLayout = isAlbum,
                                     albumArtist = release.artist,
                                     isPopular = isPopularTrack,
@@ -1530,6 +1530,7 @@ private fun ReleaseScreen(
                                     isRemoving = isRemoving,
                                     isFavorited = track.stableKey in favoriteKeys,
                                     showFavoriteIndicator = true,
+                                    showInlineDownloadButton = !isAlbum,
                                     statusBadge = trackStatusBadge,
                                     muted = mergedItem != null && !isInLibrary && !isOffline,
                                     onClick = { playback.playQueue(displayedTracks, index, origin = origin) },
@@ -1543,14 +1544,65 @@ private fun ReleaseScreen(
                                     },
                                     modifier = Modifier.weight(1f).padding(start = if (isAlbum) 0.dp else 4.dp),
                                 )
-                                if (!isRemoving && mergedItem != null && !isInLibrary && track.playableCatalogId != null) {
+                                val showAddToLibraryAction = !isRemoving && mergedItem != null && !isInLibrary && track.playableCatalogId != null
+                                val showVerticalAlbumDownload = isAlbum && !isRemoving && !isOffline
+                                if (isAlbum && (showAddToLibraryAction || showVerticalAlbumDownload)) {
+                                    val regionBlocked = track.regionUnavailable && !dlState.isSaved
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        modifier = Modifier.padding(vertical = 2.dp),
+                                    ) {
+                                        if (showAddToLibraryAction) {
+                                            IconButton(
+                                                onClick = {
+                                                    view.performSoftHaptic()
+                                                    addSingleTrackToLibrary(track)
+                                                },
+                                                enabled = !isAddingToLibrary,
+                                                modifier = Modifier.size(30.dp),
+                                            ) {
+                                                if (isAddingToLibrary) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(15.dp),
+                                                        strokeWidth = 2.dp,
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.LibraryAdd,
+                                                        contentDescription = strings.addToLibrary,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (showVerticalAlbumDownload) {
+                                            TrackDownloadButton(
+                                                state = dlState,
+                                                onClick = {
+                                                    if (regionBlocked) {
+                                                        AppNoticeBus.show(strings.notAvailableInRegion)
+                                                    } else {
+                                                        handleTrackDownload(track, downloads, offline, active, strings) {
+                                                            AppNoticeBus.show(it, long = true)
+                                                        }
+                                                    }
+                                                },
+                                                progress = computeDownloadProgress(track, active),
+                                                showDownloadedIcon = false,
+                                                buttonSize = 30.dp,
+                                            )
+                                        }
+                                    }
+                                } else if (showAddToLibraryAction) {
                                     IconButton(
                                         onClick = {
                                             view.performSoftHaptic()
                                             addSingleTrackToLibrary(track)
                                         },
                                         enabled = !isAddingToLibrary,
-                                        modifier = Modifier.size(if (isAlbum) 32.dp else 36.dp),
+                                        modifier = Modifier.size(36.dp),
                                     ) {
                                         if (isAddingToLibrary) {
                                             CircularProgressIndicator(
