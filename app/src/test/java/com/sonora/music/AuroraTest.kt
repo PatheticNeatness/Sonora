@@ -7,6 +7,8 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.exoplayer.audio.AudioSink
 import com.sonora.music.core.*
 import com.sonora.music.playback.*
+import com.sonora.music.ui.description
+import com.sonora.music.ui.label
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -438,6 +440,17 @@ class AuroraTest {
             com.sonora.music.ui.auroraActiveSummary(flat.copy(noise = 40), en),
         )
         assertEquals("Aurora · 0%", com.sonora.music.ui.auroraActiveSummary(flat, en))
+        assertEquals(
+            "Aurora 2.0 · Adaptive",
+            com.sonora.music.ui.auroraActiveSummary(defaults.preset(AuroraStyle.ADAPTIVE), en),
+        )
+        for (lang in listOf(AppLanguage.ENGLISH, AppLanguage.RUSSIAN, AppLanguage.FRENCH, AppLanguage.KOREAN)) {
+            val strings = com.sonora.music.ui.stringsFor(lang)
+            for (style in AuroraStyle.entries) {
+                assertTrue(style.label(strings).isNotBlank())
+                assertTrue(style.description(strings).isNotBlank())
+            }
+        }
         assertFalse(flat.hasAnyEffect)
         assertTrue(flat.copy(balance = 10).hasEqOrCorrection)
 

@@ -937,7 +937,7 @@ fun SettingsScreen(
                             val audioSummary = buildList {
                                 add(effectiveStreaming.shortLabel)
                                 if (settings.soundEnhancement.aurora.enabled) {
-                                    add("Aurora")
+                                    add(if (settings.soundEnhancement.aurora.tuning.isV2) "Aurora 2.0" else "Aurora")
                                 } else if (settings.soundEnhancement.adaptive.active) {
                                     add(strings.modeLabel(settings.soundEnhancement.adaptive.mode))
                                 }

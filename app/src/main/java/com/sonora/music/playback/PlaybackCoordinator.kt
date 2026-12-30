@@ -209,6 +209,12 @@ class PlaybackCoordinator(
         prefs.setSound(audioSettings.value.soundEnhancement.selectAurora(selected))
     }
 
+    internal fun selectAuroraVersion(v2: Boolean) {
+        val current = audioSettings.value.soundEnhancement
+        val nextAurora = if (current.aurora.tuning.isV2 == v2) current.aurora else current.aurora.switchVersion()
+        prefs.setSound(current.copy(aurora = nextAurora.copy(enabled = true), compareDry = false))
+    }
+
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
     @Volatile

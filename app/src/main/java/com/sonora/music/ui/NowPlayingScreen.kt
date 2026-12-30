@@ -631,7 +631,11 @@ fun NowPlayingScreen(
                                     },
                                 )
                                 if (supportsEffects && !sink.offload) {
-                                    CompactSoundMethodSelector(effects, playback::selectAurora)
+                                    CompactSoundMethodSelector(
+                                        settings = effects,
+                                        select = playback::selectAurora,
+                                        selectAuroraVersion = playback::selectAuroraVersion,
+                                    )
                                 }
                             } ?: QualityDetailRow("AudioTrack", strings.unknownOutput)
                         }
