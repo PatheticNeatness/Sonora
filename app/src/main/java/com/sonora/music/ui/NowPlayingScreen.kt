@@ -1580,7 +1580,10 @@ private fun PlayerTransportSection(
                 )
             }
             FilledTonalIconButton(
-                onClick = onPrevious,
+                onClick = {
+                    view.performSoftHaptic()
+                    onPrevious()
+                },
                 enabled = hasPrevious,
                 colors = if (useArtworkBg) {
                     IconButtonDefaults.filledTonalIconButtonColors(
@@ -1636,7 +1639,10 @@ private fun PlayerTransportSection(
                 }
             }
             FilledTonalIconButton(
-                onClick = onNext,
+                onClick = {
+                    view.performSoftHaptic()
+                    onNext()
+                },
                 enabled = hasNext,
                 colors = if (useArtworkBg) {
                     IconButtonDefaults.filledTonalIconButtonColors(

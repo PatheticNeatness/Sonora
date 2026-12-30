@@ -1354,7 +1354,10 @@ fun MiniPlayerBar(
                         visibleButtons.forEach { button ->
                             when (button) {
                                 MiniPlayerButton.PREVIOUS -> IconButton(
-                                    onClick = onPrevious,
+                                    onClick = {
+                                        view.performSoftHaptic()
+                                        onPrevious()
+                                    },
                                     enabled = state.hasPrevious,
                                     modifier = Modifier.size(btnSize),
                                 ) {
@@ -1393,7 +1396,10 @@ fun MiniPlayerBar(
                                     }
                                 }
                                 MiniPlayerButton.NEXT -> IconButton(
-                                    onClick = onNext,
+                                    onClick = {
+                                        view.performSoftHaptic()
+                                        onNext()
+                                    },
                                     enabled = state.hasNext,
                                     modifier = Modifier.size(btnSize),
                                 ) {
