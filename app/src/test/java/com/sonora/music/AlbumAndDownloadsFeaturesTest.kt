@@ -20,6 +20,7 @@ import com.sonora.music.core.mergeLibraryAndCatalogAlbumTracks
 import com.sonora.music.core.resolveAlbumQualityBadges
 import com.sonora.music.data.sameReleaseForUi
 import com.sonora.music.data.toAlbum
+import com.sonora.music.ui.stableOccurrenceKeys
 import com.sonora.music.ui.stringsFor
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -83,6 +84,7 @@ class AlbumAndDownloadsFeaturesTest {
         assertEquals("Columbia", album.recordLabel)
         assertEquals("℗ 2013 Daft Life Limited", album.copyright)
         assertEquals("A landmark electronic tribute.", album.editorialNotes)
+        assertEquals(13, album.catalogTrackCount)
         assertTrue(album.isExplicit)
         assertTrue("hi-res-lossless" in album.audioTraits)
         assertTrue("atmos" in album.audioTraits)
@@ -258,5 +260,56 @@ class AlbumAndDownloadsFeaturesTest {
         // Unmatched local track is preserved at end
         assertTrue(merged[2].inLibrary)
         assertEquals("i.bonus", merged[2].track.libraryId)
+    }
+
+    @Test
+    fun completeSingleTrackAlbumDetectionDistinguishesSinglesFromPartialAlbums() {
+        val singleTrack = Track(id = "1", title = "Solo", artist = "Artist")
+        val knownSingle = ReleaseDetail(
+            id = "l.1",
+            title = "Solo - Single",
+            artist = "Artist",
+            trackCount = 1,
+            tracks = listOf(singleTrack),
+            isLibrary = true,
+            isSingle = true,
+            catalogTrackCount = 1,
+        )
+        assertTrue(knownSingle.isCompleteSingleTrackAlbum(1))
+
+        val partialMultiTrackAlbum = ReleaseDetail(
+            id = "l.2",
+            title = "Full LP",
+            artist = "Artist",
+            trackCount = 1,
+            tracks = listOf(singleTrack),
+            isLibrary = true,
+            isSingle = false,
+            catalogId = "555",
+            catalogTrackCount = 12,
+        )
+        assertFalse(partialMultiTrackAlbum.isCompleteSingleTrackAlbum(1))
+
+        val localOneTrackAlbum = ReleaseDetail(
+            id = "l.3",
+            title = "Demo",
+            artist = "Artist",
+            trackCount = 1,
+            tracks = listOf(singleTrack),
+            isLibrary = true,
+            isSingle = false,
+            catalogId = null,
+            catalogTrackCount = 0,
+        )
+        assertTrue(localOneTrackAlbum.isCompleteSingleTrackAlbum(1))
+    }
+
+    @Test
+    fun stableOccurrenceKeysPreserveIdentityAcrossReordersAndDuplicates() {
+        val keys = stableOccurrenceKeys(listOf("a", "b", "a", "c")) { it }
+        assertEquals(listOf("a#0", "b#0", "a#1", "c#0"), keys)
+
+        val reordered = stableOccurrenceKeys(listOf("c", "b", "a")) { it }
+        assertEquals(listOf("c#0", "b#0", "a#0"), reordered)
     }
 }

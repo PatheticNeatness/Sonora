@@ -233,6 +233,7 @@ internal fun sameReleaseForUi(a: ReleaseDetail, b: ReleaseDetail): Boolean {
         a.audioTraits != b.audioTraits ||
         a.isExplicit != b.isExplicit ||
         a.isSingle != b.isSingle ||
+        a.catalogTrackCount != b.catalogTrackCount ||
         !sameArtworkUrl(a.artworkUrl, b.artworkUrl)
     ) {
         return false

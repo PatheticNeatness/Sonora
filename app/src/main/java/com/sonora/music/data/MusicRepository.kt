@@ -1258,6 +1258,7 @@ class MusicRepository(
             audioTraits = album.audioTraits,
             isExplicit = album.isExplicit,
             isSingle = album.isSingle,
+            catalogTrackCount = album.catalogTrackCount,
         )
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
@@ -1808,6 +1809,8 @@ fun AppleResource.toAlbum(storefront: String, forceLibrary: Boolean = false, add
         audioTraits = resolvedTraits,
         isExplicit = attr.contentRating.equals("explicit", ignoreCase = true) ||
             catalogAttr?.contentRating.equals("explicit", ignoreCase = true),
+        catalogTrackCount = catalogAttr?.trackCount?.takeIf { it > 0 }
+            ?: if (!isLibrary) attr.trackCount.coerceAtLeast(0) else 0,
     )
 }
 

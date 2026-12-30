@@ -76,6 +76,7 @@ data class Album(
     val editorialNotes: String = "",
     val audioTraits: List<String> = emptyList(),
     val isExplicit: Boolean = false,
+    val catalogTrackCount: Int = 0,
 )
 
 @Serializable
@@ -634,7 +635,21 @@ data class ReleaseDetail(
     val audioTraits: List<String> = emptyList(),
     val isExplicit: Boolean = false,
     val isSingle: Boolean = false,
-)
+    val catalogTrackCount: Int = 0,
+) {
+    /**
+     * True when this album only has 1 track in Apple Music (or is a known single / local
+     * single-track album) and that single track is already displayed.
+     */
+    fun isCompleteSingleTrackAlbum(displayedTrackCount: Int = tracks.size): Boolean {
+        if (displayedTrackCount != 1) return false
+        return when {
+            catalogTrackCount > 0 -> catalogTrackCount == 1
+            isSingle -> true
+            else -> trackCount <= 1 && catalogId.isNullOrBlank()
+        }
+    }
+}
 
 @Serializable
 data class SongCreditContributor(

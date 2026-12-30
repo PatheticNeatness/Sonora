@@ -1209,6 +1209,9 @@ private fun KeyedLibraryContent(
             }
         }
     }
+    val playlistKeys = remember(data.playlists) { stableOccurrenceKeys(data.playlists) { it.id } }
+    val displayedSongKeys = remember(displayedSongs) { stableOccurrenceKeys(displayedSongs) { it.stableKey } }
+    val displayedAlbumKeys = remember(displayedAlbums) { stableOccurrenceKeys(displayedAlbums) { it.id } }
     HapticPullToRefreshBox(
         isRefreshing = syncing,
         onRefresh = { if (!syncing) onSync() },
@@ -1264,7 +1267,7 @@ private fun KeyedLibraryContent(
                         )
                     }
                 }
-                itemsIndexed(data.playlists, key = { index, p -> "${p.id}-$index" }) { _, playlist ->
+                itemsIndexed(data.playlists, key = { index, _ -> playlistKeys[index] }) { _, playlist ->
                     LibraryPlaylistRow(
                         playlist = playlist,
                         isPinned = playlist.id in pinnedPlaylistIds,
@@ -1276,6 +1279,7 @@ private fun KeyedLibraryContent(
                         onRemoveDownloads = { onRemovePlaylistDownloads(playlist) },
                         onEdit = { onEditPlaylist(playlist) },
                         onDelete = { onDeletePlaylist(playlist) },
+                        modifier = sortItemAnimationModifier(),
                     )
                 }
                 if (hiddenCount > 0) {
@@ -1474,7 +1478,7 @@ private fun KeyedLibraryContent(
                 }
                 itemsIndexed(
                     items = displayedSongs,
-                    key = { index, t -> "${t.stableKey}-$index" },
+                    key = { index, _ -> displayedSongKeys[index] },
                     contentType = { _, _ -> "track" },
                 ) { index, track ->
                     val isCurrent = playingTrack?.matches(track) == true || activeTrackKey == track.stableKey
@@ -1484,7 +1488,7 @@ private fun KeyedLibraryContent(
                     val isOffline = dlState.isSaved
                     var trackMenuOpen by remember { mutableStateOf(false) }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = sortItemAnimationModifier().fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TrackRow(
@@ -1667,7 +1671,7 @@ private fun KeyedLibraryContent(
                         )
                     }
                 }
-                itemsIndexed(displayedAlbums, key = { index, a -> "${a.id}-$index" }) { _, album ->
+                itemsIndexed(displayedAlbums, key = { index, _ -> displayedAlbumKeys[index] }) { _, album ->
                     val (byId, byNameArtist) = offlineAlbumQualities
                     val localQualities = remember(album, offlineAlbumQualities) {
                         val titleKey = album.title.trim().lowercase()
@@ -1687,6 +1691,7 @@ private fun KeyedLibraryContent(
                             .filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
                         artworkUrl = album.artworkUrl,
                         qualityBadges = qualityBadges,
+                        modifier = sortItemAnimationModifier(),
                         onClick = {
                             focusManager.clearFocus()
                             onOpenAlbum(album)
@@ -1711,6 +1716,7 @@ private fun LibraryPlaylistRow(
     onRemoveDownloads: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
     val licenseFixRunning = LocalLicenseProgress.current != null
@@ -1720,7 +1726,7 @@ private fun LibraryPlaylistRow(
         playlist.trackCount.takeIf { it >= 0 }?.let { strings.trackCountText(it) },
     ).filterNotNull().joinToString(" · ")
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1968,10 +1974,11 @@ private fun SimpleLibraryRow(
     subtitle: String,
     artworkUrl: String?,
     qualityBadges: List<AlbumQualityBadge> = emptyList(),
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

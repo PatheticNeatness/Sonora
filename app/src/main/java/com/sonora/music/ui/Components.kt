@@ -7,6 +7,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -34,8 +35,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowCircleDown
@@ -151,6 +154,35 @@ import kotlinx.coroutines.launch
 
 val LocalBottomOverlayPadding = compositionLocalOf { 0.dp }
 val LocalShowDownloadQuality = compositionLocalOf { true }
+
+/**
+ * Generates stable, duplicate-safe keys for LazyColumn items so sorting, filtering, or pinning
+ * keeps each item's identity intact for smooth placement animations without duplicate-key crashes.
+ */
+internal fun <T> stableOccurrenceKeys(
+    items: List<T>,
+    baseKey: (T) -> String,
+): List<String> {
+    val counts = HashMap<String, Int>(items.size)
+    return items.map { item ->
+        val base = baseKey(item)
+        val occurrence = counts[base] ?: 0
+        counts[base] = occurrence + 1
+        "$base#$occurrence"
+    }
+}
+
+/** Crisp, quick, non-bouncy item reorder/filter animation for sorted LazyColumn lists. */
+internal fun LazyItemScope.sortItemAnimationModifier(): Modifier =
+    Modifier.animateItem(
+        fadeInSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+        placementSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 750f,
+            visibilityThreshold = IntOffset.VisibilityThreshold,
+        ),
+        fadeOutSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+    )
 
 /** Hides the soft keyboard whenever a list inside this container starts scrolling. */
 @Composable

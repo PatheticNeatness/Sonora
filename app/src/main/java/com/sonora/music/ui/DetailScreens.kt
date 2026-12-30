@@ -330,6 +330,8 @@ private fun ReleaseScreen(
     var showAboutAlbum by remember(loadKey) { mutableStateOf(false) }
     var resolvingAppleMusic by remember(loadKey) { mutableStateOf(false) }
     var catalogAlbumDetail by remember(loadKey) { mutableStateOf<ReleaseDetail?>(null) }
+    var resolvedCatalogTrackCount by remember(loadKey) { mutableIntStateOf(0) }
+    var resolvedCatalogIsSingle by remember(loadKey) { mutableStateOf(false) }
     var addedToLibraryKeys by remember(loadKey) { mutableStateOf<Set<String>>(emptySet()) }
     var addingLibraryTrackKeys by remember(loadKey) { mutableStateOf<Set<String>>(emptySet()) }
     var addingAllToLibrary by remember(loadKey) { mutableStateOf(false) }
@@ -412,6 +414,35 @@ private fun ReleaseScreen(
     val catalogUnaddedTracks = remember(isAlbum, detail?.isLibrary, sortedTracks, addedToLibraryKeys) {
         if (!isAlbum || detail?.isLibrary != false) emptyList()
         else sortedTracks.filter { it.playableCatalogId != null && it.stableKey !in addedToLibraryKeys }
+    }
+    LaunchedEffect(isAlbum, detail?.id, detail?.isLibrary, detail?.catalogTrackCount, detail?.isSingle, sortedTracks.size) {
+        val currentDetail = detail ?: return@LaunchedEffect
+        if (!isAlbum || !currentDetail.isLibrary || sortedTracks.size != 1) return@LaunchedEffect
+        if (currentDetail.catalogTrackCount > 0 || currentDetail.isSingle) return@LaunchedEffect
+        if (resolvedCatalogTrackCount > 0 || resolvedCatalogIsSingle) return@LaunchedEffect
+        val resolved = runUiCatching { repo.resolveCatalogAlbum(currentDetail) }.getOrNull() ?: return@LaunchedEffect
+        if (resolved.trackCount > 0) resolvedCatalogTrackCount = resolved.trackCount
+        if (resolved.isSingle) resolvedCatalogIsSingle = true
+    }
+    val isCompleteSingleLibraryAlbum = remember(
+        isAlbum,
+        detail,
+        sortedTracks.size,
+        resolvedCatalogTrackCount,
+        resolvedCatalogIsSingle,
+    ) {
+        val currentDetail = detail
+        if (!isAlbum || currentDetail == null || !currentDetail.isLibrary) {
+            false
+        } else {
+            currentDetail.copy(
+                catalogTrackCount = currentDetail.catalogTrackCount.takeIf { it > 0 } ?: resolvedCatalogTrackCount,
+                isSingle = currentDetail.isSingle || resolvedCatalogIsSingle,
+            ).isCompleteSingleTrackAlbum(sortedTracks.size)
+        }
+    }
+    val displayedTrackKeys = remember(displayedTracks) {
+        stableOccurrenceKeys(displayedTracks) { it.stableKey }
     }
     val uniqueTracks = remember(sortedTracks, mergedAlbumTracks) {
         (mergedAlbumTracks?.map { it.track } ?: sortedTracks).distinctBy { it.stableKey }
@@ -681,7 +712,7 @@ private fun ReleaseScreen(
             onOpenArtist = if (releaseForAbout.artist.isNotBlank()) {
                 { openAlbumArtist(releaseForAbout) }
             } else null,
-            onLoadFullTracklist = if (releaseForAbout.isLibrary && catalogAlbumDetail == null) {
+            onLoadFullTracklist = if (releaseForAbout.isLibrary && catalogAlbumDetail == null && !isCompleteSingleLibraryAlbum) {
                 { loadFullAlbumFromAppleMusic(releaseForAbout) }
             } else null,
             onDismiss = { showAboutAlbum = false },
@@ -1023,17 +1054,19 @@ private fun ReleaseScreen(
                                     )
                                     if (albumRelease.isLibrary) {
                                         if (catalogAlbumDetail == null) {
-                                            DropdownMenuItem(
-                                                text = { Text(strings.loadAlbumFromAppleMusic) },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.LibraryMusic, contentDescription = null)
-                                                },
-                                                enabled = !resolvingAppleMusic,
-                                                onClick = {
-                                                    showMenu = false
-                                                    loadFullAlbumFromAppleMusic(albumRelease)
-                                                },
-                                            )
+                                            if (!isCompleteSingleLibraryAlbum) {
+                                                DropdownMenuItem(
+                                                    text = { Text(strings.loadAlbumFromAppleMusic) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Rounded.LibraryMusic, contentDescription = null)
+                                                    },
+                                                    enabled = !resolvingAppleMusic,
+                                                    onClick = {
+                                                        showMenu = false
+                                                        loadFullAlbumFromAppleMusic(albumRelease)
+                                                    },
+                                                )
+                                            }
                                         } else {
                                             if (missingAlbumLibraryTracks.isNotEmpty()) {
                                                 DropdownMenuItem(
@@ -1262,7 +1295,7 @@ private fun ReleaseScreen(
                                 resolvingArtist = resolvingArtist,
                                 onShowInAppleMusic = when {
                                     !isAlbum -> null
-                                    release.isLibrary && catalogAlbumDetail == null -> {
+                                    release.isLibrary && catalogAlbumDetail == null && !isCompleteSingleLibraryAlbum -> {
                                         { loadFullAlbumFromAppleMusic(release) }
                                     }
                                     !release.isLibrary && catalogUnaddedTracks.isNotEmpty() -> {
@@ -1409,7 +1442,7 @@ private fun ReleaseScreen(
                         }
                         itemsIndexed(
                             items = displayedTracks,
-                            key = { index, track -> "${track.stableKey}-$index" },
+                            key = { index, _ -> displayedTrackKeys[index] },
                             contentType = { _, _ -> "track" },
                         ) { index, track ->
                             val mergedItem: MergedAlbumTrack? = mergedAlbumTracks?.getOrNull(index)
@@ -1429,7 +1462,7 @@ private fun ReleaseScreen(
                             }
                             var trackMenuOpen by remember { mutableStateOf(false) }
                             Row(
-                                modifier = Modifier
+                                modifier = sortItemAnimationModifier()
                                     .fillMaxWidth()
                                     .background(
                                         when {

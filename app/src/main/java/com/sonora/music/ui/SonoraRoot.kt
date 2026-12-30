@@ -596,9 +596,8 @@ fun SonoraRoot() {
                 LocalShowDownloadQuality provides settings.showDownloadQualityBadge,
             ) {
                 val tabsCovered = route != Route.Tabs || showSettings || nowPlayingOpen || showLogin
-                val playlistOpen = route is Route.PlaylistRoute
-                val pushOverlayOpen = playlistOpen || showSettings
-                // Match the bottom-tab cross transition whenever a playlist or Settings opens/closes:
+                val pushOverlayOpen = route != Route.Tabs || showSettings
+                // Match the bottom-tab cross transition whenever any detail screen or Settings opens/closes:
                 // the underlying tabs slide/fade slightly left while the overlay enters from the right.
                 val tabsShift = animateFloatAsState(
                     targetValue = if (pushOverlayOpen) 1f else 0f,
@@ -711,131 +710,150 @@ fun SonoraRoot() {
                 }
 
                 val detailCovered = showSettings || nowPlayingOpen || showLogin
+                val detailRoute = route.takeUnless { it == Route.Tabs }
                 AnimatedContent(
-                    targetState = route as? Route.PlaylistRoute,
+                    targetState = detailRoute,
+                    contentKey = { r ->
+                        when (r) {
+                            null, Route.Tabs -> "none"
+                            is Route.PlaylistRoute -> "playlist:${r.playlist.isLibrary}:${r.playlist.id}"
+                            is Route.AlbumRoute -> "album:${r.album.isLibrary}:${r.album.id}"
+                            is Route.ArtistRoute -> "artist:${r.id}"
+                            is Route.ChartsRoute -> "charts:${r.type}"
+                            is Route.DownloadsRoute -> "downloads"
+                            is Route.HistoryRoute -> "history"
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxSize()
-                        // AnimatedContent draws the incoming screen above the outgoing one. Keep the
-                        // exiting playlist below the returning tabs so closing matches a tab switch.
-                        .zIndex(if (route is Route.PlaylistRoute) 0f else -1f),
+                        // AnimatedContent draws the incoming screen above the outgoing one. Keep exiting
+                        // detail screens below the returning tabs so closing matches a tab switch.
+                        .zIndex(if (detailRoute != null) 0f else -1f),
                     transitionSpec = {
                         val enterFromRight = slideInHorizontally(tween(190)) { it / 18 } + fadeIn(tween(170))
+                        val enterFromLeft = slideInHorizontally(tween(190)) { -it / 18 } + fadeIn(tween(170))
                         val exitToRight = slideOutHorizontally(tween(160)) { it / 20 } + fadeOut(tween(130))
                         val exitToLeft = slideOutHorizontally(tween(160)) { -it / 20 } + fadeOut(tween(130))
+                        val poppingBack = when (val from = initialState) {
+                            is Route.AlbumRoute -> from.previousRoute != null && from.previousRoute == targetState
+                            is Route.ArtistRoute -> from.previousRoute != null && from.previousRoute == targetState
+                            else -> false
+                        }
                         when {
                             targetState != null && initialState == null -> enterFromRight togetherWith ExitTransition.None
+                            targetState != null && poppingBack -> enterFromLeft togetherWith exitToRight
                             targetState != null -> enterFromRight togetherWith exitToLeft
                             initialState != null && route == Route.Tabs -> EnterTransition.None togetherWith exitToRight
                             else -> EnterTransition.None togetherWith ExitTransition.None
                         }
                     },
-                    label = "Playlist detail",
+                    label = "Detail screens",
                 ) { current ->
-                    if (current != null) ScreenLayer(covered = detailCovered, interactive = current == route) {
-                        PlaylistDetailScreen(
-                            playlist = current.playlist,
-                            repo = container.repo,
-                            sync = container.sync,
-                            playback = container.playback,
-                            downloads = container.downloads,
-                            prefs = container.prefs,
-                            signedIn = session != null,
-                            focusTrackKey = current.focusTrackKey,
-                            onRequireSignIn = { showLogin = true },
-                            onPlaylistMutated = { libraryRevision++ },
-                            onBack = { route = Route.Tabs },
-                            onOpenNowPlaying = openNowPlaying,
-                            onOpenArtist = { route = Route.ArtistRoute(it.id, it.name, previousRoute = current) },
-                        )
-                    }
-                }
-                when (val current = route) {
-                    Route.Tabs, is Route.PlaylistRoute -> Unit
-                    is Route.AlbumRoute -> ScreenLayer(covered = detailCovered) {
-                        AlbumDetailScreen(
-                            album = current.album,
-                            repo = container.repo,
-                            sync = container.sync,
-                            playback = container.playback,
-                            downloads = container.downloads,
-                            prefs = container.prefs,
-                            signedIn = session != null,
-                            focusTrackKey = current.focusTrackKey,
-                            onRequireSignIn = { showLogin = true },
-                            onLibraryMutated = { libraryRevision++ },
-                            onBack = closeRoute,
-                            onOpenNowPlaying = openNowPlaying,
-                            onOpenAlbum = { route = Route.AlbumRoute(it, previousRoute = current) },
-                            onOpenArtist = { route = Route.ArtistRoute(it.id, it.name, previousRoute = current) },
-                        )
-                    }
-                    is Route.ArtistRoute -> ScreenLayer(covered = detailCovered) {
-                        ArtistScreen(
-                            artistId = current.id,
-                            initialName = current.name,
-                            repo = container.repo,
-                            playback = container.playback,
-                            downloads = container.downloads,
-                            signedIn = session != null,
-                            onRequireSignIn = { showLogin = true },
-                            onBack = closeRoute,
-                            onOpenNowPlaying = openNowPlaying,
-                            onOpenAlbum = { route = Route.AlbumRoute(it, previousRoute = current) },
-                        )
-                    }
-                    is Route.ChartsRoute -> ScreenLayer(covered = detailCovered) {
-                        ChartsScreen(
-                            type = current.type,
-                            repo = container.repo,
-                            playback = container.playback,
-                            downloads = container.downloads,
-                            signedIn = session != null,
-                            onRequireSignIn = { showLogin = true },
-                            focusTrackKey = current.focusTrackKey,
-                            onBack = { route = Route.Tabs },
-                            onOpenNowPlaying = openNowPlaying,
-                            onOpenPlaylist = { route = Route.PlaylistRoute(it) },
-                            onOpenAlbum = { route = Route.AlbumRoute(it) },
-                        )
-                    }
-                    is Route.DownloadsRoute -> ScreenLayer(covered = detailCovered) {
-                        DownloadsScreen(
-                            repo = container.repo,
-                            downloads = container.downloads,
-                            playback = container.playback,
-                            session = session,
-                            compactMode = settings.downloadsCompactMode,
-                            onToggleCompactMode = {
-                                container.prefs.setDownloadsCompactMode(!settings.downloadsCompactMode)
-                            },
-                            focusTrackKey = current.focusTrackKey,
-                            onFocusHandled = {
-                                if (route is Route.DownloadsRoute) {
-                                    route = current.copy(focusTrackKey = null)
-                                }
-                            },
-                            onBack = closeRoute,
-                            onSignIn = { showLogin = true },
-                        )
-                    }
-                    is Route.HistoryRoute -> ScreenLayer(covered = detailCovered) {
-                        HistoryScreen(
-                            history = container.listeningHistory,
-                            repo = container.repo,
-                            downloads = container.downloads,
-                            playback = container.playback,
-                            session = session,
-                            focusTrackKey = current.focusTrackKey,
-                            onFocusHandled = {
-                                if (route is Route.HistoryRoute) {
-                                    route = current.copy(focusTrackKey = null)
-                                }
-                            },
-                            onBack = closeRoute,
-                            onSignIn = { showLogin = true },
-                            onOpenArtist = { route = Route.ArtistRoute(it.id, it.name, previousRoute = current) },
-                            onLibraryMutated = { libraryRevision++ },
-                        )
+                    when (current) {
+                        null, Route.Tabs -> Unit
+                        is Route.PlaylistRoute -> ScreenLayer(covered = detailCovered, interactive = current == route) {
+                            PlaylistDetailScreen(
+                                playlist = current.playlist,
+                                repo = container.repo,
+                                sync = container.sync,
+                                playback = container.playback,
+                                downloads = container.downloads,
+                                prefs = container.prefs,
+                                signedIn = session != null,
+                                focusTrackKey = current.focusTrackKey,
+                                onRequireSignIn = { showLogin = true },
+                                onPlaylistMutated = { libraryRevision++ },
+                                onBack = { route = Route.Tabs },
+                                onOpenNowPlaying = openNowPlaying,
+                                onOpenArtist = { route = Route.ArtistRoute(it.id, it.name, previousRoute = current) },
+                            )
+                        }
+                        is Route.AlbumRoute -> ScreenLayer(covered = detailCovered, interactive = current == route) {
+                            AlbumDetailScreen(
+                                album = current.album,
+                                repo = container.repo,
+                                sync = container.sync,
+                                playback = container.playback,
+                                downloads = container.downloads,
+                                prefs = container.prefs,
+                                signedIn = session != null,
+                                focusTrackKey = current.focusTrackKey,
+                                onRequireSignIn = { showLogin = true },
+                                onLibraryMutated = { libraryRevision++ },
+                                onBack = closeRoute,
+                                onOpenNowPlaying = openNowPlaying,
+                                onOpenAlbum = { route = Route.AlbumRoute(it, previousRoute = current) },
+                                onOpenArtist = { route = Route.ArtistRoute(it.id, it.name, previousRoute = current) },
+                            )
+                        }
+                        is Route.ArtistRoute -> ScreenLayer(covered = detailCovered, interactive = current == route) {
+                            ArtistScreen(
+                                artistId = current.id,
+                                initialName = current.name,
+                                repo = container.repo,
+                                playback = container.playback,
+                                downloads = container.downloads,
+                                signedIn = session != null,
+                                onRequireSignIn = { showLogin = true },
+                                onBack = closeRoute,
+                                onOpenNowPlaying = openNowPlaying,
+                                onOpenAlbum = { route = Route.AlbumRoute(it, previousRoute = current) },
+                            )
+                        }
+                        is Route.ChartsRoute -> ScreenLayer(covered = detailCovered, interactive = current == route) {
+                            ChartsScreen(
+                                type = current.type,
+                                repo = container.repo,
+                                playback = container.playback,
+                                downloads = container.downloads,
+                                signedIn = session != null,
+                                onRequireSignIn = { showLogin = true },
+                                focusTrackKey = current.focusTrackKey,
+                                onBack = { route = Route.Tabs },
+                                onOpenNowPlaying = openNowPlaying,
+                                onOpenPlaylist = { route = Route.PlaylistRoute(it) },
+                                onOpenAlbum = { route = Route.AlbumRoute(it) },
+                            )
+                        }
+                        is Route.DownloadsRoute -> ScreenLayer(covered = detailCovered, interactive = current == route) {
+                            DownloadsScreen(
+                                repo = container.repo,
+                                downloads = container.downloads,
+                                playback = container.playback,
+                                session = session,
+                                compactMode = settings.downloadsCompactMode,
+                                onToggleCompactMode = {
+                                    container.prefs.setDownloadsCompactMode(!settings.downloadsCompactMode)
+                                },
+                                focusTrackKey = current.focusTrackKey,
+                                onFocusHandled = {
+                                    if (route is Route.DownloadsRoute) {
+                                        route = current.copy(focusTrackKey = null)
+                                    }
+                                },
+                                onBack = closeRoute,
+                                onSignIn = { showLogin = true },
+                            )
+                        }
+                        is Route.HistoryRoute -> ScreenLayer(covered = detailCovered, interactive = current == route) {
+                            HistoryScreen(
+                                history = container.listeningHistory,
+                                repo = container.repo,
+                                downloads = container.downloads,
+                                playback = container.playback,
+                                session = session,
+                                focusTrackKey = current.focusTrackKey,
+                                onFocusHandled = {
+                                    if (route is Route.HistoryRoute) {
+                                        route = current.copy(focusTrackKey = null)
+                                    }
+                                },
+                                onBack = closeRoute,
+                                onSignIn = { showLogin = true },
+                                onOpenArtist = { route = Route.ArtistRoute(it.id, it.name, previousRoute = current) },
+                                onLibraryMutated = { libraryRevision++ },
+                            )
+                        }
                     }
                 }
             }
