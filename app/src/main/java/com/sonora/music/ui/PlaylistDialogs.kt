@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,12 +12,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,6 +50,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,10 +107,10 @@ fun AddToPlaylistDialog(
     }
 
     LaunchedEffect(Unit) {
-        playlists = repo.peekLibrary()?.playlists.orEmpty()
+        playlists = repo.sortPlaylistsForUser(repo.peekLibrary()?.playlists.orEmpty())
         loading = playlists.isEmpty()
-        runUiCatching { repo.loadLibrary(force = false) }
-            .onSuccess { playlists = it.playlists }
+        runUiCatching { repo.loadLibraryPlaylists() }
+            .onSuccess { playlists = repo.sortPlaylistsForUser(it) }
             .onFailure { if (playlists.isEmpty()) error = friendlyLoadMessage(it, "Could not load your playlists.", strings) }
         loading = false
     }
@@ -230,104 +240,173 @@ fun AddToPlaylistDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
-                    else -> LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
-                        itemsIndexed(playlists, key = { index, pl -> "${pl.id}-$index" }) { _, playlist ->
-                            val membership = membershipById[playlist.id] ?: PlaylistMembership.CHECKING
-                            val isInPlaylist = membership == PlaylistMembership.IN_PLAYLIST
-                            Row(
+                    else -> {
+                        val listState = rememberLazyListState()
+                        val isScrollable = listState.canScrollForward || listState.canScrollBackward
+                        val inPlaylistCount = playlists.count { membershipById[it.id] == PlaylistMembership.IN_PLAYLIST }
+                        val thumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.34f)
+                        val dialogBg = AlertDialogDefaults.containerColor
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${strings.playlists} · ${playlists.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (inPlaylistCount > 0) {
+                                Text(
+                                    text = "${strings.inPlaylistStatus}: $inPlaylistCount",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                        Box(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
+                            LazyColumn(
+                                state = listState,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(enabled = !busy) {
-                                        if (isInPlaylist) {
-                                            duplicateConfirmPlaylist = playlist
-                                        } else {
-                                            performAddToPlaylist(playlist)
-                                        }
-                                    }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Artwork(
-                                    url = playlist.artworkUrl,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(44.dp),
-                                    sizePx = 200,
-                                    shape = RoundedCornerShape(10.dp),
-                                    icon = Icons.Rounded.Album,
-                                    iconSize = 20.dp,
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = playlist.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isInPlaylist) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (isInPlaylist) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val statusText = when (membership) {
-                                        PlaylistMembership.IN_PLAYLIST -> strings.inPlaylistStatus
-                                        PlaylistMembership.NOT_IN_PLAYLIST -> strings.notInPlaylistStatus
-                                        PlaylistMembership.CHECKING -> strings.checkingPlaylistMembership
-                                        PlaylistMembership.UNKNOWN -> null
-                                    }
-                                    val countText = if (playlist.trackCount >= 0) strings.trackCountText(playlist.trackCount) else null
-                                    val subLine = listOfNotNull(countText, statusText).joinToString(" · ")
-                                    if (subLine.isNotEmpty()) {
-                                        Text(
-                                            text = subLine,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isInPlaylist) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                when (membership) {
-                                    PlaylistMembership.IN_PLAYLIST -> Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier.size(26.dp),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = strings.inPlaylistStatus,
-                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.size(16.dp),
+                                    .drawWithContent {
+                                        drawContent()
+                                        val info = listState.layoutInfo
+                                        val total = info.totalItemsCount
+                                        val visible = info.visibleItemsInfo.size
+                                        if (total > visible && visible > 0 && (listState.canScrollForward || listState.canScrollBackward)) {
+                                            val thumbWidth = 3.dp.toPx()
+                                            val minThumbHeight = 28.dp.toPx()
+                                            val trackHeight = size.height
+                                            val thumbHeight = ((visible.toFloat() / total.toFloat()) * trackHeight)
+                                                .coerceIn(minThumbHeight, trackHeight * 0.85f)
+                                            val maxFirst = (total - visible).coerceAtLeast(1)
+                                            val fraction = (listState.firstVisibleItemIndex.toFloat() / maxFirst.toFloat())
+                                                .coerceIn(0f, 1f)
+                                            val topY = fraction * (trackHeight - thumbHeight)
+                                            drawRoundRect(
+                                                color = thumbColor,
+                                                topLeft = Offset(size.width - thumbWidth, topY),
+                                                size = Size(thumbWidth, thumbHeight),
+                                                cornerRadius = CornerRadius(thumbWidth / 2f, thumbWidth / 2f),
                                             )
                                         }
-                                    }
-                                    PlaylistMembership.CHECKING -> Box(
-                                        modifier = Modifier.size(26.dp),
-                                        contentAlignment = Alignment.Center,
+                                    },
+                            ) {
+                                itemsIndexed(playlists, key = { index, pl -> "${pl.id}-$index" }) { _, playlist ->
+                                    val membership = membershipById[playlist.id] ?: PlaylistMembership.CHECKING
+                                    val isInPlaylist = membership == PlaylistMembership.IN_PLAYLIST
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(enabled = !busy) {
+                                                if (isInPlaylist) {
+                                                    duplicateConfirmPlaylist = playlist
+                                                } else {
+                                                    performAddToPlaylist(playlist)
+                                                }
+                                            }
+                                            .padding(vertical = 8.dp)
+                                            .padding(end = if (isScrollable) 10.dp else 0.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(15.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        Artwork(
+                                            url = playlist.artworkUrl,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(44.dp),
+                                            sizePx = 200,
+                                            shape = RoundedCornerShape(10.dp),
+                                            icon = Icons.Rounded.Album,
+                                            iconSize = 20.dp,
                                         )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = playlist.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isInPlaylist) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (isInPlaylist) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            val statusText = when (membership) {
+                                                PlaylistMembership.IN_PLAYLIST -> strings.inPlaylistStatus
+                                                PlaylistMembership.NOT_IN_PLAYLIST -> strings.notInPlaylistStatus
+                                                PlaylistMembership.CHECKING -> strings.checkingPlaylistMembership
+                                                PlaylistMembership.UNKNOWN -> null
+                                            }
+                                            val countText = if (playlist.trackCount >= 0) strings.trackCountText(playlist.trackCount) else null
+                                            val subLine = listOfNotNull(countText, statusText).joinToString(" · ")
+                                            if (subLine.isNotEmpty()) {
+                                                Text(
+                                                    text = subLine,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isInPlaylist) {
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        when (membership) {
+                                            PlaylistMembership.IN_PLAYLIST -> Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                modifier = Modifier.size(26.dp),
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = strings.inPlaylistStatus,
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            }
+                                            PlaylistMembership.CHECKING -> Box(
+                                                modifier = Modifier.size(26.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(15.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                )
+                                            }
+                                            PlaylistMembership.NOT_IN_PLAYLIST,
+                                            PlaylistMembership.UNKNOWN -> Box(
+                                                modifier = Modifier.size(26.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Add,
+                                                    contentDescription = strings.addToPlaylist,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
                                     }
-                                    PlaylistMembership.NOT_IN_PLAYLIST,
-                                    PlaylistMembership.UNKNOWN -> Box(
-                                        modifier = Modifier.size(26.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Add,
-                                            contentDescription = strings.addToPlaylist,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                                 }
                             }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            if (listState.canScrollForward) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(22.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, dialogBg),
+                                            ),
+                                        ),
+                                )
+                            }
                         }
                     }
                 }

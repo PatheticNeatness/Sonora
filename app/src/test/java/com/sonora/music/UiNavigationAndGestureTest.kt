@@ -7,11 +7,15 @@ import com.sonora.music.core.AppLanguage
 import com.sonora.music.core.AppPrefsBackup
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
+import com.sonora.music.core.Playlist
+import com.sonora.music.core.PlaylistSortOption
 import com.sonora.music.core.ProgressBarPassedEffect
 import com.sonora.music.core.SongDownloadFilter
 import com.sonora.music.core.Track
 import com.sonora.music.core.downloadIndex
+import com.sonora.music.core.sortedWithPinned
 import com.sonora.music.data.applyCustomTrackOrder
+import com.sonora.music.data.mergePlaylistsWithCachedMetadata
 import com.sonora.music.data.moveItem
 import com.sonora.music.data.playlistTrackOrderKey
 import com.sonora.music.ui.ArtworkColorPalette
@@ -351,5 +355,33 @@ class UiNavigationAndGestureTest {
         assertTrue(parsed.matches(popularByLibraryDiscTrack))
         assertTrue(parsed.matches(popularByTitle))
         assertFalse(AlbumPopularTracks().matches(popularByCatalog))
+    }
+
+    @Test
+    fun mergePlaylistsWithCachedMetadataKeepsAllFreshPlaylistsAndBackfillsCountsAndArtwork() {
+        val fresh = listOf(
+            Playlist(id = "p.1", title = "Gym", trackCount = -1, artworkUrl = null, isLibrary = true),
+            Playlist(id = "p.2", title = "Driving", trackCount = -1, artworkUrl = "https://img/2", isLibrary = true),
+            Playlist(id = "p.3", title = "Brand New", trackCount = 5, artworkUrl = null, isLibrary = true),
+        )
+        val cached = mapOf(
+            "p.1" to Playlist(id = "p.1", title = "Gym", trackCount = 42, artworkUrl = "https://img/1", isLibrary = true),
+        )
+        val merged = mergePlaylistsWithCachedMetadata(
+            fresh = fresh,
+            cachedById = cached,
+            trackCountLookup = { if (it == "p.2") 19 else null },
+            artworkLookup = { if (it == "p.3") "https://img/3" else null },
+        )
+        assertEquals(3, merged.size)
+        assertEquals(42, merged[0].trackCount)
+        assertEquals("https://img/1", merged[0].artworkUrl)
+        assertEquals(19, merged[1].trackCount)
+        assertEquals("https://img/2", merged[1].artworkUrl)
+        assertEquals(5, merged[2].trackCount)
+        assertEquals("https://img/3", merged[2].artworkUrl)
+
+        val ordered = merged.sortedWithPinned(listOf("p.3"), PlaylistSortOption.TITLE_ASC)
+        assertEquals(listOf("p.3", "p.2", "p.1"), ordered.map { it.id })
     }
 }

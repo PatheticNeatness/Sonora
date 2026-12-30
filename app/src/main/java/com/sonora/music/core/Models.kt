@@ -250,6 +250,19 @@ fun List<Playlist>.sortedByOption(option: PlaylistSortOption): List<Playlist> = 
     PlaylistSortOption.TRACK_COUNT_DESC -> sortedWith(compareByDescending<Playlist> { it.trackCount }.thenBy { it.title.lowercase() })
 }
 
+fun List<Playlist>.sortedWithPinned(
+    pinnedIds: List<String>,
+    option: PlaylistSortOption,
+): List<Playlist> {
+    val sorted = sortedByOption(option)
+    if (pinnedIds.isEmpty()) return sorted
+    val byId = sorted.associateBy { it.id }
+    val pinned = pinnedIds.distinct().mapNotNull { byId[it] }
+    if (pinned.isEmpty()) return sorted
+    val pinnedSet = pinned.mapTo(mutableSetOf()) { it.id }
+    return pinned + sorted.filterNot { it.id in pinnedSet }
+}
+
 fun List<Album>.sortedByOption(option: AlbumSortOption): List<Album> = when (option) {
     AlbumSortOption.RECENTLY_ADDED -> this
     AlbumSortOption.DATE_ADDED_DESC -> when {

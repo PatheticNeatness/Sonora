@@ -14,6 +14,7 @@ import com.sonora.music.core.ReleaseDetail
 import com.sonora.music.core.SongCredits
 import com.sonora.music.core.Track
 import com.sonora.music.core.normalizePopularTrackTitle
+import com.sonora.music.core.sortedWithPinned
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.playback.RegionAvailabilityChecker
 import kotlinx.coroutines.Dispatchers
@@ -565,6 +566,56 @@ class MusicRepository(
             forceRefreshUnstampedCounts = force,
             onProgress = onProgress,
         )
+
+    fun sortPlaylistsForUser(playlists: List<Playlist>): List<Playlist> {
+        val current = prefs.settings.value
+        return playlists.sortedWithPinned(current.pinnedPlaylistIds, current.libraryPlaylistSort)
+    }
+
+    /**
+     * Fetches only the current account's library playlists (`/v1/me/library/playlists`) without
+     * reloading all library songs and albums, preserving cached track counts and fallback covers
+     * and updating any cached [LibraryData] snapshot in place without resetting its TTL.
+     */
+    suspend fun loadLibraryPlaylists(): List<Playlist> = withContext(Dispatchers.IO) {
+        playlistMemos.value
+        val storefront = activeStorefront()
+        val key = libraryKey()
+        val cachedById = peekLibrary()?.playlists.orEmpty().associateBy { it.id }
+        val page = api.libraryPlaylists(100)
+        val fresh = page.items.mapIndexedNotNull { idx, res ->
+            res.toPlaylist(
+                storefront = storefront,
+                forceLibrary = true,
+                addedOrder = if (page.sortedByDateAddedDesc) idx else -1,
+            )
+        }
+        val enriched = mergePlaylistsWithCachedMetadata(
+            fresh = fresh,
+            cachedById = cachedById,
+            trackCountLookup = { id ->
+                synchronized(cacheLock) { playlistTrackCountMemo["$key:$id"]?.count }
+            },
+            artworkLookup = { id ->
+                synchronized(cacheLock) { playlistArtworkMemo["$key:$id"] }
+            },
+        )
+        val finalPlaylists = applyPlaylistOverrides(enriched)
+        val updatedEntry = synchronized(cacheLock) {
+            val existing = libraryCache[key]
+            if (existing != null) {
+                val updated = existing.value.copy(playlists = finalPlaylists)
+                libraryCache[key] = existing.copy(value = updated)
+                updated to existing.at
+            } else {
+                null
+            }
+        }
+        if (updatedEntry != null) {
+            diskCache?.write("library_v6_$key", updatedEntry.first, LibraryData.serializer(), updatedEntry.second)
+        }
+        finalPlaylists
+    }
 
     private suspend fun loadLibraryInternal(
         force: Boolean,
@@ -1985,6 +2036,27 @@ internal fun applyFavoriteRollback(
     key: String,
     wasFavorited: Boolean,
 ): Set<String> = if (wasFavorited) current + key else current - key
+
+internal fun mergePlaylistsWithCachedMetadata(
+    fresh: List<Playlist>,
+    cachedById: Map<String, Playlist>,
+    trackCountLookup: (String) -> Int?,
+    artworkLookup: (String) -> String?,
+): List<Playlist> = fresh.map { playlist ->
+    val cached = cachedById[playlist.id]
+    val resolvedCount = when {
+        playlist.trackCount >= 0 -> playlist.trackCount
+        cached != null && cached.trackCount >= 0 -> cached.trackCount
+        else -> trackCountLookup(playlist.id) ?: playlist.trackCount
+    }
+    val resolvedArtwork = playlist.artworkUrl?.takeIf { it.isNotBlank() }
+        ?: cached?.artworkUrl?.takeIf { it.isNotBlank() }
+        ?: artworkLookup(playlist.id)?.takeIf { it.isNotBlank() }
+    playlist.copy(
+        trackCount = resolvedCount,
+        artworkUrl = resolvedArtwork,
+    )
+}
 
 /**
  * Extracts clean catalog search terms from a track's artist credit string, supporting

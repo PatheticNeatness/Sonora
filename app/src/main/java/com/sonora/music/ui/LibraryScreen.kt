@@ -129,6 +129,7 @@ import com.sonora.music.core.downloadFor
 import com.sonora.music.core.filterLibraryAlbums
 import com.sonora.music.core.resolveAlbumQualityBadges
 import com.sonora.music.core.sortedByOption
+import com.sonora.music.core.sortedWithPinned
 import com.sonora.music.data.LibraryData
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.SyncCompletion
@@ -1596,14 +1597,6 @@ private fun KeyedLibraryContent(
                                             onToggleFavorite(track)
                                         },
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text(strings.aboutSong) },
-                                        leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                                        onClick = {
-                                            trackMenuOpen = false
-                                            onAboutSong(track)
-                                        },
-                                    )
                                     if (dlState == TrackDownloadState.NONE ||
                                         dlState == TrackDownloadState.FAILED ||
                                         dlState == TrackDownloadState.OFFLINE_PREVIEW
@@ -1649,6 +1642,16 @@ private fun KeyedLibraryContent(
                                                 onArtworkLookup(track)
                                             },
                                         )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(strings.aboutSong) },
+                                        leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                        onClick = {
+                                            trackMenuOpen = false
+                                            onAboutSong(track)
+                                        },
+                                    )
+                                    if (isOffline) {
                                         RemoveDownloadMenuItem(
                                             text = strings.removeDownload,
                                             onClick = {
@@ -1925,15 +1928,7 @@ internal fun sortPlaylistsWithPinned(
     playlists: List<Playlist>,
     pinnedIds: List<String>,
     option: PlaylistSortOption,
-): List<Playlist> {
-    val sorted = playlists.sortedByOption(option)
-    if (pinnedIds.isEmpty()) return sorted
-    val byId = sorted.associateBy { it.id }
-    val pinned = pinnedIds.distinct().mapNotNull { byId[it] }
-    if (pinned.isEmpty()) return sorted
-    val pinnedSet = pinned.mapTo(mutableSetOf()) { it.id }
-    return pinned + sorted.filterNot { it.id in pinnedSet }
-}
+): List<Playlist> = playlists.sortedWithPinned(pinnedIds, option)
 
 @Composable
 private fun RecentLibraryGridCard(
