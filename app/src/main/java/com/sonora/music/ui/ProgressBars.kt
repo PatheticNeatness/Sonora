@@ -812,6 +812,8 @@ internal fun PassedProgressEffectOverlay(
     passedColors: List<Color>,
     onDarkSurface: Boolean,
     modifier: Modifier = Modifier,
+    horizontalInsetOverride: Dp? = null,
+    barHeightOverride: Dp? = null,
 ) {
     if (effect == ProgressBarPassedEffect.NONE) return
     val durationMs = when (effect) {
@@ -835,8 +837,8 @@ internal fun PassedProgressEffectOverlay(
     val resolvedColors = remember(passedColors, baseColor, onDarkSurface) {
         if (passedColors.size >= 2) passedColors else defaultPassedColors(baseColor, onDarkSurface)
     }
-    val horizontalInset = passedBarHorizontalInset(style)
-    val trackHeight = passedBarTrackHeight(style)
+    val horizontalInset = horizontalInsetOverride ?: passedBarHorizontalInset(style)
+    val trackHeight = barHeightOverride ?: passedBarTrackHeight(style)
     val drawColorRibbon = effect == ProgressBarPassedEffect.COLOR_FLOW &&
         (style == PlayerProgressBarStyle.SLIDER || style == PlayerProgressBarStyle.LINEAR)
     val drawColorHalo = effect == ProgressBarPassedEffect.COLOR_FLOW &&

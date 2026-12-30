@@ -3,20 +3,25 @@ package com.sonora.music.api
 import android.util.Log
 import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
+import com.sonora.music.core.AlbumPopularTracks
 import com.sonora.music.core.SongCreditContributor
 import com.sonora.music.data.matchesRemovedPlaylistTrack
 import com.sonora.music.core.SongCreditGroup
 import com.sonora.music.core.Track
+import com.sonora.music.core.normalizePopularTrackTitle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -115,6 +120,74 @@ class AppleMusicApi(
                 }
             }
         }.getOrDefault(emptyMap())
+
+        private val SERIALIZED_DATA_REGEX = Regex(
+            "<script[^>]*id=\"serialized-server-data\"[^>]*>(.+?)</script>",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+        )
+        private val TRACK_LOCKUP_ID_REGEX = Regex("track-lockup\\s*-\\s*\\d+\\s*-\\s*(\\d+)")
+
+        /**
+         * Parses Apple Music's public web album page (`music.apple.com/{storefront}/album/{id}`)
+         * serialized server data for official popular track indicators (`showPopularityIndicator: true`).
+         */
+        fun parseAppleMusicWebPopularTracks(html: String): AlbumPopularTracks = runCatching {
+            val match = SERIALIZED_DATA_REGEX.find(html) ?: return@runCatching AlbumPopularTracks()
+            val payload = match.groupValues.getOrNull(1)?.trim().orEmpty()
+            if (payload.isBlank()) return@runCatching AlbumPopularTracks()
+            val parser = Json { ignoreUnknownKeys = true; isLenient = true }
+            val root = parser.parseToJsonElement(payload)
+            val catalogIds = mutableSetOf<String>()
+            val discTrackKeys = mutableSetOf<String>()
+            val normalizedTitles = mutableSetOf<String>()
+
+            fun walk(element: JsonElement) {
+                when (element) {
+                    is JsonArray -> element.forEach(::walk)
+                    is JsonObject -> {
+                        val isPopular = (element["showPopularityIndicator"] as? JsonPrimitive)?.booleanOrNull == true
+                        if (isPopular) {
+                            val adamId = ((element["contentDescriptor"] as? JsonObject)
+                                ?.get("identifiers") as? JsonObject)
+                                ?.get("storeAdamID")
+                                ?.let { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+                                ?.takeIf { it.isNotBlank() }
+                                ?: ((element["impressionMetrics"] as? JsonObject)
+                                    ?.get("fields") as? JsonObject)
+                                    ?.get("id")
+                                    ?.let { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+                                    ?.takeIf { it.isNotBlank() }
+                                ?: (element["id"] as? JsonPrimitive)?.contentOrNull
+                                    ?.let { TRACK_LOCKUP_ID_REGEX.find(it)?.groupValues?.getOrNull(1) }
+                            if (!adamId.isNullOrBlank()) catalogIds += adamId
+
+                            val trackNo = (element["trackNumber"] as? JsonPrimitive)?.intOrNull ?: 0
+                            if (trackNo > 0) {
+                                val discNo = ((element["discNumber"] as? JsonPrimitive)?.intOrNull ?: 1).coerceAtLeast(1)
+                                discTrackKeys += "$discNo:$trackNo"
+                            }
+                            val title = (element["title"] as? JsonPrimitive)?.contentOrNull
+                                ?: ((element["impressionMetrics"] as? JsonObject)
+                                    ?.get("fields") as? JsonObject)
+                                    ?.get("name")
+                                    ?.let { (it as? JsonPrimitive)?.contentOrNull }
+                            if (!title.isNullOrBlank()) {
+                                val norm = normalizePopularTrackTitle(title)
+                                if (norm.isNotBlank()) normalizedTitles += norm
+                            }
+                        }
+                        element.values.forEach(::walk)
+                    }
+                    else -> Unit
+                }
+            }
+            walk(root)
+            AlbumPopularTracks(
+                catalogIds = catalogIds,
+                discTrackKeys = discTrackKeys,
+                normalizedTitles = normalizedTitles,
+            )
+        }.getOrDefault(AlbumPopularTracks())
     }
 
     data class LibraryCollectionPage(
@@ -215,6 +288,30 @@ class AppleMusicApi(
         }
         return json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
     }
+
+    /**
+     * Fetches official Apple Music popular-track markers (`showPopularityIndicator`) for a
+     * catalog album from Apple's public web album page. Returns empty on any network/parse error.
+     */
+    suspend fun catalogAlbumPopularTracks(storefront: String, catalogAlbumId: String): AlbumPopularTracks =
+        withContext(Dispatchers.IO) {
+            val cleanId = catalogAlbumId.trim()
+            if (cleanId.isBlank() || cleanId.startsWith("l.")) return@withContext AlbumPopularTracks()
+            val sf = storefront.trim().lowercase().ifBlank { "us" }
+            runCatching {
+                val req = Request.Builder()
+                    .url("https://music.apple.com/$sf/album/$cleanId")
+                    .header("User-Agent", AppleAuthManager.DESKTOP_UA)
+                    .header("Accept", "text/html,application/xhtml+xml")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use AlbumPopularTracks()
+                    val html = resp.body?.string().orEmpty()
+                    if (html.isBlank()) AlbumPopularTracks() else parseAppleMusicWebPopularTracks(html)
+                }
+            }.getOrDefault(AlbumPopularTracks())
+        }
 
     /**
      * Resolves the official Apple Music catalog artist(s) linked to an album ID.

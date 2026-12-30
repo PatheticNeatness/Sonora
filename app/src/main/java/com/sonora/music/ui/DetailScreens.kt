@@ -25,6 +25,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -145,6 +146,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.Album
+import com.sonora.music.core.AlbumPopularTracks
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.Artist
 import com.sonora.music.core.MergedAlbumTrack
@@ -330,6 +332,7 @@ private fun ReleaseScreen(
     var showAboutAlbum by remember(loadKey) { mutableStateOf(false) }
     var resolvingAppleMusic by remember(loadKey) { mutableStateOf(false) }
     var catalogAlbumDetail by remember(loadKey) { mutableStateOf<ReleaseDetail?>(null) }
+    var popularTracks by remember(loadKey) { mutableStateOf(AlbumPopularTracks()) }
     var resolvedCatalogTrackCount by remember(loadKey) { mutableIntStateOf(0) }
     var resolvedCatalogIsSingle by remember(loadKey) { mutableStateOf(false) }
     var addedToLibraryKeys by remember(loadKey) { mutableStateOf<Set<String>>(emptySet()) }
@@ -423,6 +426,12 @@ private fun ReleaseScreen(
         val resolved = runUiCatching { repo.resolveCatalogAlbum(currentDetail) }.getOrNull() ?: return@LaunchedEffect
         if (resolved.trackCount > 0) resolvedCatalogTrackCount = resolved.trackCount
         if (resolved.isSingle) resolvedCatalogIsSingle = true
+    }
+    LaunchedEffect(isAlbum, detail?.id, detail?.catalogId, catalogAlbumDetail?.id) {
+        if (!isAlbum) return@LaunchedEffect
+        val target = catalogAlbumDetail ?: detail ?: return@LaunchedEffect
+        val fetched = runUiCatching { repo.loadAlbumPopularTracks(target) }.getOrNull() ?: return@LaunchedEffect
+        if (!fetched.isEmpty) popularTracks = fetched
     }
     val isCompleteSingleLibraryAlbum = remember(
         isAlbum,
@@ -1461,9 +1470,38 @@ private fun ReleaseScreen(
                                 !isInLibrary -> "${strings.notOnDeviceTag} · ${strings.notInLibraryTag}"
                                 else -> strings.notOnDeviceTag
                             }
+                            val isPopularTrack = isAlbum && displayedTracks.size > 1 && popularTracks.matches(track)
                             var trackMenuOpen by remember { mutableStateOf(false) }
-                            Row(
-                                modifier = sortItemAnimationModifier()
+                            val rowShape = RoundedCornerShape(14.dp)
+                            val rowModifier = if (isAlbum) {
+                                sortItemAnimationModifier()
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    .clip(rowShape)
+                                    .background(
+                                        when {
+                                            isHighlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                            isPopularTrack -> MaterialTheme.colorScheme.primaryContainer.copy(
+                                                alpha = if (isCurrent) 0.28f else 0.16f,
+                                            )
+                                            mergedItem != null && !isInLibrary && !isOffline ->
+                                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f)
+                                            else -> Color.Transparent
+                                        },
+                                    )
+                                    .then(
+                                        if (isPopularTrack) {
+                                            Modifier.border(
+                                                width = 1.dp,
+                                                color = MaterialTheme.colorScheme.primary.copy(
+                                                    alpha = if (isCurrent) 0.55f else 0.34f,
+                                                ),
+                                                shape = rowShape,
+                                            )
+                                        } else Modifier,
+                                    )
+                            } else {
+                                sortItemAnimationModifier()
                                     .fillMaxWidth()
                                     .background(
                                         when {
@@ -1472,7 +1510,10 @@ private fun ReleaseScreen(
                                                 MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f)
                                             else -> Color.Transparent
                                         },
-                                    ),
+                                    )
+                            }
+                            Row(
+                                modifier = rowModifier,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TrackRow(
@@ -1480,7 +1521,10 @@ private fun ReleaseScreen(
                                     trailingNumber = if (isAlbum || settings.showPlaylistNumbers) {
                                         track.trackNumber.takeIf { isAlbum && it > 0 } ?: (index + 1)
                                     } else null,
-                                    showArtwork = true,
+                                    showArtwork = !isAlbum,
+                                    albumLayout = isAlbum,
+                                    albumArtist = release.artist,
+                                    isPopular = isPopularTrack,
                                     isCurrent = isCurrent,
                                     isPlaying = isCurrent && isTrackPlaying,
                                     isRemoving = isRemoving,
@@ -1497,7 +1541,7 @@ private fun ReleaseScreen(
                                             AppNoticeBus.show(it, long = true)
                                         }
                                     },
-                                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                                    modifier = Modifier.weight(1f).padding(start = if (isAlbum) 0.dp else 4.dp),
                                 )
                                 if (!isRemoving && mergedItem != null && !isInLibrary && track.playableCatalogId != null) {
                                     IconButton(
@@ -1506,7 +1550,7 @@ private fun ReleaseScreen(
                                             addSingleTrackToLibrary(track)
                                         },
                                         enabled = !isAddingToLibrary,
-                                        modifier = Modifier.size(36.dp),
+                                        modifier = Modifier.size(if (isAlbum) 32.dp else 36.dp),
                                     ) {
                                         if (isAddingToLibrary) {
                                             CircularProgressIndicator(
@@ -1529,7 +1573,7 @@ private fun ReleaseScreen(
                                             trackMenuOpen = true
                                             if (signedIn) scope.launch { repo.refreshSongFavorites(listOf(track)) }
                                         },
-                                        modifier = Modifier.size(38.dp),
+                                        modifier = Modifier.size(if (isAlbum) 34.dp else 38.dp),
                                     ) {
                                         Icon(
                                             Icons.Rounded.MoreVert,

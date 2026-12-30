@@ -120,6 +120,7 @@ import com.sonora.music.core.ChromeBarEffect
 import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.MiniPlayerButton
 import com.sonora.music.core.Playlist
+import com.sonora.music.core.ProgressBarPassedEffect
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
 import com.sonora.music.core.formatBytes
@@ -891,6 +892,7 @@ fun SonoraRoot() {
                 miniPlayerOutlineEnabled = settings.miniPlayerOutlineEnabled,
                 bottomBarOutlineEnabled = settings.bottomBarOutlineEnabled,
                 chromeOutlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
+                progressBarPassedEffect = settings.nowPlayingProgressBarPassedEffect,
                 onMeasuredHeightDp = { measuredChromeHeightDp = it },
                 onOpenNowPlaying = openNowPlaying,
                 onSelectTab = { selected ->
@@ -1140,6 +1142,7 @@ private fun FloatingBottomChrome(
     miniPlayerOutlineEnabled: Boolean,
     bottomBarOutlineEnabled: Boolean,
     chromeOutlineIntensityPercent: Int,
+    progressBarPassedEffect: ProgressBarPassedEffect,
     onMeasuredHeightDp: (Float) -> Unit,
     onOpenNowPlaying: () -> Unit,
     onSelectTab: (Int) -> Unit,
@@ -1199,6 +1202,7 @@ private fun FloatingBottomChrome(
                     barEffect = chromeBarEffect,
                     outlineEnabled = miniPlayerOutlineEnabled,
                     outlineIntensityPercent = chromeOutlineIntensityPercent,
+                    progressBarPassedEffect = progressBarPassedEffect,
                     active = miniPlayerVisible,
                     onDismiss = { playback.stopAndClear() },
                 )

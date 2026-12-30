@@ -1,6 +1,8 @@
 package com.sonora.music
 
 import androidx.compose.ui.graphics.Color
+import com.sonora.music.api.AppleMusicApi
+import com.sonora.music.core.AlbumPopularTracks
 import com.sonora.music.core.AppLanguage
 import com.sonora.music.core.AppPrefsBackup
 import com.sonora.music.core.OfflineKind
@@ -160,9 +162,55 @@ class UiNavigationAndGestureTest {
             val s = stringsFor(lang)
             assertTrue(s.progressPassedEffectTitle.isNotBlank())
             assertTrue(s.progressPassedEffectSubtitle.isNotBlank())
+            assertTrue(s.popularTrackLabel.isNotBlank())
             for (effect in ProgressBarPassedEffect.entries) {
                 assertTrue(s.progressPassedEffectLabel(effect).isNotBlank())
             }
         }
+    }
+
+    @Test
+    fun parseAppleMusicWebPopularTracksExtractsIndicatorsAndMatchesLibraryAndCatalogTracks() {
+        val sampleHtml = """
+            <html><head></head><body>
+            <script type="application/json" id="serialized-server-data">
+            [{"data":{"sections":[{"items":[
+                {"id":"track-lockup - 992221994 - 992221995","title":"Take a Bow","trackNumber":1,"discNumber":1,"showPopularityIndicator":false,"contentDescriptor":{"identifiers":{"storeAdamID":"992221995"}}},
+                {"id":"track-lockup - 992221994 - 992221996","title":"Starlight","trackNumber":2,"discNumber":1,"showPopularityIndicator":true,"contentDescriptor":{"identifiers":{"storeAdamID":"992221996"}}},
+                {"id":"track-lockup - 992221994 - 992221997","title":"Supermassive Black Hole","trackNumber":3,"discNumber":1,"showPopularityIndicator":true,"contentDescriptor":{"identifiers":{"storeAdamID":"992221997"}}}
+            ]}]}}]
+            </script>
+            </body></html>
+        """.trimIndent()
+
+        val parsed = AppleMusicApi.parseAppleMusicWebPopularTracks(sampleHtml)
+        assertFalse(parsed.isEmpty)
+        assertEquals(setOf("992221996", "992221997"), parsed.catalogIds)
+        assertEquals(setOf("1:2", "1:3"), parsed.discTrackKeys)
+
+        val nonPopular = Track(id = "992221995", title = "Take a Bow", artist = "Muse", trackNumber = 1, discNumber = 1)
+        val popularByCatalog = Track(id = "992221996", title = "Starlight", artist = "Muse", catalogId = "992221996")
+        val popularByLibraryDiscTrack = Track(
+            id = "i.local1",
+            title = "Different Edition Title",
+            artist = "Muse",
+            isLibrary = true,
+            libraryId = "i.local1",
+            trackNumber = 3,
+            discNumber = 1,
+        )
+        val popularByTitle = Track(
+            id = "i.local2",
+            title = "  supermassive   black hole ",
+            artist = "Muse",
+            isLibrary = true,
+            libraryId = "i.local2",
+        )
+
+        assertFalse(parsed.matches(nonPopular))
+        assertTrue(parsed.matches(popularByCatalog))
+        assertTrue(parsed.matches(popularByLibraryDiscTrack))
+        assertTrue(parsed.matches(popularByTitle))
+        assertFalse(AlbumPopularTracks().matches(popularByCatalog))
     }
 }

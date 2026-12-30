@@ -73,6 +73,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -109,6 +110,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,6 +153,8 @@ import com.sonora.music.core.DEFAULT_MINI_PLAYER_BUTTONS
 import com.sonora.music.core.MiniPlayerButton
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
+import com.sonora.music.core.PlayerProgressBarStyle
+import com.sonora.music.core.ProgressBarPassedEffect
 import com.sonora.music.core.downloadFor
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
@@ -160,6 +164,7 @@ import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.artworkIdentity
 import com.sonora.music.download.DownloadProgress
 import com.sonora.music.download.DownloadStatus
+import com.sonora.music.playback.AudioTailKind
 import com.sonora.music.playback.NowPlaying
 import com.sonora.music.playback.PlaybackUiState
 import kotlinx.coroutines.delay
@@ -848,6 +853,9 @@ fun TrackRow(
     showDownload: Boolean = true,
     statusBadge: String? = null,
     muted: Boolean = false,
+    albumLayout: Boolean = false,
+    albumArtist: String = "",
+    isPopular: Boolean = false,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
@@ -863,9 +871,18 @@ fun TrackRow(
         LocalLicenseProgress.current?.stepFor(track)
     } else null
     val rawProgress = downloadProgress?.coerceIn(0f, 1f)
-    val subtitleText = remember(track.artist, track.album, isRemoving, strings.removingTrack) {
+    val subtitleText = remember(track.artist, track.album, isRemoving, albumLayout, albumArtist, strings.removingTrack) {
         when {
             isRemoving -> strings.removingTrack
+            albumLayout -> {
+                val trackArtist = track.artist.trim()
+                val mainArtist = albumArtist.trim()
+                if (trackArtist.isBlank() || (mainArtist.isNotBlank() && trackArtist.equals(mainArtist, ignoreCase = true))) {
+                    ""
+                } else {
+                    trackArtist
+                }
+            }
             track.artist.isBlank() -> track.album
             track.album.isBlank() || track.album == track.artist -> track.artist
             else -> "${track.artist} · ${track.album}"
@@ -927,17 +944,41 @@ fun TrackRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(
+                    start = if (albumLayout) 10.dp else 12.dp,
+                    end = if (albumLayout) 4.dp else 12.dp,
+                    top = if (albumLayout) 7.dp else 6.dp,
+                    bottom = if (albumLayout) 7.dp else 6.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (albumLayout) 8.dp else 10.dp),
         ) {
             if (trailingNumber != null) {
-                Text(
-                    text = trailingNumber.toString(),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = subtitleColor,
-                    modifier = Modifier.width(24.dp),
-                )
+                if (albumLayout) {
+                    Box(
+                        modifier = Modifier.width(28.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isCurrent) {
+                            TrackPlayingIndicator(isPlaying = isPlaying)
+                        } else {
+                            Text(
+                                text = trailingNumber.toString(),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isPopular) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isPopular) MaterialTheme.colorScheme.primary else subtitleColor,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = trailingNumber.toString(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = subtitleColor,
+                        modifier = Modifier.width(24.dp),
+                    )
+                }
             }
             if (showArtwork) {
                 Artwork(
@@ -954,9 +995,13 @@ fun TrackRow(
                     Text(
                         text = track.title,
                         style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = when {
+                            isCurrent -> FontWeight.SemiBold
+                            albumLayout && isPopular -> FontWeight.Medium
+                            else -> FontWeight.Normal
+                        },
                         color = if (isCurrent) MaterialTheme.colorScheme.primary else titleColor,
-                        maxLines = 1,
+                        maxLines = if (albumLayout) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
@@ -970,85 +1015,213 @@ fun TrackRow(
                     }
                 }
                 val showQualityRow = showDownload && isOffline && showDownloadQuality && !downloadQualityTag.isNullOrBlank()
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (showDownload && isOffline && !showQualityRow) {
-                        SavedTrackIcon(downloadState, subtitleColor, Modifier.size(13.dp))
+                if (albumLayout) {
+                    val inlineStatus = when {
+                        licenseStep != null -> licenseStep.label(strings)
+                        isQueued -> strings.queued
+                        isDownloading && rawProgress != null && rawProgress > 0.01f -> "${(rawProgress * 100).toInt()}%"
+                        track.durationMs > 0 -> formatDuration(track.durationMs)
+                        else -> ""
                     }
-                    Text(
-                        text = licenseStep?.let { "${it.label(LocalStrings.current)} · $subtitleText" } ?: subtitleText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = subtitleColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (unavailable) {
-                    Spacer(Modifier.height(2.dp))
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                    ) {
+                    val metaText = listOf(subtitleText, inlineStatus)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                    val showPopularPill = isPopular && !isRemoving
+                    val showInlineHeart = showFavoriteIndicator && isFavorited && !isRemoving
+                    val showInlineSavedIcon = showDownload && isOffline && !showQualityRow
+                    if (showPopularPill || showInlineHeart || showInlineSavedIcon || showQualityRow || metaText.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Error,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(11.dp),
-                            )
+                            if (showPopularPill) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Star,
+                                            contentDescription = strings.popularTrackLabel,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(10.dp),
+                                        )
+                                        Text(
+                                            text = strings.popularTrackLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                            if (showInlineHeart) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Favorite,
+                                    contentDescription = strings.favoriteSong,
+                                    tint = FavoriteHeartColor.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                            if (showInlineSavedIcon) {
+                                SavedTrackIcon(downloadState, subtitleColor, Modifier.size(12.dp))
+                            } else if (showQualityRow) {
+                                SavedTrackIcon(downloadState, subtitleColor, Modifier.size(12.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                ) {
+                                    Text(
+                                        text = downloadQualityTag.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                            if (metaText.isNotBlank()) {
+                                Text(
+                                    text = metaText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isQueued || isDownloading) MaterialTheme.colorScheme.primary else subtitleColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    if (unavailable) {
+                        Spacer(Modifier.height(3.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Error,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                                Text(
+                                    text = strings.notAvailableInRegion,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    } else if (!statusBadge.isNullOrBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+                        ) {
                             Text(
-                                text = strings.notAvailableInRegion,
+                                text = statusBadge,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                color = MaterialTheme.colorScheme.error,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                             )
                         }
                     }
-                } else if (showQualityRow) {
-                    Spacer(Modifier.height(2.dp))
+                } else {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        SavedTrackIcon(downloadState, subtitleColor, Modifier.size(12.dp))
+                        if (showDownload && isOffline && !showQualityRow) {
+                            SavedTrackIcon(downloadState, subtitleColor, Modifier.size(13.dp))
+                        }
+                        Text(
+                            text = licenseStep?.let { "${it.label(LocalStrings.current)} · $subtitleText" } ?: subtitleText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = subtitleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (unavailable) {
+                        Spacer(Modifier.height(2.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Error,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                                Text(
+                                    text = strings.notAvailableInRegion,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    } else if (showQualityRow) {
+                        Spacer(Modifier.height(2.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            SavedTrackIcon(downloadState, subtitleColor, Modifier.size(12.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            ) {
+                                Text(
+                                    text = downloadQualityTag.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                    } else if (!statusBadge.isNullOrBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
                         ) {
                             Text(
-                                text = downloadQualityTag.orEmpty(),
+                                text = statusBadge,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                             )
                         }
                     }
-                } else if (!statusBadge.isNullOrBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
-                    ) {
-                        Text(
-                            text = statusBadge,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                        )
-                    }
                 }
             }
-            if (showFavoriteIndicator && isFavorited && !isRemoving) {
+            if (!albumLayout && showFavoriteIndicator && isFavorited && !isRemoving) {
                 Icon(
                     imageVector = Icons.Rounded.Favorite,
                     contentDescription = strings.favoriteSong,
@@ -1060,28 +1233,30 @@ fun TrackRow(
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
             } else if (licenseStep == com.sonora.music.download.LicenseStep.CHECKING) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-            } else if (isCurrent) {
-                TrackPlayingIndicator(isPlaying = isPlaying)
-            } else if (isQueued) {
-                Text(
-                    text = LocalStrings.current.queued,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            } else if (isDownloading && rawProgress != null && rawProgress > 0.01f) {
-                Text(
-                    text = "${(rawProgress * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            } else if (track.durationMs > 0) {
-                Text(
-                    text = formatDuration(track.durationMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = subtitleColor,
-                )
+            } else if (!albumLayout) {
+                if (isCurrent) {
+                    TrackPlayingIndicator(isPlaying = isPlaying)
+                } else if (isQueued) {
+                    Text(
+                        text = LocalStrings.current.queued,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else if (isDownloading && rawProgress != null && rawProgress > 0.01f) {
+                    Text(
+                        text = "${(rawProgress * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else if (track.durationMs > 0) {
+                    Text(
+                        text = formatDuration(track.durationMs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = subtitleColor,
+                    )
+                }
             }
             if (!isRemoving && showDownload && !isOffline) {
                 TrackDownloadButton(
@@ -1222,6 +1397,7 @@ fun MiniPlayerBar(
     barEffect: ChromeBarEffect = ChromeBarEffect.FLUID,
     outlineEnabled: Boolean = false,
     outlineIntensityPercent: Int = 40,
+    progressBarPassedEffect: ProgressBarPassedEffect = ProgressBarPassedEffect.NONE,
     active: Boolean = true,
     onDismiss: (() -> Unit)? = null,
 ) {
@@ -1549,18 +1725,84 @@ fun MiniPlayerBar(
                         )
                     }
                 } else if (duration > 0) {
+                    val smoothMiniFraction = remember(now.track.stableKey) {
+                        mutableFloatStateOf((state.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f))
+                    }
+                    LaunchedEffect(
+                        now.track.stableKey,
+                        state.isPlaying,
+                        state.isBuffering,
+                        state.isLoading,
+                        duration,
+                        state.positionMs,
+                    ) {
+                        val anchorMs = state.positionMs.toDouble().coerceIn(0.0, duration.toDouble())
+                        if (!state.isPlaying || state.isBuffering || state.isLoading) {
+                            smoothMiniFraction.floatValue = (anchorMs / duration.toDouble()).toFloat().coerceIn(0f, 1f)
+                            return@LaunchedEffect
+                        }
+                        val currentDisplayedMs = smoothMiniFraction.floatValue.toDouble() * duration.toDouble()
+                        val drift = anchorMs - currentDisplayedMs
+                        val startMs = if (kotlin.math.abs(drift) > 900.0) anchorMs else currentDisplayedMs
+                        val initialError = anchorMs - startMs
+                        val maxProjectedMs = minOf(duration.toDouble(), anchorMs + 700.0)
+                        var startFrameMs = -1L
+                        while (true) {
+                            withFrameMillis { frameMs ->
+                                if (startFrameMs < 0L) startFrameMs = frameMs
+                                val elapsedMs = (frameMs - startFrameMs).coerceAtLeast(0L).toDouble()
+                                val correction = (elapsedMs / 220.0).coerceIn(0.0, 1.0)
+                                val projected = (startMs + initialError * correction + elapsedMs)
+                                    .coerceIn(0.0, maxProjectedMs)
+                                smoothMiniFraction.floatValue = (projected / duration.toDouble()).toFloat().coerceIn(0f, 1f)
+                            }
+                        }
+                    }
                     val effectiveMiniProgressColor = rememberTransitionAwareActiveColor(
                         baseColor = progressColor,
                         tailNoise = state.tailNoise,
                         crossfade = state.crossfade,
                         onDarkSurface = useArtworkTint,
                     )
-                    LinearProgressIndicator(
-                        progress = { (state.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(2.dp),
-                        color = effectiveMiniProgressColor,
-                        trackColor = Color.Transparent,
-                    )
+                    val transitionBusy = state.crossfade.active ||
+                        (state.tailNoise.activeNow && state.tailNoise.kind != AudioTailKind.NONE)
+                    val showPassedEffect = progressBarPassedEffect != ProgressBarPassedEffect.NONE && !transitionBusy
+                    val miniPassedColors = remember(palette, useArtworkTint, scheme) {
+                        resolvePassedEffectColors(
+                            palette = if (useArtworkTint) palette else null,
+                            onDarkSurface = useArtworkTint,
+                            primary = scheme.primary,
+                            secondary = scheme.secondary,
+                            tertiary = scheme.tertiary,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (showPassedEffect) 3.dp else 2.dp),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { smoothMiniFraction.floatValue },
+                            modifier = Modifier.fillMaxWidth().height(if (showPassedEffect) 2.5.dp else 2.dp),
+                            color = effectiveMiniProgressColor,
+                            trackColor = Color.Transparent,
+                        )
+                        if (showPassedEffect) {
+                            PassedProgressEffectOverlay(
+                                effect = progressBarPassedEffect,
+                                style = PlayerProgressBarStyle.LINEAR,
+                                progress = { smoothMiniFraction.floatValue },
+                                isPlaying = state.isPlaying && !state.isBuffering && !state.isLoading,
+                                baseColor = effectiveMiniProgressColor,
+                                passedColors = miniPassedColors,
+                                onDarkSurface = useArtworkTint,
+                                horizontalInsetOverride = 0.dp,
+                                barHeightOverride = 2.5.dp,
+                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

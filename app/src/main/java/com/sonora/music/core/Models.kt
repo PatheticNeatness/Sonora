@@ -738,3 +738,31 @@ fun formatBytes(bytes: Long): String {
     if (mb < 1024) return "%.1f MB".format(mb)
     return "%.2f GB".format(mb / 1024.0)
 }
+
+fun normalizePopularTrackTitle(title: String): String =
+    title.trim()
+        .lowercase()
+        .replace(Regex("\\s+"), " ")
+
+@Serializable
+data class AlbumPopularTracks(
+    val catalogIds: Set<String> = emptySet(),
+    val discTrackKeys: Set<String> = emptySet(),
+    val normalizedTitles: Set<String> = emptySet(),
+) {
+    val isEmpty: Boolean
+        get() = catalogIds.isEmpty() && discTrackKeys.isEmpty() && normalizedTitles.isEmpty()
+
+    fun matches(track: Track): Boolean {
+        if (isEmpty) return false
+        val catId = track.playableCatalogId?.takeIf { it.isNotBlank() }
+        if (catId != null && catId in catalogIds) return true
+        if (track.id.isNotBlank() && track.id in catalogIds) return true
+        if (track.trackNumber > 0) {
+            val disc = track.discNumber.coerceAtLeast(1)
+            if ("$disc:${track.trackNumber}" in discTrackKeys) return true
+        }
+        val norm = normalizePopularTrackTitle(track.title)
+        return norm.isNotBlank() && norm in normalizedTitles
+    }
+}

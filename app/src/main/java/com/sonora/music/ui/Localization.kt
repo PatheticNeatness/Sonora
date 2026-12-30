@@ -1153,10 +1153,18 @@ class SonoraStrings(
 
     val progressPassedEffectSubtitle: String
         get() = when (languageCode) {
-            "ru" -> "Мягко анимирует уже проигранную часть шкалы во время воспроизведения. Уведомление-плеер рисуется самой системой Android, поэтому эффект работает только в приложении."
-            "fr" -> "Anime discrètement la partie déjà lue de la barre de lecture. Android gère lui-même le lecteur de notification, l’effet ne s’applique donc que dans l’application."
-            "ko" -> "재생 중 지나간 진행 바 구간에 은은한 효과를 적용합니다. 알림 플레이어는 Android 시스템이 직접 그리므로 앱 내 플레이어에만 적용됩니다."
-            else -> "Subtly animate the played portion of the progress bar while listening. Android renders the notification player itself, so custom effects apply only inside the app."
+            "ru" -> "Мягко анимирует уже проигранную часть шкалы в полноэкранном плеере и миниплеере. Уведомление-плеер рисуется самой системой Android, поэтому эффект работает только в приложении."
+            "fr" -> "Anime discrètement la partie déjà lue de la barre dans le lecteur plein écran et le mini-lecteur. Android gère lui-même le lecteur de notification, l’effet ne s’applique donc que dans l’application."
+            "ko" -> "전체 화면 플레이어와 미니플레이어의 지나간 진행 바 구간에 은은한 효과를 적용합니다. 알림 플레이어는 Android 시스템이 직접 그리므로 앱 내에서만 적용됩니다."
+            else -> "Subtly animate the played portion of the progress bar in the fullscreen player and miniplayer. Android renders the notification player itself, so custom effects apply only inside the app."
+        }
+
+    val popularTrackLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Популярный"
+            "fr" -> "Populaire"
+            "ko" -> "인기"
+            else -> "Popular"
         }
 
     fun progressPassedEffectLabel(effect: ProgressBarPassedEffect): String = when (effect) {

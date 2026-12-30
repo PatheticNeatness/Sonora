@@ -2731,38 +2731,75 @@ private fun AppearanceLivePreviewStrip(
                                     modifier = Modifier.matchParentSize(),
                                 )
                             }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(14.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(
+                                                if (miniArtworkActive) {
+                                                    Brush.linearGradient(listOf(previewArtPalette.accent, previewArtPalette.secondary))
+                                                } else {
+                                                    Brush.linearGradient(listOf(primary.copy(alpha = 0.35f), primary.copy(alpha = 0.35f)))
+                                                },
+                                            ),
+                                    )
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                            .background((if (miniArtworkActive) miniEffective.content else barFg).copy(alpha = 0.85f)),
+                                    )
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        null,
+                                        tint = if (miniArtworkActive) miniEffective.content else barFg,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                }
+                                val miniPreviewBaseColor = if (miniArtworkActive) miniEffective.content.copy(alpha = 0.88f) else primary
+                                val miniPreviewPassedColors = remember(previewArtPalette, miniArtworkActive, primary, scheme.secondary, tertiary) {
+                                    resolvePassedEffectColors(
+                                        palette = if (miniArtworkActive) previewArtPalette else null,
+                                        onDarkSurface = miniArtworkActive,
+                                        primary = primary,
+                                        secondary = scheme.secondary,
+                                        tertiary = tertiary,
+                                    )
+                                }
                                 Box(
-                                    Modifier
-                                        .size(14.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(
-                                            if (miniArtworkActive) {
-                                                Brush.linearGradient(listOf(previewArtPalette.accent, previewArtPalette.secondary))
-                                            } else {
-                                                Brush.linearGradient(listOf(primary.copy(alpha = 0.35f), primary.copy(alpha = 0.35f)))
-                                            },
-                                        ),
-                                )
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .height(4.dp)
-                                        .clip(CircleShape)
-                                        .background((if (miniArtworkActive) miniEffective.content else barFg).copy(alpha = 0.85f)),
-                                )
-                                Icon(
-                                    Icons.Rounded.PlayArrow,
-                                    null,
-                                    tint = if (miniArtworkActive) miniEffective.content else barFg,
-                                    modifier = Modifier.size(11.dp),
-                                )
+                                    modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    LinearProgressIndicator(
+                                        progress = { 0.56f },
+                                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                                        color = miniPreviewBaseColor,
+                                        trackColor = Color.Transparent,
+                                    )
+                                    if (progressBarPassedEffect != ProgressBarPassedEffect.NONE) {
+                                        PassedProgressEffectOverlay(
+                                            effect = progressBarPassedEffect,
+                                            style = PlayerProgressBarStyle.LINEAR,
+                                            progress = { 0.56f },
+                                            isPlaying = true,
+                                            baseColor = miniPreviewBaseColor,
+                                            passedColors = miniPreviewPassedColors,
+                                            onDarkSurface = miniArtworkActive,
+                                            horizontalInsetOverride = 0.dp,
+                                            barHeightOverride = 2.dp,
+                                            modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                         Box(

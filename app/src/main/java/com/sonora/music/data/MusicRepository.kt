@@ -5,6 +5,7 @@ import com.sonora.music.api.AppleMusicApi
 import com.sonora.music.api.AppleResource
 import com.sonora.music.api.AppleSubscription
 import com.sonora.music.core.Album
+import com.sonora.music.core.AlbumPopularTracks
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AppleSession
 import com.sonora.music.core.Artist
@@ -12,6 +13,7 @@ import com.sonora.music.core.Playlist
 import com.sonora.music.core.ReleaseDetail
 import com.sonora.music.core.SongCredits
 import com.sonora.music.core.Track
+import com.sonora.music.core.normalizePopularTrackTitle
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.playback.RegionAvailabilityChecker
 import kotlinx.coroutines.Dispatchers
@@ -135,6 +137,7 @@ class MusicRepository(
     private val trackArtistsCache = mutableMapOf<String, List<Artist>>()
     private val albumArtistsCache = mutableMapOf<String, List<Artist>>()
     private val catalogAlbumCache = mutableMapOf<String, Album>()
+    private val albumPopularCache = mutableMapOf<String, CacheEntry<AlbumPopularTracks>>()
     private val cacheLock = Any()
     private val playlistRemovalLock = Mutex()
     private val favoritesRefreshLock = Mutex()
@@ -1459,6 +1462,83 @@ class MusicRepository(
     }
 
     /**
+     * Loads Apple Music's popular-track indicators for an album (both catalog and library albums),
+     * cached in memory and on disk for [ALBUM_POPULAR_TTL]. Falls back to cross-referencing the
+     * album artist's top songs if the public web page yields no explicit indicators.
+     */
+    suspend fun loadAlbumPopularTracks(detail: ReleaseDetail): AlbumPopularTracks = withContext(Dispatchers.IO) {
+        val storefront = activeStorefront()
+        val catalogId = detail.catalogId?.trim()?.takeIf { it.isNotBlank() && !it.startsWith("l.") }
+            ?: detail.id.trim().takeIf { !detail.isLibrary && it.isNotBlank() && !it.startsWith("l.") }
+            ?: resolveCatalogAlbum(detail)?.let { resolved ->
+                resolved.catalogId?.takeIf { it.isNotBlank() && !it.startsWith("l.") }
+                    ?: resolved.id.takeIf { !resolved.isLibrary && it.isNotBlank() && !it.startsWith("l.") }
+            }
+            ?: return@withContext AlbumPopularTracks()
+
+        val cacheKey = "${storefront}_$catalogId"
+        val now = System.currentTimeMillis()
+        synchronized(cacheLock) {
+            albumPopularCache[cacheKey]?.takeIf { now - it.at < ALBUM_POPULAR_TTL }?.let {
+                return@withContext it.value
+            }
+        }
+        diskCache?.read("album_popular_v1_$cacheKey", AlbumPopularTracks.serializer())
+            ?.takeIf { now - it.savedAt < ALBUM_POPULAR_TTL }
+            ?.let { diskEntry ->
+                synchronized(cacheLock) {
+                    if (albumPopularCache.size > 120) albumPopularCache.clear()
+                    albumPopularCache[cacheKey] = CacheEntry(diskEntry.value, diskEntry.savedAt)
+                }
+                return@withContext diskEntry.value
+            }
+
+        var popular = api.catalogAlbumPopularTracks(storefront, catalogId)
+        if (popular.isEmpty && detail.tracks.size > 1) {
+            val artistId = detail.artistId?.trim()?.takeIf { it.isNotBlank() && !it.startsWith("r.") }
+                ?: detail.tracks.firstNotNullOfOrNull { it.artistId?.trim()?.takeIf { id -> id.isNotBlank() && !id.startsWith("r.") } }
+            if (artistId != null) {
+                val topSongs = runCatching { api.catalogArtist(storefront, artistId).second }
+                    .getOrNull()
+                    .orEmpty()
+                    .mapNotNull { it.toTrack(storefront) }
+                if (topSongs.isNotEmpty()) {
+                    val topIds = topSongs.mapNotNull { it.playableCatalogId }.toSet()
+                    val topTitles = topSongs.map { normalizePopularTrackTitle(it.title) }.filter { it.isNotBlank() }.toSet()
+                    val matchedIds = mutableSetOf<String>()
+                    val matchedDiscTracks = mutableSetOf<String>()
+                    val matchedTitles = mutableSetOf<String>()
+                    for (track in detail.tracks) {
+                        val catId = track.playableCatalogId
+                        val normTitle = normalizePopularTrackTitle(track.title)
+                        if ((catId != null && catId in topIds) || (normTitle.isNotBlank() && normTitle in topTitles)) {
+                            if (catId != null) matchedIds += catId
+                            if (track.trackNumber > 0) {
+                                matchedDiscTracks += "${track.discNumber.coerceAtLeast(1)}:${track.trackNumber}"
+                            }
+                            if (normTitle.isNotBlank()) matchedTitles += normTitle
+                        }
+                    }
+                    popular = AlbumPopularTracks(
+                        catalogIds = matchedIds,
+                        discTrackKeys = matchedDiscTracks,
+                        normalizedTitles = matchedTitles,
+                    )
+                }
+            }
+        }
+
+        if (!popular.isEmpty) {
+            synchronized(cacheLock) {
+                if (albumPopularCache.size > 120) albumPopularCache.clear()
+                albumPopularCache[cacheKey] = CacheEntry(popular, now)
+            }
+            diskCache?.write("album_popular_v1_$cacheKey", popular, AlbumPopularTracks.serializer(), now)
+        }
+        popular
+    }
+
+    /**
      * Resolves one or more Apple Music catalog [Artist] entries for [detail].
      * Prefers Apple's `/albums/{id}/artists` relationship, then falls back to embedded artist ID,
      * track artists, and catalog artist search.
@@ -1630,6 +1710,7 @@ class MusicRepository(
         const val CHARTS_TTL = 30 * 60 * 1000L
         const val LIBRARY_TTL = 30 * 60 * 1000L
         const val RELEASE_TTL = 30 * 60 * 1000L
+        const val ALBUM_POPULAR_TTL = 7L * 24 * 60 * 60 * 1000L
         const val TRACK_COUNT_MEMO_TTL = 15 * 60 * 1000L
         /** How often visible screens silently verify & merge cached playlists/songs with Apple Music. */
         const val VERIFY_INTERVAL_MS = 45 * 1000L
