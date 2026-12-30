@@ -415,7 +415,7 @@ class SonoraStrings(
             else -> "Adaptive sound enhancer"
         }
 
-    private fun audioText(en: String, ru: String, fr: String, ko: String) = when (languageCode) {
+    internal fun audioText(en: String, ru: String, fr: String, ko: String) = when (languageCode) {
         "ru" -> ru
         "fr" -> fr
         "ko" -> ko
@@ -557,10 +557,10 @@ class SonoraStrings(
     }
 
     val soundEnhancementNote get() = audioText(
-        "Effects work on mono and stereo PCM, including Hi-Res. A shared limiter protects loud peaks.",
-        "Эффекты работают с моно и стерео PCM, включая Hi-Res. Общий лимитер сглаживает громкие пики.",
-        "Les effets traitent le PCM mono et stéréo, y compris Hi-Res. Un limiteur commun contrôle les crêtes.",
-        "고해상도를 포함한 모노 및 스테레오 PCM에 효과를 적용합니다. 공용 리미터가 큰 피크를 제어합니다.",
+        "Effects work on mono and stereo PCM, including Hi-Res. Each method limits peaks.",
+        "Эффекты работают с моно и стерео PCM, включая Hi-Res. В обоих режимах есть ограничение пиков.",
+        "Les effets traitent le PCM mono et stéréo, y compris Hi-Res. Chaque mode limite les crêtes.",
+        "고해상도를 포함한 모노 및 스테레오 PCM에 효과를 적용합니다. 각 모드에서 피크를 제어합니다.",
     )
 
     val cloudRemovalWarning: String

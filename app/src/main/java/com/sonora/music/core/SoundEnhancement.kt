@@ -73,7 +73,18 @@ data class SoundEnhancementSettings(
     val hissReduction: Boolean = false,
     // Momentary comparison is deliberately never restored across launches.
     val compareDry: Boolean = false,
+    val aurora: AuroraSettings = AuroraSettings(),
 ) {
-    val eqActive: Boolean get() = enabled && strengthPercent > 0
-    val hasActiveProcessing: Boolean get() = adaptive.active || eqActive
+    val eqActive: Boolean get() = !aurora.enabled && enabled && strengthPercent > 0
+    val hasActiveProcessing: Boolean get() = aurora.enabled || adaptive.active || eqActive
+
+    fun selectAurora(selected: Boolean) = copy(aurora = aurora.copy(enabled = selected), compareDry = false)
+
+    // Keep saved controls intact. The audio thread sees only one engine and no profile library.
+    internal fun forPlayback(): SoundEnhancementSettings = if (aurora.enabled) {
+        SoundEnhancementSettings(
+            compareDry = compareDry,
+            aurora = AuroraSettings(enabled = true, tuning = aurora.tuning.normalized()),
+        )
+    } else copy(aurora = AuroraSettings())
 }

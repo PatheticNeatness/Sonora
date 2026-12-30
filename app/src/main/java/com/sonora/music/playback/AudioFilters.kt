@@ -15,7 +15,11 @@ internal data class FilterSpec(
     val gainDb: Double,
     val q: Double,
 ) {
-    fun toCoefficients(sampleRate: Int): Coefficients? {
+    fun toCoefficients(sampleRate: Int): Coefficients? = precise(sampleRate)?.run {
+        Coefficients(b0.toFloat(), b1.toFloat(), b2.toFloat(), a1.toFloat(), a2.toFloat())
+    }
+
+    fun precise(sampleRate: Int): PreciseCoefficients? {
         if (sampleRate <= 0) return null
         if (type != FilterType.HIGHPASS && type != FilterType.BANDPASS && abs(gainDb) < 0.01) return null
         val clampedFrequency = frequencyHz.coerceIn(20.0, sampleRate * 0.45)
@@ -74,13 +78,7 @@ internal data class FilterSpec(
                 a2 = 1 - alpha
             }
         }
-        return Coefficients(
-            b0 = (b0 / a0).toFloat(),
-            b1 = (b1 / a0).toFloat(),
-            b2 = (b2 / a0).toFloat(),
-            a1 = (a1 / a0).toFloat(),
-            a2 = (a2 / a0).toFloat(),
-        )
+        return PreciseCoefficients(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
     }
 }
 

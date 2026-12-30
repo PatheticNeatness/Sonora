@@ -170,7 +170,7 @@ internal class LinkedLimiter(rate: Int, private val channels: Int) {
         }
     }
 
-    private companion object {
+    companion object {
         const val CEILING = 0.885f // just below -1 dBFS, including a small interpolation margin
         const val TAPS = 12
         val phases = Array(3) { phase ->

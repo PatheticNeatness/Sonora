@@ -202,6 +202,11 @@ class PlaybackCoordinator(
     internal val supportsEffects = MutableStateFlow(false)
     internal val audioOutput = MutableStateFlow<AudioOutput?>(null)
     internal val audioSettings get() = prefs.settings
+
+    internal fun selectAurora(selected: Boolean) {
+        prefs.setSound(audioSettings.value.soundEnhancement.selectAurora(selected))
+    }
+
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
     @Volatile

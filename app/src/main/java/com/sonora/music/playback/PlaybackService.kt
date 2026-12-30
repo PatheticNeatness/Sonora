@@ -46,6 +46,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
@@ -635,6 +637,25 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        // Poll only during playback with compensation selected. Never query Android on the audio thread.
+        if (audioManager != null) serviceScope.launch {
+            container.prefs.settings.map {
+                val aurora = it.soundEnhancement.aurora
+                aurora.enabled && aurora.tuning.lowVolumeCompensation
+            }.distinctUntilChanged().combine(
+                container.playback.state.map { it.isPlaying }.distinctUntilChanged(),
+            ) { selected, playing -> selected && playing }.distinctUntilChanged().collectLatest { enabled ->
+                while (enabled && isActive) {
+                    val volume = runCatching {
+                        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+                    }.getOrDefault(1f)
+                    activeDeck?.processor?.mediaVolume = volume
+                    standbyDeck?.processor?.mediaVolume = volume
+                    delay(1000L)
+                }
+            }
+        }
         val primary = createDeck(id = 1, handleAudioFocus = true)
         activeDeck = primary
 

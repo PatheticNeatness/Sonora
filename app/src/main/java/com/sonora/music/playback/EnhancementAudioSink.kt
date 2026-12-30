@@ -19,6 +19,11 @@ internal class EnhancementAudioSink(
 ) : ForwardingAudioSink(sink) {
     private var supported = false
     private var pending: ByteBuffer? = null
+    private var pendingTimeUs = 0L
+    private var tailTimeUs = 0L
+    private var draining = false
+    private var sampleRate = 1
+    private var bytesPerFrame = 1
 
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         val format = audioSinkConfig.format
@@ -27,11 +32,15 @@ internal class EnhancementAudioSink(
         onFormatConfigured(pcm.takeIf { supported })
         super.configure(audioSinkConfig)
         pending = null
+        draining = false
         if (supported) {
+            sampleRate = pcm.sampleRate
+            bytesPerFrame = pcm.bytesPerFrame
             processor.configure(pcm)
             processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
             tailAnalyzer?.configure(pcm)
         } else {
+            processor.reset()
             tailAnalyzer?.reset()
         }
         onSupportChanged(supported)
@@ -42,6 +51,8 @@ internal class EnhancementAudioSink(
         // Analyze each dry PCM buffer exactly once before downstream partial-write retries.
         if (pending == null) {
             tailAnalyzer?.analyze(buffer.duplicate())
+            // The first queued frame can belong to the previous decoder buffer.
+            pendingTimeUs = presentationTimeUs - processor.bufferedFrames * 1_000_000L / sampleRate
         }
         // The downstream sink can consume any prefix and request the same buffer
         // again. Keep its identity even if the user switches modes between writes.
@@ -51,14 +62,42 @@ internal class EnhancementAudioSink(
             processor.queueInput(buffer.duplicate())
             processor.output
         }
+        if (pending == null) {
+            tailTimeUs = pendingTimeUs + (output.remaining() / bytesPerFrame) * 1_000_000L / sampleRate
+        }
+        if (!output.hasRemaining()) {
+            buffer.position(buffer.limit())
+            return true
+        }
         pending = output
-        val consumed = super.handleBuffer(output, presentationTimeUs, encodedAccessUnitCount)
-        if (output !== buffer) buffer.position(buffer.limit() - output.remaining())
+        val consumed = super.handleBuffer(output, pendingTimeUs, encodedAccessUnitCount)
+        if (output !== buffer) {
+            // Draining on a switch to Classic can produce more bytes than this input owns.
+            buffer.position(if (consumed) buffer.limit() else maxOf(buffer.position(), buffer.limit() - output.remaining()))
+        }
         if (consumed) pending = null
         return consumed
     }
 
+    override fun playToEndOfStream() {
+        if (supported && !draining && processor.bufferedFrames > 0) {
+            draining = true
+            processor.queueEndOfStream()
+            pending = processor.output
+        }
+        if (draining) {
+            val tail = pending
+            if (tail != null && !super.handleBuffer(tail, tailTimeUs, 1)) return
+            pending = null
+            draining = false
+        }
+        super.playToEndOfStream()
+    }
+
+    override fun isEnded(): Boolean = !draining && processor.bufferedFrames == 0 && super.isEnded()
+
     override fun flush() {
+        draining = false
         pending = null
         if (supported) processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         tailAnalyzer?.reset()
@@ -66,6 +105,7 @@ internal class EnhancementAudioSink(
     }
 
     override fun reset() {
+        draining = false
         pending = null
         supported = false
         processor.reset()

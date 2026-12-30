@@ -162,6 +162,7 @@ data class AppPrefsBackup(
     val soundEnabled: Boolean = false,
     val soundDetailRestoration: Boolean = false,
     val soundAdaptive: AdaptiveSound? = null,
+    val aurora: AuroraSettings = AuroraSettings(),
     val soundPreset: String = SoundEnhancementPreset.CLARITY.name,
     val soundBassBoostPercent: Int = 0,
     val soundClarityPercent: Int = 0,
@@ -266,6 +267,7 @@ class AppPrefs(context: Context) {
             soundEnhancement = SoundEnhancementSettings(
                 enabled = prefs.getBoolean(KEY_SOUND_ENHANCED, false),
                 adaptive = readAdaptiveSound(),
+                aurora = AuroraSettings.decode(prefs.getString(KEY_AURORA, null)),
                 strengthPercent = prefs.getInt(KEY_STRENGTH, 100).coerceIn(0, 100),
                 rumbleCut = prefs.getBoolean(KEY_RUMBLE, true),
                 airLift = prefs.getBoolean(KEY_AIR, true),
@@ -523,6 +525,7 @@ class AppPrefs(context: Context) {
         prefs.edit()
             .putBoolean(KEY_SOUND_ENHANCED, settings.enabled)
             .putAdaptiveSound(settings.adaptive)
+            .putString(KEY_AURORA, settings.aurora.encode())
             .putString(KEY_SOUND_PRESET, settings.preset.name)
             .putInt(KEY_SOUND_BASS, settings.bassBoostPercent)
             .putInt(KEY_SOUND_CLARITY, settings.clarityPercent)
@@ -681,6 +684,7 @@ class AppPrefs(context: Context) {
             soundEnabled = sound.enabled,
             soundDetailRestoration = sound.adaptive.active,
             soundAdaptive = sound.adaptive,
+            aurora = sound.aurora,
             soundPreset = sound.preset.name,
             soundBassBoostPercent = sound.bassBoostPercent,
             soundClarityPercent = sound.clarityPercent,
@@ -763,6 +767,7 @@ class AppPrefs(context: Context) {
             .putInt(KEY_CROSSFADE_SECONDS, backup.crossfadeSeconds.coerceIn(0, MAX_CROSSFADE_SECONDS))
             .putBoolean(KEY_SOUND_ENHANCED, backup.soundEnabled)
             .putAdaptiveSound(backup.restoredAdaptiveSound())
+            .putString(KEY_AURORA, backup.aurora.normalized().encode())
             .putString(KEY_SOUND_PRESET, backup.soundPreset)
             .putInt(KEY_SOUND_BASS, backup.soundBassBoostPercent.coerceIn(-100, 100))
             .putInt(KEY_SOUND_CLARITY, backup.soundClarityPercent.coerceIn(-100, 100))
@@ -862,6 +867,7 @@ class AppPrefs(context: Context) {
         const val KEY_HISS = "sound_hiss_reduction"
         const val KEY_SOUND_ENHANCED = "sound_enhanced"
         const val KEY_SOUND_DETAIL_RESTORATION = "sound_detail_restoration"
+        const val KEY_AURORA = "aurora_v1"
         const val KEY_ADAPTIVE_MODE = "adaptive_mode"
         const val KEY_INTENSITY = "adaptive_intensity"
         const val KEY_PRESERVE_VOLUME = "adaptive_preserve_volume"

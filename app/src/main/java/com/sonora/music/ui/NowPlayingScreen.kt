@@ -514,7 +514,7 @@ fun NowPlayingScreen(
         val preferences by playback.audioSettings.collectAsStateWithLifecycle()
         val effects = preferences.soundEnhancement
         val context = LocalContext.current
-        val routeInfo = remember(showQualityDialog, output, strings.languageCode) {
+        val routeInfo = remember(showQualityDialog, output, effects.hasActiveProcessing, strings.languageCode) {
             detectActiveAudioOutputRoute(context, strings)
         }
         Dialog(
@@ -623,12 +623,16 @@ fun NowPlayingScreen(
                                     when {
                                         !active -> strings.effectBypass
                                         effects.compareDry -> strings.compareDry
+                                        effects.aurora.enabled -> "Aurora · ${effects.aurora.tuning.intensity}%"
                                         effects.adaptive.active && effects.eqActive ->
                                             "$mode + ${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
                                         effects.adaptive.active -> "$mode · ${effects.adaptive.intensity}%"
                                         else -> "${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
                                     },
                                 )
+                                if (supportsEffects && !sink.offload) {
+                                    SoundMethodTabs(effects.aurora.enabled, playback::selectAurora)
+                                }
                             } ?: QualityDetailRow("AudioTrack", strings.unknownOutput)
                         }
 

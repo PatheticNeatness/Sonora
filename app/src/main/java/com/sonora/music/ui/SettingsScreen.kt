@@ -936,7 +936,9 @@ fun SettingsScreen(
                         item {
                             val audioSummary = buildList {
                                 add(effectiveStreaming.shortLabel)
-                                if (settings.soundEnhancement.adaptive.active) {
+                                if (settings.soundEnhancement.aurora.enabled) {
+                                    add("Aurora")
+                                } else if (settings.soundEnhancement.adaptive.active) {
                                     add(strings.modeLabel(settings.soundEnhancement.adaptive.mode))
                                 }
                                 if (settings.soundEnhancement.eqActive) {
@@ -3569,90 +3571,8 @@ private fun SoundEnhancementBlock(
         if (settings.compareDry) onChange(settings.copy(compareDry = false))
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        AdaptiveSoundControls(settings.adaptive) {
-            onChange(settings.copy(adaptive = it, compareDry = false))
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-        SettingsSwitchRow(
-            title = strings.soundEqualizerTitle,
-            subtitle = strings.soundEnhancementSubtitle,
-            checked = settings.enabled,
-            onCheckedChange = { onChange(settings.copy(enabled = it, compareDry = false)) },
-        )
-        if (settings.enabled) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                SoundEnhancementPreset.entries.forEach { preset ->
-                    FilterChip(
-                        selected = settings.preset == preset,
-                        onClick = { onChange(settings.copy(preset = preset, compareDry = false)) },
-                        label = { Text(strings.soundPresetLabel(preset)) },
-                        leadingIcon = if (settings.preset == preset) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        } else {
-                            null
-                        },
-                    )
-                }
-            }
-            Text(
-                text = strings.soundPresetDescription(settings.preset),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = strings.soundEnhancementExtraHint(settings.preset),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            SoundBoostSlider(strings.effectStrength, settings.strengthPercent, {
-                onChange(settings.copy(strengthPercent = it))
-            })
-            if (settings.preset == SoundEnhancementPreset.OLD_RECORDINGS) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                ) {
-                    FilterChip(
-                        selected = settings.rumbleCut,
-                        onClick = { onChange(settings.copy(rumbleCut = !settings.rumbleCut)) },
-                        label = { Text(strings.rumbleCut) },
-                        leadingIcon = if (settings.rumbleCut) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        } else null,
-                    )
-                    FilterChip(
-                        selected = settings.airLift,
-                        onClick = { onChange(settings.copy(airLift = !settings.airLift)) },
-                        label = { Text(strings.airLift) },
-                        leadingIcon = if (settings.airLift) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        } else null,
-                    )
-                    FilterChip(
-                        selected = settings.hissReduction,
-                        onClick = { onChange(settings.copy(hissReduction = !settings.hissReduction)) },
-                        label = { Text(strings.hissReduction) },
-                        leadingIcon = if (settings.hissReduction) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        } else null,
-                    )
-                }
-            }
-            SoundBoostSlider(
-                label = strings.soundBassBoostLabel,
-                percent = settings.bassBoostPercent,
-                onPercentChange = { onChange(settings.copy(bassBoostPercent = it)) },
-                signed = true,
-            )
-            SoundBoostSlider(
-                label = strings.soundClarityBoostLabel,
-                percent = settings.clarityPercent,
-                onPercentChange = { onChange(settings.copy(clarityPercent = it)) },
-                signed = true,
-            )
+        SoundMethodTabs(settings.aurora.enabled) { useAurora ->
+            onChange(settings.selectAurora(useAurora))
         }
         if (settings.hasActiveProcessing) {
             val activeCompare = settings.compareDry
@@ -3746,6 +3666,105 @@ private fun SoundEnhancementBlock(
                 )
             }
         }
+        if (settings.aurora.enabled) {
+            AuroraControls(settings.aurora) {
+                onChange(settings.copy(aurora = it, compareDry = false))
+            }
+        } else {
+            ClassicControls(settings) { onChange(it.copy(compareDry = false)) }
+        }
+    }
+}
+
+@Composable
+private fun ClassicControls(settings: SoundEnhancementSettings, onChange: (SoundEnhancementSettings) -> Unit) {
+    val strings = LocalStrings.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        AdaptiveSoundControls(settings.adaptive) {
+            onChange(settings.copy(adaptive = it, compareDry = false))
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        SettingsSwitchRow(
+            title = strings.soundEqualizerTitle,
+            subtitle = strings.soundEnhancementSubtitle,
+            checked = settings.enabled,
+            onCheckedChange = { onChange(settings.copy(enabled = it, compareDry = false)) },
+        )
+        if (settings.enabled) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                SoundEnhancementPreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = settings.preset == preset,
+                        onClick = { onChange(settings.copy(preset = preset, compareDry = false)) },
+                        label = { Text(strings.soundPresetLabel(preset)) },
+                        leadingIcon = if (settings.preset == preset) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+            Text(
+                text = strings.soundPresetDescription(settings.preset),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = strings.soundEnhancementExtraHint(settings.preset),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SoundBoostSlider(strings.effectStrength, settings.strengthPercent, {
+                onChange(settings.copy(strengthPercent = it))
+            })
+            if (settings.preset == SoundEnhancementPreset.OLD_RECORDINGS) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    FilterChip(
+                        selected = settings.rumbleCut,
+                        onClick = { onChange(settings.copy(rumbleCut = !settings.rumbleCut)) },
+                        label = { Text(strings.rumbleCut) },
+                        leadingIcon = if (settings.rumbleCut) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                    )
+                    FilterChip(
+                        selected = settings.airLift,
+                        onClick = { onChange(settings.copy(airLift = !settings.airLift)) },
+                        label = { Text(strings.airLift) },
+                        leadingIcon = if (settings.airLift) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                    )
+                    FilterChip(
+                        selected = settings.hissReduction,
+                        onClick = { onChange(settings.copy(hissReduction = !settings.hissReduction)) },
+                        label = { Text(strings.hissReduction) },
+                        leadingIcon = if (settings.hissReduction) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                    )
+                }
+            }
+            SoundBoostSlider(
+                label = strings.soundBassBoostLabel,
+                percent = settings.bassBoostPercent,
+                onPercentChange = { onChange(settings.copy(bassBoostPercent = it)) },
+                signed = true,
+            )
+            SoundBoostSlider(
+                label = strings.soundClarityBoostLabel,
+                percent = settings.clarityPercent,
+                onPercentChange = { onChange(settings.copy(clarityPercent = it)) },
+                signed = true,
+            )
+        }
     }
 }
 
@@ -3783,7 +3802,7 @@ private fun SoundBoostSlider(
 }
 
 @Composable
-private fun SettingsSwitchRow(
+internal fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,

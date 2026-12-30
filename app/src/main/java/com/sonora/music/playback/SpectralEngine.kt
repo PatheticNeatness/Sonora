@@ -17,7 +17,7 @@ import kotlin.math.sqrt
  * 1. Additive phase-vocoder high-frequency harmonics (>= 7.4 kHz) synthesized ONLY from
  *    prominent tonal peaks (never from broadband hiss/sibilance or polyphonic intermodulation).
  * 2. Continuous per-band decision-directed Ephraim-Malah / Wiener noise-reduction targets
- *    across four treble bands (3.2–5.6, 5.6–9.2, 9.2–14.5, 14.5–20 kHz) using lower-quantile
+ *    across four or eight treble bands using lower-quantile
  *    inter-harmonic noise-floor estimation so hiss is suppressed even while music plays.
  * 3. Smooth 4-band spectral balance envelopes (`bands[0..3]`), `missingAir`, `attack`, and
  *    `noiseActivity` for adaptive tonal shaping.
@@ -25,6 +25,7 @@ import kotlin.math.sqrt
 internal class SpectralEngine(
     private val rate: Int,
     private val synthesizeHarmonics: Boolean,
+    private val aurora: Boolean = false,
 ) {
     private val size = when {
         rate > 96000 -> 2048
@@ -79,13 +80,17 @@ internal class SpectralEngine(
     private val peakBins = IntArray(MAX_PEAKS)
     private val peakPowers = FloatArray(MAX_PEAKS)
 
-    // 4-band treble noise floor & decision-directed Ephraim-Malah state
-    private val nrBandLowBin = IntArray(4)
-    private val nrBandHighBin = IntArray(4)
-    private val nrNoiseFloor = FloatArray(4)
-    private val nrPrevGain = FloatArray(4) { 1f }
-    private val nrPrevGamma = FloatArray(4) { 1f }
-    val nrAttenuation = FloatArray(4)
+    // Classic retains its four bands. Aurora uses narrower regions with decay protection.
+    private val edges = if (aurora) auroraNoiseEdges else floatArrayOf(3200f, 5600f, 9200f, 14500f, 20000f)
+    private val bandCount = edges.size - 1
+    private val nrBandLowBin = IntArray(bandCount)
+    private val nrBandHighBin = IntArray(bandCount)
+    private val nrNoiseFloor = FloatArray(bandCount)
+    private val nrPrevGain = FloatArray(bandCount) { 1f }
+    private val nrPrevGamma = FloatArray(bandCount) { 1f }
+    private val decayPeak = FloatArray(bandCount)
+    private val decay = kotlin.math.exp(-hop / (rate * 0.22f))
+    val nrAttenuation = FloatArray(bandCount)
 
     // Outputs consumed by AdaptiveEnhancer
     val bands = FloatArray(4)
@@ -114,10 +119,10 @@ internal class SpectralEngine(
     private val kOutMax = minOf(half - 4, (minOf(19000f, rate * 0.44f) / binHz).toInt())
 
     init {
-        val edges = floatArrayOf(3200f, 5600f, 9200f, 14500f, minOf(20000f, rate * 0.46f))
-        for (b in 0 until 4) {
+        for (b in nrAttenuation.indices) {
             val lo = maxOf(2, (edges[b] / binHz).toInt())
-            val hi = minOf(half - 2, (edges[b + 1] / binHz).toInt())
+            val upper = if (aurora || b == bandCount - 1) minOf(edges[b + 1], rate * 0.46f) else edges[b + 1]
+            val hi = minOf(half - 2, (upper / binHz).toInt())
             nrBandLowBin[b] = lo
             nrBandHighBin[b] = maxOf(lo, hi)
         }
@@ -166,7 +171,8 @@ internal class SpectralEngine(
             missingAir *= 0.7f
             attack = false
             noiseActivity *= 0.7f
-            for (b in 0 until 4) {
+            for (b in nrAttenuation.indices) {
+                decayPeak[b] *= decay
                 nrNoiseFloor[b] *= 0.8f
                 nrAttenuation[b] = 0f
                 nrPrevGain[b] = 1f
@@ -244,7 +250,7 @@ internal class SpectralEngine(
         val rollOff = (1f - air / (0.55f * carrier + 1e-6f)).coerceIn(0f, 1f)
         missingAir += (gate * rollOff - missingAir) * if (attack || rollOff < missingAir) 0.30f else 0.06f
 
-        // 4. Continuous 4-band Ephraim-Malah / Wiener noise floor & attenuation estimation
+        // 4. Continuous multiband Ephraim-Malah / Wiener noise floor & attenuation estimation
         updateNoiseReduction(noiseStrength)
 
         // 5. Phase-vocoder tonal harmonic bandwidth extension (Sony DSEE / SBR style)
@@ -266,7 +272,7 @@ internal class SpectralEngine(
     private fun updateNoiseReduction(noiseStrength: Float) {
         var totalNoiseActivity = 0f
         var activeBands = 0
-        for (b in 0 until 4) {
+        for (b in nrAttenuation.indices) {
             val lo = nrBandLowBin[b]
             val hi = nrBandHighBin[b]
             val count = hi - lo + 1
@@ -303,7 +309,13 @@ internal class SpectralEngine(
             // Only treat low-to-moderate level broadband floors (< -35 dBFS per band) as hiss,
             // never loud cymbals or dense broadband music.
             val levelGate = (1f - (bandNoiseRms - 0.0055f) / 0.011f).coerceIn(0f, 1f)
-            val targetFloor = estimatedNoiseMs * levelGate
+            // Do not learn a fading musical tail as stationary noise. Limit suppression
+            // until the band has settled, then release slowly back towards the floor.
+            val stationary = if (aurora) {
+                decayPeak[b] = maxOf(bandTotalMs, decayPeak[b] * decay)
+                (bandTotalMs / (decayPeak[b] * 0.45f + 1e-14f)).coerceIn(0f, 1f)
+            } else 1f
+            val targetFloor = estimatedNoiseMs * levelGate * stationary
 
             if (nrNoiseFloor[b] == 0f && framesSeen <= 2) {
                 nrNoiseFloor[b] = targetFloor
@@ -338,7 +350,7 @@ internal class SpectralEngine(
 
             if (noiseStrength > 0.001f) {
                 val maxAtten = (0.62f * sqrt(noiseStrength) + 0.24f * noiseStrength).coerceAtMost(0.86f)
-                val atten = (bandNoisePresence * maxAtten).coerceIn(0f, maxAtten)
+                val atten = (bandNoisePresence * maxAtten * stationary).coerceIn(0f, maxAtten)
                 nrAttenuation[b] = if (attack) atten * 0.25f else atten
                 nrPrevGain[b] = 1f - nrAttenuation[b]
             } else {
@@ -439,6 +451,7 @@ internal class SpectralEngine(
             val phaseR = atan2(specRi[k], specRr[k])
             val deltaLR = wrapPi(phaseR - phaseL)
 
+            if (aurora && !steady) continue
             val commonWeight = detailScale * missingAir * ampGate * ton * noiseSuppress
 
             // 2nd harmonic (natural octave sheen: 3.7–7.4 kHz -> 7.4–14.8 kHz)
@@ -447,7 +460,7 @@ internal class SpectralEngine(
             if (h2Center in kOutMin..kOutMax) {
                 val h2Hz = h2Bin * binHz
                 val tilt2 = (7400f / h2Hz).pow(1.35f).coerceIn(0.18f, 1.0f)
-                val g2 = 0.145f * commonWeight * tilt2
+                val g2 = 0.145f * commonWeight * tilt2 * vacancy(h2Center, p)
                 val basePhase = advanceSynthPhase(h2Center, h2Bin, curPhase * 2f)
                 synthTouched[h2Center] = true
                 stampHannSinusoid(h2Bin, h2Center, ampL * g2, basePhase, synLr, synLi)
@@ -461,7 +474,7 @@ internal class SpectralEngine(
             if (h3Center in maxOf(kOutMin, (10500f / binHz).toInt())..kOutMax) {
                 val h3Hz = h3Bin * binHz
                 val tilt3 = (7400f / h3Hz).pow(1.65f).coerceIn(0.08f, 0.65f)
-                val g3 = 0.042f * commonWeight * tilt3
+                val g3 = 0.042f * commonWeight * tilt3 * vacancy(h3Center, p)
                 val basePhase = advanceSynthPhase(h3Center, h3Bin, curPhase * 3f)
                 synthTouched[h3Center] = true
                 stampHannSinusoid(h3Bin, h3Center, ampL * g3, basePhase, synLr, synLi)
@@ -505,6 +518,13 @@ internal class SpectralEngine(
             olaL[idx] += fftRe[i] * w
             olaR[idx] += fftIm[i] * w
         }
+    }
+
+    // Avoid doubling an existing partial or adding energy into a busy treble region.
+    private fun vacancy(center: Int, carrierPower: Float): Float {
+        if (!aurora) return 1f
+        val existing = binPower[center - 1] + binPower[center] + binPower[center + 1]
+        return (1f - 6f * sqrt(existing / (carrierPower + 1e-12f))).coerceIn(0f, 1f)
     }
 
     private fun advanceSynthPhase(centerBin: Int, exactBin: Float, initPhase: Float): Float {

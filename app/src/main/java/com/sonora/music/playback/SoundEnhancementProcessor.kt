@@ -18,7 +18,11 @@ internal class SoundEnhancementProcessor(
     initialSettings: SoundEnhancementSettings = SoundEnhancementSettings(),
 ) : BaseAudioProcessor() {
     @Volatile
-    private var requestedSettings = initialSettings
+    private var requestedSettings = initialSettings.forPlayback()
+    @Volatile
+    var mediaVolume = 1f
+    private var lookAhead: AuroraLimiter? = null
+    val bufferedFrames: Int get() = lookAhead?.pending ?: 0
     private var passedDry = false
     private var current: Profile? = null
     private var fading: Profile? = null
@@ -26,7 +30,7 @@ internal class SoundEnhancementProcessor(
     private var source = FloatArray(0)
 
     fun updateSettings(settings: SoundEnhancementSettings) {
-        requestedSettings = settings
+        requestedSettings = settings.forPlayback()
     }
 
     fun bypassIfDisabled(): Boolean {
@@ -39,6 +43,7 @@ internal class SoundEnhancementProcessor(
 
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
         passedDry = false
+        lookAhead = null
         current = null
         fading = null
         remaining = 0
@@ -52,8 +57,9 @@ internal class SoundEnhancementProcessor(
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
         val input = inputBuffer.slice().order(ByteOrder.LITTLE_ENDIAN)
-        val output = replaceOutputBuffer(input.remaining()).order(ByteOrder.LITTLE_ENDIAN)
         val format = inputAudioFormat
+        val output = replaceOutputBuffer(input.remaining() + bufferedFrames * format.bytesPerFrame)
+            .order(ByteOrder.LITTLE_ENDIAN)
         val target = requestedSettings
         val channels = format.channelCount
         val rate = format.sampleRate
@@ -75,23 +81,48 @@ internal class SoundEnhancementProcessor(
         for (i in 0 until count) source[i] = input.readSample(format.encoding)
         val previous = fading
         val transition = minOf(frames, remaining)
-        previous?.render(source, transition)
+        if (active.settings.aurora.enabled && lookAhead == null) lookAhead = AuroraLimiter(rate, channels)
+        val volume = mediaVolume
+        previous?.render(source, transition, volume)
         val processedFrames = if (active.settings.hasActiveProcessing) frames else transition
-        active.render(source, processedFrames)
+        active.render(source, processedFrames, volume)
         for (i in 0 until processedFrames) {
             val weight = remaining.toFloat() / duration
             for (ch in 0 until channels) {
                 val j = i * channels + ch
                 val y = active.result[j]
                 val mixed = if (previous != null && remaining > 0) y + weight * (previous.result[j] - y) else y
-                output.writeSample(mixed, format.encoding)
+                active.result[j] = mixed
             }
-            if (remaining > 0 && --remaining == 0) fading = null
+            val limiter = lookAhead
+            if (limiter == null) {
+                for (ch in 0 until channels) output.writeSample(active.result[i * channels + ch], format.encoding)
+            } else if (limiter.push(active.result, i * channels)) {
+                for (sample in limiter.output) output.writeSample(sample, format.encoding)
+            }
+            if (remaining > 0 && --remaining == 0) {
+                fading = null
+                if (!active.settings.aurora.enabled) drainLookAhead(output)
+            }
         }
         // Copy the dry tail byte for byte, including 32-bit LSBs and incomplete frames.
         input.position(processedFrames * format.bytesPerFrame)
         output.put(input).flip()
         inputBuffer.position(inputBuffer.limit())
+    }
+
+    private fun drainLookAhead(output: ByteBuffer) {
+        lookAhead?.drain { frame ->
+            for (sample in frame) output.writeSample(sample, inputAudioFormat.encoding)
+        }
+        lookAhead = null
+    }
+
+    override fun onQueueEndOfStream() {
+        if (bufferedFrames == 0) return
+        val out = replaceOutputBuffer(bufferedFrames * inputAudioFormat.bytesPerFrame).order(ByteOrder.LITTLE_ENDIAN)
+        drainLookAhead(out)
+        out.flip()
     }
 
     private fun ByteBuffer.readSample(encoding: Int): Float = when (encoding) {
@@ -120,12 +151,15 @@ internal class SoundEnhancementProcessor(
         private val channels: Int,
         previousGain: Float,
     ) {
+        private val aurora = if (settings.aurora.enabled && !settings.compareDry) {
+            AuroraEngine(settings.aurora.tuning, rate, channels)
+        } else null
         private val sound = settings.adaptive.normalized()
         private val adaptive = if (sound.active) AdaptiveEnhancer(sound, rate, channels) else null
         private val loudness = if (sound.active) LoudnessControl(rate, channels) else null
         private val target = if (sound.preserveVolume) 1f else 1f + 0.1885f * sound.intensity / 100f
         private val eq = if (settings.eqActive) Equalizer(settings, rate, channels) else null
-        private val limiter = LinkedLimiter(rate, channels)
+        private val limiter = if (settings.aurora.enabled) null else LinkedLimiter(rate, channels)
         private val frame = FloatArray(channels)
         private val original = FloatArray(channels)
         private var dryEnergy = 0f
@@ -136,7 +170,7 @@ internal class SoundEnhancementProcessor(
         var result = FloatArray(0)
             private set
 
-        fun render(source: FloatArray, frames: Int) {
+        fun render(source: FloatArray, frames: Int, volume: Float) {
             val count = frames * channels
             if (result.size < count) result = FloatArray(count)
             if (!settings.hasActiveProcessing) {
@@ -147,7 +181,7 @@ internal class SoundEnhancementProcessor(
             // Re-learning it while the filters warm up would modulate the original.
             if (settings.compareDry) {
                 for (i in 0 until count) result[i] = source[i] * comparisonGain
-                limiter.apply(result, frames)
+                limiter?.apply(result, frames)
                 return
             }
             for (i in 0 until frames) {
@@ -156,13 +190,14 @@ internal class SoundEnhancementProcessor(
                     original[ch] = source[offset + ch]
                     frame[ch] = original[ch]
                 }
+                aurora?.process(frame, original, volume)
                 adaptive?.process(frame)
                 eq?.process(frame)
                 val gain = loudness?.update(original, frame, target) ?: 1f
                 for (ch in frame.indices) result[offset + ch] = frame[ch] * gain
             }
-            limiter.apply(result, frames)
-            // Measure actual post-limiter output for A/B, including EQ-only playback.
+            limiter?.apply(result, frames)
+            // Estimate the level for original comparison. Aurora limits both paths after mixing.
             for (i in 0 until frames) {
                 var dry = 0f
                 var wet = 0f
