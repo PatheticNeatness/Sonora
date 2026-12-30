@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -23,6 +24,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -114,6 +116,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1187,10 +1190,40 @@ private fun ReleaseScreen(
                             jumpingToTop = true
                             topBarVisible.value = true
                             try {
-                                if (listState.firstVisibleItemIndex > 10) {
-                                    listState.scrollToItem(8)
+                                val headerIdx = (if (syncError != null) 1 else 0) + (if (!isAlbum) 1 else 0)
+                                val glidePx = with(density) { 140.dp.toPx() }
+                                val alreadyNearTop = listState.firstVisibleItemIndex < headerIdx ||
+                                    (listState.firstVisibleItemIndex == headerIdx &&
+                                        listState.firstVisibleItemScrollOffset <= glidePx.toInt())
+                                if (!alreadyNearTop) {
+                                    // Place ReleaseHeader in the viewport first so Compose measures its real
+                                    // height before animating (avoids animateScrollToItem's height-misestimation stall).
+                                    listState.scrollToItem(index = headerIdx, scrollOffset = glidePx.toInt())
+                                    withFrameNanos { }
                                 }
-                                listState.animateScrollToItem(0)
+                                val remainingPx = when {
+                                    listState.firstVisibleItemIndex == 0 ->
+                                        listState.firstVisibleItemScrollOffset.toFloat()
+                                    listState.firstVisibleItemIndex == headerIdx -> {
+                                        val abovePx = (if (showPlaylistSearch) with(density) { 52.dp.toPx() } else 0f) +
+                                            (if (syncError != null) with(density) { 56.dp.toPx() } else 0f)
+                                        listState.firstVisibleItemScrollOffset.toFloat() + abovePx
+                                    }
+                                    else -> glidePx
+                                }
+                                if (remainingPx > 1f) {
+                                    val durationMs = ((remainingPx / glidePx) * 210f).toInt().coerceIn(130, 230)
+                                    listState.animateScrollBy(
+                                        value = -remainingPx,
+                                        animationSpec = tween(
+                                            durationMillis = durationMs,
+                                            easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f),
+                                        ),
+                                    )
+                                }
+                                if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+                                    listState.scrollToItem(0)
+                                }
                             } finally {
                                 jumpingToTop = false
                             }
