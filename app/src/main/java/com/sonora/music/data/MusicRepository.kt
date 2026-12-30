@@ -133,6 +133,8 @@ class MusicRepository(
     private val playlistArtworkMemo = mutableMapOf<String, String>()
     private val playlistTrackCountMemo = mutableMapOf<String, PlaylistTrackCountMemoEntry>()
     private val trackArtistsCache = mutableMapOf<String, List<Artist>>()
+    private val albumArtistsCache = mutableMapOf<String, List<Artist>>()
+    private val catalogAlbumCache = mutableMapOf<String, Album>()
     private val cacheLock = Any()
     private val playlistRemovalLock = Mutex()
     private val favoritesRefreshLock = Mutex()
@@ -419,6 +421,8 @@ class MusicRepository(
             playlistArtworkMemo.clear()
             playlistTrackCountMemo.clear()
             trackArtistsCache.clear()
+            albumArtistsCache.clear()
+            catalogAlbumCache.clear()
             favoritesSessionHash = null
             checkedFavoriteKeys.clear()
             ensureFavoritesLoadedLocked(sessionHash())
@@ -1077,6 +1081,8 @@ class MusicRepository(
             playlistArtworkMemo.clear()
             playlistTrackCountMemo.clear()
             trackArtistsCache.clear()
+            albumArtistsCache.clear()
+            catalogAlbumCache.clear()
             favoritesSessionHash = null
             checkedFavoriteKeys.clear()
             ensureFavoritesLoadedLocked(sessionHash())
@@ -1222,8 +1228,17 @@ class MusicRepository(
             trackCount = maxOf(album.trackCount, mappedTracks.size),
             releaseDate = album.releaseDate,
             genre = album.genre,
+            description = album.editorialNotes,
             tracks = mappedTracks,
             isLibrary = library,
+            catalogId = album.catalogId,
+            artistId = album.artistId ?: mappedTracks.firstNotNullOfOrNull { it.artistId },
+            appleMusicUrl = album.appleMusicUrl,
+            recordLabel = album.recordLabel,
+            copyright = album.copyright,
+            audioTraits = album.audioTraits,
+            isExplicit = album.isExplicit,
+            isSingle = album.isSingle,
         )
         val now = System.currentTimeMillis()
         synchronized(cacheLock) { releaseCache[key] = CacheEntry(detail, now) }
@@ -1310,6 +1325,203 @@ class MusicRepository(
             synchronized(cacheLock) {
                 if (trackArtistsCache.size > 120) trackArtistsCache.clear()
                 trackArtistsCache[cacheKey] = resolved
+            }
+        }
+        resolved
+    }
+
+    /**
+     * Resolves the Apple Music catalog [Album] corresponding to [detail] (whether opened from
+     * the user's library or catalog), using catalog IDs, embedded song relationships, and a
+     * verified title+artist search fallback. Always returns an [Album] with `isLibrary = false`.
+     */
+    suspend fun resolveCatalogAlbum(detail: ReleaseDetail): Album? = withContext(Dispatchers.IO) {
+        val storefront = activeStorefront()
+        val cacheKey = "$storefront:${detail.isLibrary}:${detail.id}:${detail.catalogId.orEmpty()}"
+        synchronized(cacheLock) { catalogAlbumCache[cacheKey]?.let { return@withContext it } }
+
+        suspend fun fetchCatalogById(candidateId: String?): Album? {
+            val clean = candidateId?.trim()?.takeIf { it.isNotBlank() && !it.startsWith("l.") } ?: return null
+            return runCatching { api.catalogAlbumResource(storefront, clean) }
+                .getOrNull()
+                ?.toAlbum(storefront, forceLibrary = false)
+                ?.copy(isLibrary = false)
+        }
+
+        var resolved: Album? = if (!detail.isLibrary) {
+            fetchCatalogById(detail.id) ?: Album(
+                id = detail.id,
+                title = detail.title,
+                artist = detail.artist,
+                artworkUrl = detail.artworkUrl,
+                trackCount = detail.trackCount,
+                releaseDate = detail.releaseDate,
+                genre = detail.genre,
+                storefront = storefront,
+                isLibrary = false,
+                isSingle = detail.isSingle,
+                catalogId = detail.id,
+                artistId = detail.artistId,
+                appleMusicUrl = detail.appleMusicUrl,
+                recordLabel = detail.recordLabel,
+                copyright = detail.copyright,
+                editorialNotes = detail.description,
+                audioTraits = detail.audioTraits,
+                isExplicit = detail.isExplicit,
+            )
+        } else {
+            fetchCatalogById(detail.catalogId)
+                ?: detail.tracks.firstNotNullOfOrNull { it.albumId?.takeIf { aid -> !aid.startsWith("l.") } }
+                    ?.let { fetchCatalogById(it) }
+                ?: run {
+                    val songId = detail.tracks.firstNotNullOfOrNull { it.playableCatalogId }
+                    val linked = songId?.let { id ->
+                        runCatching { api.catalogSongAlbums(storefront, id) }.getOrNull()?.firstOrNull()
+                    }
+                    linked?.id?.let { fetchCatalogById(it) } ?: linked?.toAlbum(storefront, forceLibrary = false)?.copy(isLibrary = false)
+                }
+                ?: run {
+                    // Fallback for older cached library albums saved before catalogId was stored.
+                    val freshLib = runCatching { api.libraryAlbum(detail.id).first }.getOrNull()
+                    val freshCatalogId = freshLib?.toAlbum(storefront, forceLibrary = true)?.catalogId
+                    fetchCatalogById(freshCatalogId)
+                }
+                ?: run {
+                    val cleanTitle = detail.title.takeIfMeaningful()
+                    val cleanArtist = detail.artist.takeIfMeaningful()
+                    if (cleanTitle == null) {
+                        null
+                    } else {
+                        val term = listOfNotNull(cleanTitle, cleanArtist).joinToString(" ")
+                        val candidates = runCatching { api.search(storefront, term, limit = 10) }
+                            .getOrNull()
+                            ?.albums
+                            ?.data
+                            .orEmpty()
+                            .mapNotNull { it.toAlbum(storefront, forceLibrary = false)?.copy(isLibrary = false) }
+                        val picked = candidates.firstOrNull { cand ->
+                            cand.title.equals(cleanTitle, ignoreCase = true) &&
+                                (cleanArtist == null || cand.artist.equals(cleanArtist, ignoreCase = true))
+                        } ?: candidates.firstOrNull { cand ->
+                            (cand.title.equals(cleanTitle, ignoreCase = true) ||
+                                cand.title.contains(cleanTitle, ignoreCase = true) ||
+                                cleanTitle.contains(cand.title, ignoreCase = true)) &&
+                                (cleanArtist == null ||
+                                    cand.artist.contains(cleanArtist, ignoreCase = true) ||
+                                    cleanArtist.contains(cand.artist, ignoreCase = true))
+                        }
+                        picked?.id?.let { fetchCatalogById(it) } ?: picked
+                    }
+                }
+        }
+
+        if (resolved != null) {
+            resolved = resolved.copy(isLibrary = false)
+            synchronized(cacheLock) {
+                if (catalogAlbumCache.size > 120) catalogAlbumCache.clear()
+                catalogAlbumCache[cacheKey] = resolved
+            }
+        }
+        resolved
+    }
+
+    /** Returns an external `music.apple.com` URL for [detail] if a catalog ID or URL is known. */
+    fun albumAppleMusicUrl(detail: ReleaseDetail, catalogAlbum: Album? = null): String? {
+        val explicit = catalogAlbum?.appleMusicUrl?.takeIf { it.isNotBlank() }
+            ?: detail.appleMusicUrl?.takeIf { it.isNotBlank() }
+        if (explicit != null) return explicit
+        val catalogId = catalogAlbum?.catalogId?.takeIf { it.isNotBlank() && !it.startsWith("l.") }
+            ?: catalogAlbum?.id?.takeIf { !catalogAlbum.isLibrary && it.isNotBlank() && !it.startsWith("l.") }
+            ?: detail.catalogId?.takeIf { it.isNotBlank() && !it.startsWith("l.") }
+            ?: detail.id.takeIf { !detail.isLibrary && it.isNotBlank() && !it.startsWith("l.") }
+            ?: return null
+        return "https://music.apple.com/${activeStorefront()}/album/$catalogId"
+    }
+
+    /**
+     * Resolves one or more Apple Music catalog [Artist] entries for [detail].
+     * Prefers Apple's `/albums/{id}/artists` relationship, then falls back to embedded artist ID,
+     * track artists, and catalog artist search.
+     */
+    suspend fun resolveArtistsForAlbum(detail: ReleaseDetail): List<Artist> = withContext(Dispatchers.IO) {
+        val storefront = activeStorefront()
+        val cacheKey = "$storefront:${detail.isLibrary}:${detail.id}:${detail.artist}"
+        synchronized(cacheLock) { albumArtistsCache[cacheKey]?.let { return@withContext it } }
+
+        val directAlbumCatalogId = detail.catalogId?.takeIf { it.isNotBlank() && !it.startsWith("l.") }
+            ?: detail.id.takeIf { !detail.isLibrary && it.isNotBlank() && !it.startsWith("l.") }
+            ?: detail.tracks.firstNotNullOfOrNull { it.albumId?.takeIf { aid -> !aid.startsWith("l.") } }
+
+        val resolved: List<Artist> = buildList {
+            if (directAlbumCatalogId != null) {
+                val linked = runCatching { api.catalogAlbumArtists(storefront, directAlbumCatalogId) }
+                    .getOrNull()
+                    .orEmpty()
+                    .mapNotNull { it.toArtist(storefront) }
+                addAll(linked)
+            }
+            if (isEmpty() && detail.isLibrary && directAlbumCatalogId == null) {
+                val catalogAlbum = runCatching { resolveCatalogAlbum(detail) }.getOrNull()
+                val catalogId = catalogAlbum?.id?.takeIf { !it.startsWith("l.") }
+                if (catalogId != null) {
+                    val linked = runCatching { api.catalogAlbumArtists(storefront, catalogId) }
+                        .getOrNull()
+                        .orEmpty()
+                        .mapNotNull { it.toArtist(storefront) }
+                    addAll(linked)
+                }
+                if (isEmpty() && catalogAlbum?.artistId != null && !catalogAlbum.artistId.startsWith("r.")) {
+                    add(
+                        Artist(
+                            id = catalogAlbum.artistId,
+                            name = detail.artist.trim().ifBlank { catalogAlbum.artist }.ifBlank { "Artist" },
+                            storefront = storefront,
+                        ),
+                    )
+                }
+            }
+            if (isEmpty()) {
+                val directArtistId = detail.artistId?.takeIf { it.isNotBlank() && !it.startsWith("r.") }
+                if (directArtistId != null) {
+                    add(Artist(id = directArtistId, name = detail.artist.trim().ifBlank { "Artist" }, storefront = storefront))
+                }
+            }
+            if (isEmpty() && detail.tracks.isNotEmpty()) {
+                val trackArtists = runCatching { resolveArtistsForTrack(detail.tracks.first()) }.getOrNull().orEmpty()
+                val cleanAlbumArtist = detail.artist.takeIfMeaningful()
+                if (cleanAlbumArtist != null) {
+                    val matching = trackArtists.filter {
+                        it.name.equals(cleanAlbumArtist, ignoreCase = true) ||
+                            cleanAlbumArtist.contains(it.name, ignoreCase = true) ||
+                            it.name.contains(cleanAlbumArtist, ignoreCase = true)
+                    }
+                    addAll(if (matching.isNotEmpty()) matching else trackArtists)
+                } else {
+                    addAll(trackArtists)
+                }
+            }
+            if (isEmpty()) {
+                val candidates = extractArtistSearchCandidates(detail.artist)
+                for (candidate in candidates.take(3)) {
+                    val searchRes = runCatching { api.search(storefront, candidate, limit = 8) }.getOrNull()
+                        ?: continue
+                    val matches = searchRes.artists.data.mapNotNull { it.toArtist(storefront) }
+                    if (matches.isEmpty()) continue
+                    val exact = matches.firstOrNull { it.name.equals(candidate, ignoreCase = true) }
+                    val picked = exact ?: matches.firstOrNull {
+                        it.name.contains(candidate, ignoreCase = true) ||
+                            candidate.contains(it.name, ignoreCase = true)
+                    } ?: matches.first()
+                    add(picked)
+                    if (exact != null || size >= 2) break
+                }
+            }
+        }.distinctBy { it.id }
+
+        if (resolved.isNotEmpty()) {
+            synchronized(cacheLock) {
+                if (albumArtistsCache.size > 120) albumArtistsCache.clear()
+                albumArtistsCache[cacheKey] = resolved
             }
         }
         resolved
@@ -1520,17 +1732,41 @@ fun AppleResource.toTrack(storefront: String, addedOrder: Int = -1, libraryScope
 
 fun AppleResource.toAlbum(storefront: String, forceLibrary: Boolean = false, addedOrder: Int = -1): Album? {
     val attr = attributes
-    val catalogAttr = relationships.catalog.data.firstOrNull()?.attributes
+    val catalogRes = relationships.catalog.data.firstOrNull()
+    val catalogAttr = catalogRes?.attributes
     val resolvedTitle = attr.name.takeIfMeaningful()
         ?: catalogAttr?.name.takeIfMeaningful()
         ?: attr.name.trim().ifBlank { catalogAttr?.name?.trim().orEmpty() }
     if (id.isBlank() || resolvedTitle.isBlank()) return null
+    val isLibrary = forceLibrary || type.startsWith("library-")
     val resolvedArtist = attr.artistName.takeIfMeaningful()
         ?: attr.albumArtistName.takeIfMeaningful()
         ?: catalogAttr?.artistName.takeIfMeaningful()
         ?: attr.artistName.trim().ifBlank { "Unknown Artist" }
     val resolvedArtwork = attr.artwork.url.takeIf { it.isNotBlank() }
         ?: catalogAttr?.artwork?.url?.takeIf { it.isNotBlank() }
+    val resolvedCatalogId = attr.playParams.catalogId.takeIf { it.isNotBlank() && !it.startsWith("l.") }
+        ?: catalogRes?.id?.takeIf { it.isNotBlank() && !it.startsWith("l.") }
+        ?: id.takeIf { !isLibrary && !it.startsWith("l.") }
+    val resolvedArtistId = relationships.artists.data.firstOrNull()?.id?.takeIf { it.isNotBlank() && !it.startsWith("r.") }
+        ?: catalogRes?.relationships?.artists?.data?.firstOrNull()?.id?.takeIf { it.isNotBlank() && !it.startsWith("r.") }
+    val resolvedUrl = attr.url.takeIf { it.isNotBlank() }
+        ?: catalogAttr?.url?.takeIf { it.isNotBlank() }
+    val resolvedNotes = cleanAppleBio(
+        attr.editorialNotes.standard.ifBlank { attr.editorialNotes.short }
+            .ifBlank { catalogAttr?.editorialNotes?.standard.orEmpty() }
+            .ifBlank { catalogAttr?.editorialNotes?.short.orEmpty() },
+    )
+    val resolvedTraits = buildList {
+        addAll(attr.audioTraits)
+        addAll(attr.audioVariants)
+        if (catalogAttr != null) {
+            addAll(catalogAttr.audioTraits)
+            addAll(catalogAttr.audioVariants)
+        }
+    }.map { it.trim().lowercase(java.util.Locale.ROOT) }
+        .filter { it.isNotBlank() }
+        .distinct()
     return Album(
         id = id,
         title = resolvedTitle,
@@ -1540,10 +1776,19 @@ fun AppleResource.toAlbum(storefront: String, forceLibrary: Boolean = false, add
         releaseDate = attr.releaseDate.ifBlank { catalogAttr?.releaseDate.orEmpty() },
         genre = attr.genreNames.firstOrNull() ?: catalogAttr?.genreNames?.firstOrNull().orEmpty(),
         storefront = storefront,
-        isLibrary = forceLibrary || type.startsWith("library-"),
+        isLibrary = isLibrary,
         isSingle = attr.isSingle ?: (catalogAttr?.isSingle == true),
         dateAdded = attr.dateAdded.ifBlank { attr.lastModifiedDate },
         addedOrder = addedOrder,
+        catalogId = resolvedCatalogId,
+        artistId = resolvedArtistId,
+        appleMusicUrl = resolvedUrl,
+        recordLabel = attr.recordLabel.ifBlank { catalogAttr?.recordLabel.orEmpty() }.trim(),
+        copyright = attr.copyright.ifBlank { catalogAttr?.copyright.orEmpty() }.trim(),
+        editorialNotes = resolvedNotes,
+        audioTraits = resolvedTraits,
+        isExplicit = attr.contentRating.equals("explicit", ignoreCase = true) ||
+            catalogAttr?.contentRating.equals("explicit", ignoreCase = true),
     )
 }
 

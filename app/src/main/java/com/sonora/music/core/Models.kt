@@ -68,6 +68,14 @@ data class Album(
     val isSingle: Boolean = false,
     val dateAdded: String = "",
     val addedOrder: Int = -1,
+    val catalogId: String? = null,
+    val artistId: String? = null,
+    val appleMusicUrl: String? = null,
+    val recordLabel: String = "",
+    val copyright: String = "",
+    val editorialNotes: String = "",
+    val audioTraits: List<String> = emptyList(),
+    val isExplicit: Boolean = false,
 )
 
 @Serializable
@@ -276,6 +284,81 @@ fun List<Album>.sortedByOption(option: AlbumSortOption): List<Album> = when (opt
     AlbumSortOption.RELEASE_DATE_ASC -> sortedBy { it.releaseDate.ifBlank { "9999" } }
 }
 
+fun filterLibraryAlbums(albums: List<Album>, query: String): List<Album> {
+    if (query.isBlank()) return albums
+    val terms = query.trim().lowercase(java.util.Locale.ROOT)
+        .split(Regex("\\s+"))
+        .filter { it.isNotBlank() }
+    if (terms.isEmpty()) return albums
+    return albums.filter { album ->
+        val haystack = listOf(album.title, album.artist, album.genre, album.releaseDate)
+            .joinToString(" ")
+            .lowercase(java.util.Locale.ROOT)
+        terms.all { haystack.contains(it) }
+    }
+}
+
+enum class AlbumQualityTier { HI_RES_LOSSLESS, LOSSLESS, DOLBY_ATMOS, SPATIAL, LOSSY }
+
+data class AlbumQualityBadge(
+    val label: String,
+    val tier: AlbumQualityTier,
+)
+
+fun formatAudioQualityTrait(raw: String): String = when (raw.trim().lowercase(java.util.Locale.ROOT)) {
+    "hi-res-lossless" -> "Hi-Res Lossless"
+    "lossless" -> "Lossless"
+    "dolby-atmos", "atmos" -> "Dolby Atmos"
+    "dolby-audio" -> "Dolby Audio"
+    "spatial" -> "Spatial Audio"
+    "lossy-stereo" -> "AAC Stereo"
+    else -> raw.trim().replace('-', ' ').replaceFirstChar { it.uppercase() }
+}
+
+/**
+ * Picks concise, user-facing audio quality badges for an album row:
+ * prefers Apple Music catalog [audioTraits] (e.g. Hi-Res Lossless, Lossless, Dolby Atmos),
+ * and falls back to locally downloaded track qualities when catalog traits are absent.
+ */
+fun resolveAlbumQualityBadges(
+    audioTraits: List<String>,
+    offlineQualities: List<AudioQualityInfo> = emptyList(),
+): List<AlbumQualityBadge> {
+    val normalized = audioTraits
+        .map { it.trim().lowercase(java.util.Locale.ROOT) }
+        .filter { it.isNotBlank() }
+        .toSet()
+    val badges = mutableListOf<AlbumQualityBadge>()
+    when {
+        "hi-res-lossless" in normalized -> badges += AlbumQualityBadge("Hi-Res Lossless", AlbumQualityTier.HI_RES_LOSSLESS)
+        "lossless" in normalized -> badges += AlbumQualityBadge("Lossless", AlbumQualityTier.LOSSLESS)
+    }
+    when {
+        "atmos" in normalized || "dolby-atmos" in normalized ->
+            badges += AlbumQualityBadge("Dolby Atmos", AlbumQualityTier.DOLBY_ATMOS)
+        "spatial" in normalized ->
+            badges += AlbumQualityBadge("Spatial Audio", AlbumQualityTier.SPATIAL)
+        "dolby-audio" in normalized ->
+            badges += AlbumQualityBadge("Dolby Audio", AlbumQualityTier.SPATIAL)
+    }
+    if (badges.isEmpty() && "lossy-stereo" in normalized) {
+        badges += AlbumQualityBadge("AAC", AlbumQualityTier.LOSSY)
+    }
+    if (badges.isNotEmpty()) return badges
+
+    val validOffline = offlineQualities.filter { it.hasAnyInfo }
+    if (validOffline.isEmpty()) return emptyList()
+    if (validOffline.any { it.isHiRes }) {
+        return listOf(AlbumQualityBadge("Hi-Res Lossless", AlbumQualityTier.HI_RES_LOSSLESS))
+    }
+    if (validOffline.any { it.isLossless }) {
+        return listOf(AlbumQualityBadge("Lossless", AlbumQualityTier.LOSSLESS))
+    }
+    val bestLossy = validOffline.maxByOrNull { it.effectiveBitrateKbps } ?: return emptyList()
+    val tag = bestLossy.shortTag().removeSuffix(" (transcoded)").trim().ifBlank { "AAC" }
+    return listOf(AlbumQualityBadge(tag, AlbumQualityTier.LOSSY))
+}
+
 @Serializable
 enum class AudioQuality(
     val label: String,
@@ -473,6 +556,14 @@ data class ReleaseDetail(
     val description: String = "",
     val tracks: List<Track>,
     val isLibrary: Boolean = false,
+    val catalogId: String? = null,
+    val artistId: String? = null,
+    val appleMusicUrl: String? = null,
+    val recordLabel: String = "",
+    val copyright: String = "",
+    val audioTraits: List<String> = emptyList(),
+    val isExplicit: Boolean = false,
+    val isSingle: Boolean = false,
 )
 
 @Serializable

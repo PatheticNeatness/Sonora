@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -110,15 +112,20 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.Album
+import com.sonora.music.core.AlbumQualityBadge
+import com.sonora.music.core.AlbumQualityTier
 import com.sonora.music.core.AlbumSortOption
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AppleSession
+import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.PlaylistSortOption
 import com.sonora.music.core.SongDownloadFilter
 import com.sonora.music.core.SongSortOption
 import com.sonora.music.core.Track
 import com.sonora.music.core.downloadFor
+import com.sonora.music.core.filterLibraryAlbums
+import com.sonora.music.core.resolveAlbumQualityBadges
 import com.sonora.music.core.sortedByOption
 import com.sonora.music.data.LibraryData
 import com.sonora.music.data.MusicRepository
@@ -205,6 +212,9 @@ fun LibraryScreen(
     var measuredHeaderHeightDp by remember { mutableStateOf(0.dp) }
     var songsSearchQuery by remember(cacheKey, currentTab) { mutableStateOf("") }
     var songsSearchRevealed by remember(cacheKey, currentTab) { mutableStateOf(false) }
+    var albumsSearchQuery by remember(cacheKey, currentTab) { mutableStateOf("") }
+    var albumsSearchRevealed by remember(cacheKey, currentTab) { mutableStateOf(false) }
+    var enrichedAlbumTraits by remember(cacheKey) { mutableStateOf(false) }
     val songsSearchRevealThresholdPx = with(density) { 44.dp.toPx() }
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
@@ -280,6 +290,9 @@ fun LibraryScreen(
                 songsSearchQuery = ""
                 songsSearchRevealed = false
                 songDownloadFilter = SongDownloadFilter.ALL
+            } else if (focusRequest.first == 2) {
+                albumsSearchQuery = ""
+                albumsSearchRevealed = false
             }
             selectedTab = focusRequest.first
             pendingFocusTrackKey = focusRequest.second
@@ -305,7 +318,7 @@ fun LibraryScreen(
             Triple(
                 listState.isScrollInProgress,
                 listState.canScrollBackward,
-                showSortMenu || showSongsMenu || songsSearchQuery.isNotBlank(),
+                showSortMenu || showSongsMenu || songsSearchQuery.isNotBlank() || albumsSearchQuery.isNotBlank(),
             )
         }
             .distinctUntilChanged()
@@ -313,7 +326,7 @@ fun LibraryScreen(
                 if (keepOpen) {
                     topBarVisible.value = true
                 } else if (scrolling) {
-                    if (currentTab == 1) focusManager.clearFocus()
+                    if (currentTab == 1 || currentTab == 2) focusManager.clearFocus()
                     if (canScrollBack && topBarVisible.value) {
                         topBarVisible.value = false
                     }
@@ -330,18 +343,19 @@ fun LibraryScreen(
             private var pullDistance = 0f
 
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (currentTab != 1) return Offset.Zero
-                // Intercept the initial downward overscroll at the top of Songs to reveal search
+                if (currentTab != 1 && currentTab != 2) return Offset.Zero
+                val revealed = if (currentTab == 1) songsSearchRevealed else albumsSearchRevealed
+                // Intercept the initial downward overscroll at the top of Songs or Albums to reveal search
                 // without also triggering PullToRefreshBox.
                 if (source == NestedScrollSource.UserInput &&
-                    !songsSearchRevealed &&
+                    !revealed &&
                     !listState.canScrollBackward &&
                     available.y > 0f
                 ) {
                     pullDistance += available.y
                     if (!topBarVisible.value) topBarVisible.value = true
                     if (pullDistance >= songsSearchRevealThresholdPx) {
-                        songsSearchRevealed = true
+                        if (currentTab == 1) songsSearchRevealed = true else albumsSearchRevealed = true
                         pullDistance = 0f
                     }
                     return Offset(0f, available.y)
@@ -350,11 +364,13 @@ fun LibraryScreen(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (currentTab != 1) return Offset.Zero
-                if (songsSearchRevealed && songsSearchQuery.isBlank() &&
+                if (currentTab != 1 && currentTab != 2) return Offset.Zero
+                val revealed = if (currentTab == 1) songsSearchRevealed else albumsSearchRevealed
+                val query = if (currentTab == 1) songsSearchQuery else albumsSearchQuery
+                if (revealed && query.isBlank() &&
                     source == NestedScrollSource.UserInput && consumed.y < -8f
                 ) {
-                    songsSearchRevealed = false
+                    if (currentTab == 1) songsSearchRevealed = false else albumsSearchRevealed = false
                     pullDistance = 0f
                 }
                 return Offset.Zero
@@ -365,6 +381,23 @@ fun LibraryScreen(
                 return Velocity.Zero
             }
         }
+    }
+
+    LaunchedEffect(currentTab, token, data?.albums?.size, loading, isSyncing, enrichedAlbumTraits) {
+        if (currentTab != 2 || token == null || loading || isSyncing || enrichedAlbumTraits) return@LaunchedEffect
+        val albums = data?.albums.orEmpty()
+        if (albums.isEmpty() || albums.any { it.audioTraits.isNotEmpty() }) return@LaunchedEffect
+        enrichedAlbumTraits = true
+        runUiCatching { repo.loadLibrary(force = true) }
+            .onSuccess { loaded ->
+                if (removedSongs.isNotEmpty()) {
+                    removedSongs = removedSongs.filter { removed ->
+                        loaded.songs.any { it.isSameLibraryEntry(removed) }
+                    }
+                }
+                data = loaded.withoutRemovedSongs()
+                lastSyncedAt = repo.lastLibrarySyncedAt()
+            }
     }
 
     LaunchedEffect(cacheKey, token) {
@@ -631,7 +664,8 @@ fun LibraryScreen(
                         .fillMaxWidth()
                         .onSizeChanged { size ->
                             if (size.height > 0 && session != null && !songsSearchRevealed &&
-                                songsSearchQuery.isBlank() && actionNotice.isNullOrBlank() && !isSyncing
+                                songsSearchQuery.isBlank() && !albumsSearchRevealed &&
+                                albumsSearchQuery.isBlank() && actionNotice.isNullOrBlank() && !isSyncing
                             ) {
                                 measuredHeaderHeightDp = with(density) { size.height.toDp() }
                             }
@@ -787,15 +821,26 @@ fun LibraryScreen(
                 },
             )
                     if (session != null) {
+                        val activeTabSearchVisible =
+                            (currentTab == 1 && (songsSearchRevealed || songsSearchQuery.isNotBlank())) ||
+                                (currentTab == 2 && (albumsSearchRevealed || albumsSearchQuery.isNotBlank()))
+                        val activeTabSearchQuery = if (currentTab == 1) songsSearchQuery else albumsSearchQuery
+                        val activeTabSearchPlaceholder = if (currentTab == 1) {
+                            strings.librarySongsSearchPlaceholder
+                        } else {
+                            strings.libraryAlbumsSearchPlaceholder
+                        }
                         AnimatedVisibility(
-                            visible = currentTab == 1 && (songsSearchRevealed || songsSearchQuery.isNotBlank()),
+                            visible = activeTabSearchVisible,
                             enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                             exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
                         ) {
                             val style = MaterialTheme.typography.bodyMedium
                             BasicTextField(
-                                value = songsSearchQuery,
-                                onValueChange = { songsSearchQuery = it },
+                                value = activeTabSearchQuery,
+                                onValueChange = { updated ->
+                                    if (currentTab == 1) songsSearchQuery = updated else albumsSearchQuery = updated
+                                },
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
                                     .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
                                 textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -811,9 +856,9 @@ fun LibraryScreen(
                                     ) {
                                         Icon(Icons.Rounded.Search, null, modifier = Modifier.size(20.dp))
                                         Box(Modifier.weight(1f).padding(end = 8.dp)) {
-                                            if (songsSearchQuery.isEmpty()) {
+                                            if (activeTabSearchQuery.isEmpty()) {
                                                 Text(
-                                                    strings.librarySongsSearchPlaceholder,
+                                                    activeTabSearchPlaceholder,
                                                     style = style,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
@@ -822,8 +867,12 @@ fun LibraryScreen(
                                             }
                                             input()
                                         }
-                                        if (songsSearchQuery.isNotEmpty()) {
-                                            IconButton(onClick = { songsSearchQuery = "" }) {
+                                        if (activeTabSearchQuery.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = {
+                                                    if (currentTab == 1) songsSearchQuery = "" else albumsSearchQuery = ""
+                                                },
+                                            ) {
                                                 Icon(Icons.Rounded.Close, contentDescription = strings.clearSearch)
                                             }
                                         }
@@ -888,8 +937,11 @@ fun LibraryScreen(
             return@Scaffold
         }
 
+        val searchHeaderOpen =
+            (currentTab == 1 && (songsSearchRevealed || songsSearchQuery.isNotBlank())) ||
+                (currentTab == 2 && (albumsSearchRevealed || albumsSearchQuery.isNotBlank()))
         val listTopPadding = maxOf(defaultHeaderTopPadding, measuredHeaderHeightDp) +
-            if (currentTab == 1 && (songsSearchRevealed || songsSearchQuery.isNotBlank())) 54.dp else 0.dp
+            if (searchHeaderOpen) 54.dp else 0.dp
 
         Box(modifier = Modifier.fillMaxSize()) {
             val library = data
@@ -958,6 +1010,7 @@ fun LibraryScreen(
                     tab = currentTab,
                     data = sortedLibrary,
                     songsSearchQuery = songsSearchQuery,
+                    albumsSearchQuery = albumsSearchQuery,
                     songsScrollConnection = songsSearchConnection,
                     recentItems = recentLibraryItems,
                     pinnedPlaylistIds = pinnedPlaylistIdSet,
@@ -1046,6 +1099,7 @@ private fun KeyedLibraryContent(
     tab: Int,
     data: LibraryData,
     songsSearchQuery: String,
+    albumsSearchQuery: String,
     songsScrollConnection: NestedScrollConnection,
     recentItems: List<RecentLibraryItem>,
     pinnedPlaylistIds: Set<String>,
@@ -1105,6 +1159,27 @@ private fun KeyedLibraryContent(
     }
     val totalAlbumTracks = remember(data.albums) {
         data.albums.sumOf { it.trackCount.coerceAtLeast(0) }
+    }
+    val displayedAlbums = remember(data.albums, albumsSearchQuery) {
+        filterLibraryAlbums(data.albums, albumsSearchQuery)
+    }
+    val offlineAlbumQualities = remember(offline) {
+        val byId = mutableMapOf<String, MutableList<AudioQualityInfo>>()
+        val byNameArtist = mutableMapOf<String, MutableList<AudioQualityInfo>>()
+        for (entry in offline) {
+            val quality = entry.quality?.takeIf { it.hasAnyInfo } ?: continue
+            val aid = entry.track.albumId?.trim()?.takeIf { it.isNotBlank() }
+            if (aid != null) {
+                byId.getOrPut(aid) { mutableListOf() }.add(quality)
+            }
+            val albumName = entry.track.album.trim().lowercase()
+            val artistName = entry.track.artist.trim().lowercase()
+            if (albumName.isNotBlank()) {
+                byNameArtist.getOrPut("$albumName|$artistName") { mutableListOf() }.add(quality)
+                byNameArtist.getOrPut("$albumName|") { mutableListOf() }.add(quality)
+            }
+        }
+        byId to byNameArtist
     }
     val displayedSongs = remember(data.songs, songsSearchQuery, songDownloadFilter, offlineByKey) {
         val byFilter = when (songDownloadFilter) {
@@ -1527,7 +1602,7 @@ private fun KeyedLibraryContent(
             }
             2 -> LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().nestedScroll(songsScrollConnection),
                 contentPadding = PaddingValues(top = topContentPadding, bottom = bottomOverlayPadding + 16.dp),
             ) {
                 if (syncError != null) {
@@ -1573,14 +1648,39 @@ private fun KeyedLibraryContent(
                             message = strings.noLibraryAlbumsMessage,
                         )
                     }
+                } else if (albumsSearchQuery.isNotBlank() && displayedAlbums.isEmpty()) {
+                    item {
+                        EmptyState(
+                            icon = Icons.Rounded.Search,
+                            title = strings.noMatchingAlbumsTitle,
+                            message = strings.noMatchingLibraryAlbumsMessage(albumsSearchQuery.trim()),
+                        )
+                    }
                 }
-                itemsIndexed(data.albums, key = { index, a -> "${a.id}-$index" }) { _, album ->
+                itemsIndexed(displayedAlbums, key = { index, a -> "${a.id}-$index" }) { _, album ->
+                    val (byId, byNameArtist) = offlineAlbumQualities
+                    val localQualities = remember(album, offlineAlbumQualities) {
+                        val titleKey = album.title.trim().lowercase()
+                        val artistKey = album.artist.trim().lowercase()
+                        byId[album.catalogId.orEmpty()]
+                            ?: byId[album.id]
+                            ?: byNameArtist["$titleKey|$artistKey"]
+                            ?: byNameArtist["$titleKey|"]
+                            ?: emptyList()
+                    }
+                    val qualityBadges = remember(album.audioTraits, localQualities) {
+                        resolveAlbumQualityBadges(album.audioTraits, localQualities)
+                    }
                     SimpleLibraryRow(
                         title = album.title,
                         subtitle = listOf(album.artist, album.trackCount.takeIf { it > 0 }?.let { strings.trackCountText(it) })
                             .filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
                         artworkUrl = album.artworkUrl,
-                        onClick = { onOpenAlbum(album) },
+                        qualityBadges = qualityBadges,
+                        onClick = {
+                            focusManager.clearFocus()
+                            onOpenAlbum(album)
+                        },
                     )
                 }
             }
@@ -1857,6 +1957,7 @@ private fun SimpleLibraryRow(
     title: String,
     subtitle: String,
     artworkUrl: String?,
+    qualityBadges: List<AlbumQualityBadge> = emptyList(),
     onClick: () -> Unit,
 ) {
     Row(
@@ -1873,10 +1974,67 @@ private fun SimpleLibraryRow(
             icon = Icons.Rounded.Album,
             iconSize = 24.dp,
         )
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotBlank()) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (qualityBadges.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    qualityBadges.take(2).forEach { badge ->
+                        val (bg, fg, icon) = when (badge.tier) {
+                            AlbumQualityTier.HI_RES_LOSSLESS, AlbumQualityTier.LOSSLESS -> Triple(
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                Icons.Rounded.GraphicEq,
+                            )
+                            AlbumQualityTier.DOLBY_ATMOS, AlbumQualityTier.SPATIAL -> Triple(
+                                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                                MaterialTheme.colorScheme.onTertiaryContainer,
+                                Icons.Rounded.SurroundSound,
+                            )
+                            AlbumQualityTier.LOSSY -> Triple(
+                                MaterialTheme.colorScheme.surfaceContainerHighest,
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                null,
+                            )
+                        }
+                        Surface(
+                            color = bg,
+                            shape = RoundedCornerShape(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                if (icon != null) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = fg,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                }
+                                Text(
+                                    text = badge.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = fg,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

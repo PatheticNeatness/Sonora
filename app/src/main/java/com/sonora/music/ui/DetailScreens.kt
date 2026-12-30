@@ -1,5 +1,7 @@
 package com.sonora.music.ui
 
+import android.content.Intent
+import android.net.Uri
 import com.sonora.music.core.downloadIndex
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,6 +60,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
@@ -77,6 +80,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
@@ -142,6 +146,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.Album
 import com.sonora.music.core.AppPrefs
+import com.sonora.music.core.Artist
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.ReleaseDetail
 import com.sonora.music.core.SongSortOption
@@ -233,6 +238,8 @@ fun AlbumDetailScreen(
     onRequireSignIn: () -> Unit = {},
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
+    onOpenAlbum: (Album) -> Unit = {},
+    onOpenArtist: (Artist) -> Unit = {},
 ) {
     val loadKey = "album:${album.isLibrary}:${album.id}"
     ReleaseScreen(
@@ -256,6 +263,8 @@ fun AlbumDetailScreen(
         onPlaylistMutated = {},
         onBack = onBack,
         onOpenNowPlaying = onOpenNowPlaying,
+        onOpenAlbum = onOpenAlbum,
+        onOpenArtist = onOpenArtist,
     )
 }
 
@@ -282,6 +291,8 @@ private fun ReleaseScreen(
     onPlaylistMutated: () -> Unit,
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
+    onOpenAlbum: (Album) -> Unit = {},
+    onOpenArtist: (Artist) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -311,6 +322,10 @@ private fun ReleaseScreen(
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var aboutSongTrack by remember { mutableStateOf<Track?>(null) }
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
+    var showAboutAlbum by remember(loadKey) { mutableStateOf(false) }
+    var resolvingAppleMusic by remember(loadKey) { mutableStateOf(false) }
+    var resolvingArtist by remember(loadKey) { mutableStateOf(false) }
+    var artistChoices by remember(loadKey) { mutableStateOf<List<Artist>>(emptyList()) }
     var highlightedTrackKey by remember(loadKey, focusTrackKey) { mutableStateOf(focusTrackKey) }
     var positioned by remember(loadKey) { mutableStateOf(false) }
     var jumpRequest by remember(loadKey) { mutableStateOf<String?>(null) }
@@ -515,6 +530,122 @@ private fun ReleaseScreen(
                 lastSyncedAt = lastSynced()
             }
         }
+    }
+
+    val openAlbumInAppleMusic: (ReleaseDetail) -> Unit = { target ->
+        if (!resolvingAppleMusic) {
+            if (!target.isLibrary) {
+                val url = repo.albumAppleMusicUrl(target)
+                if (!url.isNullOrBlank()) {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (_: Throwable) {
+                        AppNoticeBus.show(strings.albumNotFoundInAppleMusic)
+                    }
+                } else {
+                    AppNoticeBus.show(strings.albumNotFoundInAppleMusic)
+                }
+            } else {
+                resolvingAppleMusic = true
+                scope.launch {
+                    val catalogAlbum = runUiCatching { repo.resolveCatalogAlbum(target) }.getOrNull()
+                    resolvingAppleMusic = false
+                    if (catalogAlbum != null) {
+                        onOpenAlbum(catalogAlbum.copy(isLibrary = false))
+                    } else {
+                        AppNoticeBus.show(strings.albumNotFoundInAppleMusic)
+                    }
+                }
+            }
+        }
+    }
+
+    val openAlbumArtist: (ReleaseDetail) -> Unit = { target ->
+        if (!resolvingArtist) {
+            resolvingArtist = true
+            scope.launch {
+                val artists = runUiCatching { repo.resolveArtistsForAlbum(target) }.getOrNull().orEmpty()
+                resolvingArtist = false
+                when (artists.size) {
+                    0 -> AppNoticeBus.show(strings.artistNotFoundNotice)
+                    1 -> onOpenArtist(artists.first())
+                    else -> artistChoices = artists
+                }
+            }
+        }
+    }
+
+    if (showAboutAlbum && detail != null) {
+        val releaseForAbout = detail!!
+        AboutAlbumSheet(
+            detail = releaseForAbout,
+            repo = repo,
+            downloads = downloads,
+            onOpenArtist = if (releaseForAbout.artist.isNotBlank()) {
+                { openAlbumArtist(releaseForAbout) }
+            } else null,
+            onShowInAppleMusic = if (releaseForAbout.isLibrary) {
+                { openAlbumInAppleMusic(releaseForAbout) }
+            } else null,
+            onDismiss = { showAboutAlbum = false },
+        )
+    }
+
+    if (artistChoices.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { artistChoices = emptyList() },
+            title = { Text(strings.chooseArtistTitle, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    artistChoices.forEach { artist ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    artistChoices = emptyList()
+                                    onOpenArtist(artist)
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Artwork(
+                                    url = artist.artworkUrl,
+                                    contentDescription = artist.name,
+                                    modifier = Modifier.size(40.dp),
+                                    shape = CircleShape,
+                                    sizePx = 200,
+                                    icon = Icons.Rounded.Person,
+                                    iconSize = 20.dp,
+                                )
+                                Text(
+                                    text = artist.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { artistChoices = emptyList() }) { Text(strings.close) }
+            },
+        )
     }
 
     aboutSongTrack?.let { track ->
@@ -782,6 +913,33 @@ private fun ReleaseScreen(
                                 Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                if (isAlbum && detail != null) {
+                                    val albumRelease = detail!!
+                                    DropdownMenuItem(
+                                        text = { Text(strings.aboutAlbum) },
+                                        leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                        onClick = {
+                                            showMenu = false
+                                            showAboutAlbum = true
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (albumRelease.isLibrary) strings.showInAppleMusic
+                                                else strings.openOnAppleMusicWeb,
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
+                                        },
+                                        enabled = !resolvingAppleMusic,
+                                        onClick = {
+                                            showMenu = false
+                                            openAlbumInAppleMusic(albumRelease)
+                                        },
+                                    )
+                                }
                                 if (!isAlbum && pendingLicenseFixCount > 0) {
                                     DropdownMenuItem(
                                         text = { Text(strings.checkOfflineLicensesWithCount(pendingLicenseFixCount)) },
@@ -847,7 +1005,7 @@ private fun ReleaseScreen(
                                     }
                                     RemoveDownloadMenuItem(
                                         text = removeLabel,
-                                        showDividerAbove = !allDownloaded || editablePlaylist != null,
+                                        showDividerAbove = (isAlbum && detail != null) || !allDownloaded || editablePlaylist != null,
                                         onClick = {
                                             showMenu = false
                                             showRemoveDownloadsConfirm = true
@@ -952,6 +1110,19 @@ private fun ReleaseScreen(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                                     )
                                 },
+                                onArtistClick = if (isAlbum && release.artist.isNotBlank()) {
+                                    { openAlbumArtist(release) }
+                                } else null,
+                                resolvingArtist = resolvingArtist,
+                                onShowInAppleMusic = if (isAlbum) {
+                                    { openAlbumInAppleMusic(release) }
+                                } else null,
+                                showInAppleMusicLabel = if (release.isLibrary) {
+                                    strings.showInAppleMusic
+                                } else {
+                                    strings.openOnAppleMusicWeb
+                                },
+                                resolvingAppleMusic = resolvingAppleMusic,
                                 onPlay = {
                                     focusManager.clearFocus()
                                     if (displayedTracks.isNotEmpty()) playback.playQueue(displayedTracks, 0, origin = origin)
@@ -1340,6 +1511,11 @@ private fun ReleaseHeader(
     licenseFixRunning: Boolean = false,
     onFixLicenses: () -> Unit = {},
     onEditCover: () -> Unit = {},
+    onArtistClick: (() -> Unit)? = null,
+    resolvingArtist: Boolean = false,
+    onShowInAppleMusic: (() -> Unit)? = null,
+    showInAppleMusicLabel: String = "",
+    resolvingAppleMusic: Boolean = false,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
     onDownloadIconClick: () -> Unit = {},
@@ -1373,8 +1549,9 @@ private fun ReleaseHeader(
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = detail.title,
@@ -1382,12 +1559,12 @@ private fun ReleaseHeader(
                         fontWeight = FontWeight.Bold,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                     )
                     if (totalUniqueTracks > 0) {
                         when {
                             inProgressCount > 0 && remaining == 0 -> Box(
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier.size(28.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 CircularProgressIndicator(
@@ -1395,24 +1572,30 @@ private fun ReleaseHeader(
                                     strokeWidth = 2.dp,
                                 )
                             }
-                            allDownloaded -> IconButton(
-                                onClick = onDownloadIconClick,
-                                modifier = Modifier.size(34.dp),
+                            allDownloaded -> Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onDownloadIconClick),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DownloadDone,
-                                    contentDescription = "Downloaded — tap to remove all downloads",
+                                    contentDescription = strings.removeAllDownloads,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
-                            else -> IconButton(
-                                onClick = onDownloadIconClick,
-                                modifier = Modifier.size(34.dp),
+                            else -> Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onDownloadIconClick),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Download,
-                                    contentDescription = "Download entire playlist",
+                                    contentDescription = strings.download,
                                     tint = if (downloadedCount > 0) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
@@ -1425,7 +1608,49 @@ private fun ReleaseHeader(
                     }
                 }
                 if (detail.artist.isNotBlank()) {
-                    Text(detail.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (onArtistClick != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = !resolvingArtist, onClick = onArtistClick)
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = detail.artist,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (resolvingArtist) {
+                                Spacer(Modifier.size(4.dp))
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = strings.goToArtist,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            detail.artist,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 val meta = buildList {
                     if (detail.trackCount > 0) add(strings.trackCountText(detail.trackCount))
@@ -1513,6 +1738,28 @@ private fun ReleaseHeader(
                 Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.size(6.dp))
                 Text(strings.shuffle)
+            }
+        }
+        if (onShowInAppleMusic != null && showInAppleMusicLabel.isNotBlank()) {
+            OutlinedButton(
+                onClick = onShowInAppleMusic,
+                enabled = !resolvingAppleMusic,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (resolvingAppleMusic) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(Modifier.size(8.dp))
+                Text(showInAppleMusicLabel)
             }
         }
     }

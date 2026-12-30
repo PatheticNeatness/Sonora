@@ -19,10 +19,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DensitySmall
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -50,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -124,12 +127,15 @@ fun DownloadsScreen(
     downloads: DownloadRepository,
     playback: PlaybackCoordinator,
     session: AppleSession?,
+    compactMode: Boolean = false,
+    onToggleCompactMode: () -> Unit = {},
     focusTrackKey: String? = null,
     onFocusHandled: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     onSignIn: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     val signedIn = session != null
     val favoriteKeys by repo.favoriteTrackKeys.collectAsStateWithLifecycle()
     val toggleFavorite = rememberFavoriteToggle(repo, signedIn, onSignIn)
@@ -217,6 +223,17 @@ fun DownloadsScreen(
                 },
                 actions = {
                     if (saved.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                view.performSoftHaptic()
+                                onToggleCompactMode()
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (compactMode) Icons.Rounded.ViewAgenda else Icons.Rounded.DensitySmall,
+                                contentDescription = if (compactMode) strings.downloadsFullView else strings.downloadsCompactView,
+                            )
+                        }
                         Box {
                             IconButton(onClick = { showMenu = true }) {
                                 Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
@@ -248,7 +265,7 @@ fun DownloadsScreen(
             state = listState,
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(top = 8.dp, bottom = bottomOverlayPadding + 16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactMode) 0.dp else 4.dp),
         ) {
             if (session == null) {
                 item {
@@ -293,85 +310,144 @@ fun DownloadsScreen(
                     val isCurrent = activeTrackKey == entry.track.stableKey
                     val licenseStep = if (entry.requiresOnlineLicense) licenseProgress?.stepFor(entry.track) else null
                     var rowMenuOpen by remember { mutableStateOf(false) }
+                    val qualityTag = entry.quality?.shortTag()?.takeIf { it.isNotBlank() }
+                    val lyricsTag = if (entry.hasLyrics) strings.lyricsLabel else null
+                    val fullLabel = licenseStep?.label(strings)
+                        ?: if (entry.requiresOnlineLicense) strings.needsOnlineLicense else strings.offlineAudio
+                    val statusSummary = if (entry.kind == OfflineKind.FULL) {
+                        listOfNotNull(fullLabel, qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
+                    } else {
+                        listOfNotNull(strings.previewClip, qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { playback.playQueue(savedTracks, index, origin = PlaybackOrigin.DownloadsOrigin) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(
+                                horizontal = 12.dp,
+                                vertical = if (compactMode) 4.dp else 8.dp,
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Artwork(
                             url = entry.displayArtworkUrl,
                             contentDescription = null,
-                            modifier = Modifier.size(56.dp),
-                            sizePx = 200,
-                            shape = RoundedCornerShape(14.dp),
-                            iconSize = 22.dp,
+                            modifier = Modifier.size(if (compactMode) 38.dp else 56.dp),
+                            sizePx = if (compactMode) 128 else 200,
+                            shape = RoundedCornerShape(if (compactMode) 9.dp else 14.dp),
+                            iconSize = if (compactMode) 18.dp else 22.dp,
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                entry.track.title,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                entry.track.artist,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val qualityTag = entry.quality?.shortTag()?.takeIf { it.isNotBlank() }
-                            val lyricsTag = if (entry.hasLyrics) strings.lyricsLabel else null
-                            val fullLabel = licenseStep?.label(strings)
-                                ?: if (entry.requiresOnlineLicense) strings.needsOnlineLicense else strings.offlineAudio
-                            Text(
-                                text = if (entry.kind == OfflineKind.FULL) {
-                                    listOfNotNull(fullLabel, qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
-                                } else {
-                                    listOfNotNull(strings.previewClip, qualityTag, lyricsTag, formatBytes(entry.bytes)).joinToString(" · ")
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (entry.kind == OfflineKind.FULL) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.tertiary
-                                },
-                            )
-                            if (!entry.note.isNullOrBlank()) {
+                        if (compactMode) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    entry.note.orEmpty(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
+                                    entry.track.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                val compactStatus = when {
+                                    licenseStep != null -> licenseStep.label(strings)
+                                    entry.kind != OfflineKind.FULL -> strings.previewClip
+                                    entry.requiresOnlineLicense -> strings.needsOnlineLicense
+                                    else -> null
+                                }
+                                val compactSubtitle = listOfNotNull(
+                                    entry.track.artist.takeIf { it.isNotBlank() },
+                                    compactStatus,
+                                    qualityTag,
+                                    formatBytes(entry.bytes),
+                                ).joinToString(" · ")
+                                Text(
+                                    text = compactSubtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        entry.kind != OfflineKind.FULL -> MaterialTheme.colorScheme.tertiary
+                                        entry.requiresOnlineLicense -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    entry.track.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    entry.track.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = statusSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (entry.kind == OfflineKind.FULL) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiary
+                                    },
+                                )
+                                if (!entry.note.isNullOrBlank()) {
+                                    Text(
+                                        entry.note.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                         if (isCurrent) {
                             TrackPlayingIndicator(isPlaying = isTrackPlaying)
                         }
                         if (licenseStep == LicenseStep.CHECKING) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(if (compactMode) 16.dp else 20.dp),
+                                strokeWidth = 2.dp,
+                            )
                         }
                         if (entry.kind == OfflineKind.PREVIEW) {
-                            IconButton(onClick = { downloads.enqueue(entry.track) }) {
-                                Icon(Icons.Rounded.Download, contentDescription = strings.download)
+                            IconButton(
+                                onClick = { downloads.enqueue(entry.track) },
+                                modifier = if (compactMode) Modifier.size(34.dp) else Modifier,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Download,
+                                    contentDescription = strings.download,
+                                    modifier = if (compactMode) Modifier.size(18.dp) else Modifier,
+                                )
                             }
                         }
-                        IconButton(onClick = { playback.playQueue(savedTracks, index, origin = PlaybackOrigin.DownloadsOrigin) }) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = strings.play)
+                        if (!compactMode) {
+                            IconButton(onClick = { playback.playQueue(savedTracks, index, origin = PlaybackOrigin.DownloadsOrigin) }) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = strings.play)
+                            }
                         }
                         Box {
-                            IconButton(onClick = {
-                                rowMenuOpen = true
-                                if (signedIn) scope.launch { repo.refreshSongFavorites(listOf(entry.track)) }
-                            }) {
-                                Icon(Icons.Rounded.MoreVert, contentDescription = strings.moreOptions)
+                            IconButton(
+                                onClick = {
+                                    rowMenuOpen = true
+                                    if (signedIn) scope.launch { repo.refreshSongFavorites(listOf(entry.track)) }
+                                },
+                                modifier = if (compactMode) Modifier.size(34.dp) else Modifier,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = strings.moreOptions,
+                                    modifier = if (compactMode) Modifier.size(18.dp) else Modifier,
+                                )
                             }
                             if (rowMenuOpen) {
                                 DropdownMenu(expanded = true, onDismissRequest = { rowMenuOpen = false }) {

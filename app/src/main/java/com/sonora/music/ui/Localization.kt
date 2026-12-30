@@ -2808,6 +2808,140 @@ class SonoraStrings(
             else -> "Could not find this artist on Apple Music."
         }
 
+    val downloadsCompactView: String
+        get() = when (languageCode) {
+            "ru" -> "Компактный режим"
+            "fr" -> "Mode compact"
+            "ko" -> "컴팩트 보기"
+            else -> "Compact view"
+        }
+
+    val downloadsFullView: String
+        get() = when (languageCode) {
+            "ru" -> "Полный режим"
+            "fr" -> "Mode complet"
+            "ko" -> "전체 보기"
+            else -> "Full view"
+        }
+
+    val aboutAlbum: String
+        get() = when (languageCode) {
+            "ru" -> "Об альбоме"
+            "fr" -> "À propos de l’album"
+            "ko" -> "앨범 정보"
+            else -> "About album"
+        }
+
+    val albumDetailsTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Сведения об альбоме"
+            "fr" -> "Détails de l’album"
+            "ko" -> "앨범 세부 정보"
+            else -> "Album details"
+        }
+
+    val showInAppleMusic: String
+        get() = when (languageCode) {
+            "ru" -> "Показать в Apple Music"
+            "fr" -> "Afficher dans Apple Music"
+            "ko" -> "Apple Music에서 보기"
+            else -> "Show in Apple Music"
+        }
+
+    val openOnAppleMusicWeb: String
+        get() = when (languageCode) {
+            "ru" -> "Открыть в Apple Music"
+            "fr" -> "Ouvrir sur Apple Music"
+            "ko" -> "Apple Music에서 열기"
+            else -> "Open in Apple Music"
+        }
+
+    val albumNotFoundInAppleMusic: String
+        get() = when (languageCode) {
+            "ru" -> "Не удалось найти этот альбом в Apple Music."
+            "fr" -> "Impossible de trouver cet album sur Apple Music."
+            "ko" -> "Apple Music에서 이 앨범을 찾을 수 없습니다."
+            else -> "Could not find this album on Apple Music."
+        }
+
+    val totalDurationLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Длительность"
+            "fr" -> "Durée"
+            "ko" -> "재생 시간"
+            else -> "Duration"
+        }
+
+    val tracksLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Треки"
+            "fr" -> "Titres"
+            "ko" -> "트랙"
+            else -> "Tracks"
+        }
+
+    val releaseTypeSingle: String
+        get() = when (languageCode) {
+            "ru" -> "Сингл"
+            "fr" -> "Single"
+            "ko" -> "싱글"
+            else -> "Single"
+        }
+
+    val editorialNotesLabel: String
+        get() = when (languageCode) {
+            "ru" -> "Описание"
+            "fr" -> "Notes éditoriales"
+            "ko" -> "에디터 노트"
+            else -> "Editorial notes"
+        }
+
+    val loadingAlbumInfo: String
+        get() = when (languageCode) {
+            "ru" -> "Загрузка сведений…"
+            "fr" -> "Chargement des infos…"
+            "ko" -> "앨범 정보 불러오는 중…"
+            else -> "Loading album info…"
+        }
+
+    fun albumOfflineSummary(downloaded: Int, total: Int, bytesText: String): String = when (languageCode) {
+        "ru" -> "Загружено $downloaded из $total · $bytesText"
+        "fr" -> "$downloaded sur $total téléchargés · $bytesText"
+        "ko" -> "${total}곡 중 ${downloaded}곡 다운로드됨 · $bytesText"
+        else -> "$downloaded of $total downloaded · $bytesText"
+    }
+
+    val albumNotDownloaded: String
+        get() = when (languageCode) {
+            "ru" -> "Не загружен на это устройство"
+            "fr" -> "Non téléchargé sur cet appareil"
+            "ko" -> "이 기기에 다운로드되지 않음"
+            else -> "Not downloaded on this device"
+        }
+
+    val libraryAlbumsSearchPlaceholder: String
+        get() = when (languageCode) {
+            "ru" -> "Поиск альбомов по названию или артисту…"
+            "fr" -> "Rechercher par titre ou artiste…"
+            "ko" -> "제목 또는 아티스트로 앨범 검색…"
+            else -> "Search albums by title or artist…"
+        }
+
+    val noMatchingAlbumsTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Альбомы не найдены"
+            "fr" -> "Aucun album correspondant"
+            "ko" -> "일치하는 앨범 없음"
+            else -> "No matching albums"
+        }
+
+    fun noMatchingLibraryAlbumsMessage(term: String): String = when (languageCode) {
+        "ru" -> "В медиатеке нет альбомов по запросу «$term»."
+        "fr" -> "Aucun album de votre bibliothèque ne correspond à « $term »."
+        "ko" -> "보관함에서 \"$term\"과(와) 일치하는 앨범이 없습니다."
+        else -> "No albums in your library match \"$term\"."
+    }
+
     val outputBluetoothHalSuffix: String
         get() = when (languageCode) {
             "ru" -> "Bluetooth HAL; кодек LDAC/aptX/AAC управляется системой"

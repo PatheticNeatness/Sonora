@@ -168,17 +168,90 @@ class AppleMusicApi(
     }
 
     suspend fun catalogAlbum(storefront: String, id: String): Pair<AppleResource, List<AppleResource>> {
-        val body = get(
-            "/v1/catalog/$storefront/albums/$id",
-            listOf(
-                "extend" to "extendedAssetUrls",
-                "extend[songs]" to "extendedAssetUrls",
-                "limit[tracks]" to "100",
-            ),
-        )
+        val body = try {
+            get(
+                "/v1/catalog/$storefront/albums/$id",
+                listOf(
+                    "include" to "artists",
+                    "extend" to "extendedAssetUrls",
+                    "extend[songs]" to "extendedAssetUrls",
+                    "limit[tracks]" to "100",
+                ),
+            )
+        } catch (err: AppleApiException) {
+            if (err.statusCode != 400) throw err
+            get(
+                "/v1/catalog/$storefront/albums/$id",
+                listOf(
+                    "extend" to "extendedAssetUrls",
+                    "extend[songs]" to "extendedAssetUrls",
+                    "limit[tracks]" to "100",
+                ),
+            )
+        }
         val resource = json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
             ?: throw AppleApiException(404, "This album is not available in the selected storefront.")
         return resource to albumTracks(resource, "/v1/catalog/$storefront/albums/$id/tracks", library = false)
+    }
+
+    /** Lightweight catalog album metadata fetch (without paging all track pages). */
+    suspend fun catalogAlbumResource(storefront: String, id: String): AppleResource? {
+        val cleanId = id.trim()
+        if (cleanId.isBlank() || cleanId.startsWith("l.")) return null
+        val body = try {
+            get(
+                "/v1/catalog/$storefront/albums/$cleanId",
+                listOf("include" to "artists"),
+            )
+        } catch (err: AppleApiException) {
+            if (err.statusCode == 404) return null
+            if (err.statusCode != 400) throw err
+            try {
+                get("/v1/catalog/$storefront/albums/$cleanId", emptyList())
+            } catch (fallbackErr: AppleApiException) {
+                if (fallbackErr.statusCode == 404) return null
+                throw fallbackErr
+            }
+        }
+        return json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
+    }
+
+    /**
+     * Resolves the official Apple Music catalog artist(s) linked to an album ID.
+     * Returns an empty list if the album has no catalog artist relationship in this storefront.
+     */
+    suspend fun catalogAlbumArtists(storefront: String, albumId: String): List<AppleResource> {
+        val cleanId = albumId.trim()
+        if (cleanId.isBlank() || cleanId.startsWith("l.")) return emptyList()
+        val body = try {
+            get(
+                path = "/v1/catalog/$storefront/albums/$cleanId/artists",
+                params = listOf("limit" to "10"),
+            )
+        } catch (err: AppleApiException) {
+            if (err.statusCode == 404) return emptyList()
+            throw err
+        }
+        return json.decodeFromString<AppleResourceResponse>(body).data
+    }
+
+    /**
+     * Resolves the official Apple Music catalog album(s) linked to a song ID.
+     * Returns an empty list if unavailable in this storefront.
+     */
+    suspend fun catalogSongAlbums(storefront: String, songId: String): List<AppleResource> {
+        val cleanId = songId.trim()
+        if (cleanId.isBlank() || cleanId.startsWith("i.")) return emptyList()
+        val body = try {
+            get(
+                path = "/v1/catalog/$storefront/songs/$cleanId/albums",
+                params = listOf("limit" to "5"),
+            )
+        } catch (err: AppleApiException) {
+            if (err.statusCode == 404) return emptyList()
+            throw err
+        }
+        return json.decodeFromString<AppleResourceResponse>(body).data
     }
 
     suspend fun catalogArtist(storefront: String, id: String): Pair<AppleResource, List<AppleResource>> {
@@ -458,26 +531,34 @@ class AppleMusicApi(
     }
 
     suspend fun libraryAlbum(id: String): Pair<AppleResource, List<AppleResource>> {
-        val body = try {
-            get(
-                "/v1/me/library/albums/$id",
-                listOf(
-                    "include" to "tracks,catalog",
-                    "include[library-songs]" to "catalog",
-                    "limit[tracks]" to "100",
-                    "extend" to "extendedAssetUrls",
-                ),
-                requiresSession = true,
-            )
-        } catch (err: AppleApiException) {
-            if (err.statusCode != 400) throw err
-            get(
-                "/v1/me/library/albums/$id",
-                listOf("include" to "tracks", "limit[tracks]" to "100", "extend" to "extendedAssetUrls"),
-                requiresSession = true,
-            )
+        val attempts = listOf(
+            listOf(
+                "include" to "tracks,catalog,artists",
+                "include[library-songs]" to "catalog",
+                "limit[tracks]" to "100",
+                "extend" to "extendedAssetUrls",
+            ),
+            listOf(
+                "include" to "tracks,catalog",
+                "include[library-songs]" to "catalog",
+                "limit[tracks]" to "100",
+                "extend" to "extendedAssetUrls",
+            ),
+            listOf("include" to "tracks", "limit[tracks]" to "100", "extend" to "extendedAssetUrls"),
+        )
+        var body: String? = null
+        var lastErr: Throwable? = null
+        for (params in attempts) {
+            try {
+                body = get("/v1/me/library/albums/$id", params, requiresSession = true)
+                break
+            } catch (err: AppleApiException) {
+                lastErr = err
+                if (err.statusCode != 400) throw err
+            }
         }
-        val resource = json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
+        val responseBody = body ?: throw (lastErr ?: AppleApiException(400, "Could not load library album."))
+        val resource = json.decodeFromString<AppleResourceResponse>(responseBody).data.firstOrNull()
             ?: throw AppleApiException(404, "This library album could not be found.")
         return resource to albumTracks(resource, "/v1/me/library/albums/$id/tracks", library = true)
     }

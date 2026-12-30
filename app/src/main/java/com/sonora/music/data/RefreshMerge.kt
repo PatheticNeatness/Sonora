@@ -225,6 +225,14 @@ internal fun sameReleaseForUi(a: ReleaseDetail, b: ReleaseDetail): Boolean {
         a.genre != b.genre ||
         a.description != b.description ||
         a.isLibrary != b.isLibrary ||
+        a.catalogId != b.catalogId ||
+        a.artistId != b.artistId ||
+        a.appleMusicUrl != b.appleMusicUrl ||
+        a.recordLabel != b.recordLabel ||
+        a.copyright != b.copyright ||
+        a.audioTraits != b.audioTraits ||
+        a.isExplicit != b.isExplicit ||
+        a.isSingle != b.isSingle ||
         !sameArtworkUrl(a.artworkUrl, b.artworkUrl)
     ) {
         return false

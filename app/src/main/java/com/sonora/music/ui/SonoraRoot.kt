@@ -135,8 +135,16 @@ import kotlinx.coroutines.launch
 private sealed interface Route {
     data object Tabs : Route
     data class PlaylistRoute(val playlist: Playlist, val focusTrackKey: String? = null) : Route
-    data class AlbumRoute(val album: Album, val focusTrackKey: String? = null) : Route
-    data class ArtistRoute(val id: String, val name: String) : Route
+    data class AlbumRoute(
+        val album: Album,
+        val focusTrackKey: String? = null,
+        val previousRoute: Route? = null,
+    ) : Route
+    data class ArtistRoute(
+        val id: String,
+        val name: String,
+        val previousRoute: Route? = null,
+    ) : Route
     data class ChartsRoute(val type: String, val focusTrackKey: String? = null) : Route
     data class DownloadsRoute(val focusTrackKey: String? = null, val returnToSettings: Boolean = false) : Route
     data class HistoryRoute(val focusTrackKey: String? = null, val returnToSettings: Boolean = false) : Route
@@ -537,13 +545,19 @@ fun SonoraRoot() {
             }
         }
         val closeRoute: () -> Unit = {
-            val reopenSettings = when (val current = route) {
-                is Route.DownloadsRoute -> current.returnToSettings
-                is Route.HistoryRoute -> current.returnToSettings
-                else -> false
+            when (val current = route) {
+                is Route.AlbumRoute -> route = current.previousRoute ?: Route.Tabs
+                is Route.ArtistRoute -> route = current.previousRoute ?: Route.Tabs
+                is Route.DownloadsRoute -> {
+                    route = Route.Tabs
+                    if (current.returnToSettings) showSettings = true
+                }
+                is Route.HistoryRoute -> {
+                    route = Route.Tabs
+                    if (current.returnToSettings) showSettings = true
+                }
+                else -> route = Route.Tabs
             }
-            route = Route.Tabs
-            if (reopenSettings) showSettings = true
         }
         BackHandler(enabled = showLogin) { showLogin = false }
         BackHandler(enabled = nowPlayingOpen && !showLogin) { showNowPlaying = false }
@@ -669,6 +683,10 @@ fun SonoraRoot() {
                                         downloads = container.downloads,
                                         playback = container.playback,
                                         session = session,
+                                        compactMode = settings.downloadsCompactMode,
+                                        onToggleCompactMode = {
+                                            container.prefs.setDownloadsCompactMode(!settings.downloadsCompactMode)
+                                        },
                                         focusTrackKey = downloadsFocusTrackKey,
                                         onFocusHandled = { downloadsFocusTrackKey = null },
                                         onSignIn = { showLogin = true },
@@ -741,8 +759,10 @@ fun SonoraRoot() {
                             signedIn = session != null,
                             focusTrackKey = current.focusTrackKey,
                             onRequireSignIn = { showLogin = true },
-                            onBack = { route = Route.Tabs },
+                            onBack = closeRoute,
                             onOpenNowPlaying = openNowPlaying,
+                            onOpenAlbum = { route = Route.AlbumRoute(it, previousRoute = current) },
+                            onOpenArtist = { route = Route.ArtistRoute(it.id, it.name, previousRoute = current) },
                         )
                     }
                     is Route.ArtistRoute -> ScreenLayer(covered = detailCovered) {
@@ -754,9 +774,9 @@ fun SonoraRoot() {
                             downloads = container.downloads,
                             signedIn = session != null,
                             onRequireSignIn = { showLogin = true },
-                            onBack = { route = Route.Tabs },
+                            onBack = closeRoute,
                             onOpenNowPlaying = openNowPlaying,
-                            onOpenAlbum = { route = Route.AlbumRoute(it) },
+                            onOpenAlbum = { route = Route.AlbumRoute(it, previousRoute = current) },
                         )
                     }
                     is Route.ChartsRoute -> ScreenLayer(covered = detailCovered) {
@@ -780,6 +800,10 @@ fun SonoraRoot() {
                             downloads = container.downloads,
                             playback = container.playback,
                             session = session,
+                            compactMode = settings.downloadsCompactMode,
+                            onToggleCompactMode = {
+                                container.prefs.setDownloadsCompactMode(!settings.downloadsCompactMode)
+                            },
                             focusTrackKey = current.focusTrackKey,
                             onFocusHandled = {
                                 if (route is Route.DownloadsRoute) {
