@@ -591,10 +591,33 @@ fun SonoraRoot() {
         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val bottomOverlayClearance = navBarBottom + if (hasNowPlaying) 172.dp else 96.dp
 
+        val chromeSurfaceStyle = remember(
+            settings.chromeBarTintMode,
+            currentSong?.track?.artworkUrl,
+            settings.miniPlayerArtworkIntensityPercent,
+            settings.miniPlayerAnimateBackground,
+            settings.chromeBarEffect,
+            settings.miniPlayerOutlineEnabled,
+            settings.bottomBarOutlineEnabled,
+            settings.miniPlayerOutlineIntensityPercent,
+        ) {
+            ChromeSurfaceStyle(
+                tintMode = settings.chromeBarTintMode,
+                artworkUrl = currentSong?.track?.artworkUrl,
+                artworkBackground = settings.chromeBarTintMode == ChromeBarTintMode.ARTWORK,
+                artworkIntensityPercent = settings.miniPlayerArtworkIntensityPercent,
+                animateArtworkBackground = settings.miniPlayerAnimateBackground,
+                barEffect = settings.chromeBarEffect,
+                outlineEnabled = settings.miniPlayerOutlineEnabled || settings.bottomBarOutlineEnabled,
+                outlineIntensityPercent = settings.miniPlayerOutlineIntensityPercent,
+            )
+        }
+
         Box(modifier = Modifier.fillMaxSize().nestedScroll(chromeScrollConnection)) {
             CompositionLocalProvider(
                 LocalBottomOverlayPadding provides bottomOverlayClearance,
                 LocalShowDownloadQuality provides settings.showDownloadQualityBadge,
+                LocalChromeSurfaceStyle provides chromeSurfaceStyle,
             ) {
                 val tabsCovered = route != Route.Tabs || showSettings || nowPlayingOpen || showLogin
                 val pushOverlayOpen = route != Route.Tabs || showSettings

@@ -170,8 +170,20 @@ import com.sonora.music.playback.PlaybackUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+data class ChromeSurfaceStyle(
+    val tintMode: ChromeBarTintMode = ChromeBarTintMode.DEFAULT,
+    val artworkUrl: String? = null,
+    val artworkBackground: Boolean = false,
+    val artworkIntensityPercent: Int = 75,
+    val animateArtworkBackground: Boolean = true,
+    val barEffect: ChromeBarEffect = ChromeBarEffect.FLUID,
+    val outlineEnabled: Boolean = false,
+    val outlineIntensityPercent: Int = 40,
+)
+
 val LocalBottomOverlayPadding = compositionLocalOf { 0.dp }
 val LocalShowDownloadQuality = compositionLocalOf { true }
+val LocalChromeSurfaceStyle = compositionLocalOf { ChromeSurfaceStyle() }
 
 /**
  * Generates stable, duplicate-safe keys for LazyColumn items so sorting, filtering, or pinning
@@ -2264,6 +2276,43 @@ internal fun ListJumpOverlay(
     onJumpPlaying: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val style = LocalChromeSurfaceStyle.current
+    val baseChromeColors = LocalChromeBarColors.current ?: ChromeBarColors(
+        container = scheme.surfaceContainerHigh,
+        content = scheme.onSurface,
+        secondaryContent = scheme.onSurfaceVariant,
+        border = null,
+    )
+    val useArtworkTint = style.artworkBackground && !style.artworkUrl.isNullOrBlank() && style.artworkIntensityPercent > 0
+    val isTranslucent = useArtworkTint && style.barEffect.isTranslucent
+    val palette = if (useArtworkTint) rememberArtworkPalette(style.artworkUrl) else ArtworkColorPalette.Default
+    val effectiveColors = remember(baseChromeColors, palette, useArtworkTint, style.artworkIntensityPercent, style.barEffect) {
+        miniPlayerArtworkColors(baseChromeColors, palette, useArtworkTint, style.artworkIntensityPercent, style.barEffect)
+    }
+    val outlineSpec = remember(
+        style.outlineEnabled,
+        style.outlineIntensityPercent,
+        style.tintMode,
+        scheme,
+        palette,
+        useArtworkTint,
+        isTranslucent,
+    ) {
+        miniPlayerOutlineBorder(
+            enabled = style.outlineEnabled,
+            intensityPercent = style.outlineIntensityPercent,
+            tintMode = style.tintMode,
+            scheme = scheme,
+            palette = palette,
+            artworkActive = useArtworkTint,
+        ) ?: if (isTranslucent) {
+            1.0f to Color.White.copy(alpha = 0.22f)
+        } else null
+    }
+    val buttonContentColor by animateColorAsState(effectiveColors.content, tween(280), label = "jumpBtnContent")
+    val buttonBorder = outlineSpec?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) }
+
     AnimatedVisibility(
         visible = canScroll.value && topBarVisible.value,
         modifier = modifier,
@@ -2282,17 +2331,47 @@ internal fun ListJumpOverlay(
                     contentDescription = LocalStrings.current.jumpToPlaying,
                     enabled = canJumpToPlaying,
                     onClick = onJumpPlaying,
+                    containerColor = if (useArtworkTint) Color.Transparent else effectiveColors.container,
+                    contentColor = buttonContentColor,
+                    border = buttonBorder,
+                    useArtworkTint = useArtworkTint,
+                    isTranslucent = isTranslucent,
+                    palette = palette,
+                    baseContainer = baseChromeColors.container,
+                    artworkIntensityPercent = style.artworkIntensityPercent,
+                    animateArtworkBackground = style.animateArtworkBackground,
+                    barEffect = style.barEffect,
                 )
             }
             ListJumpButton(
                 icon = Icons.Rounded.KeyboardArrowUp,
                 contentDescription = "Jump to top",
                 onClick = onJumpTop,
+                containerColor = if (useArtworkTint) Color.Transparent else effectiveColors.container,
+                contentColor = buttonContentColor,
+                border = buttonBorder,
+                useArtworkTint = useArtworkTint,
+                isTranslucent = isTranslucent,
+                palette = palette,
+                baseContainer = baseChromeColors.container,
+                artworkIntensityPercent = style.artworkIntensityPercent,
+                animateArtworkBackground = style.animateArtworkBackground,
+                barEffect = style.barEffect,
             )
             ListJumpButton(
                 icon = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = "Jump to bottom",
                 onClick = onJumpBottom,
+                containerColor = if (useArtworkTint) Color.Transparent else effectiveColors.container,
+                contentColor = buttonContentColor,
+                border = buttonBorder,
+                useArtworkTint = useArtworkTint,
+                isTranslucent = isTranslucent,
+                palette = palette,
+                baseContainer = baseChromeColors.container,
+                artworkIntensityPercent = style.artworkIntensityPercent,
+                animateArtworkBackground = style.animateArtworkBackground,
+                barEffect = style.barEffect,
             )
         }
     }
@@ -2303,6 +2382,16 @@ private fun ListJumpButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
+    containerColor: Color,
+    contentColor: Color,
+    border: BorderStroke?,
+    useArtworkTint: Boolean,
+    isTranslucent: Boolean,
+    palette: ArtworkColorPalette,
+    baseContainer: Color,
+    artworkIntensityPercent: Int,
+    animateArtworkBackground: Boolean,
+    barEffect: ChromeBarEffect,
     enabled: Boolean = true,
 ) {
     Surface(
@@ -2310,12 +2399,23 @@ private fun ListJumpButton(
         enabled = enabled,
         modifier = Modifier.size(44.dp),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
+        color = containerColor,
+        contentColor = contentColor.copy(alpha = if (enabled) 1f else 0.38f),
+        border = border,
+        tonalElevation = if (useArtworkTint) 0.dp else 3.dp,
+        shadowElevation = if (isTranslucent) 0.dp else 6.dp,
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (useArtworkTint) {
+                MiniPlayerArtworkBackground(
+                    palette = palette,
+                    baseContainer = baseContainer,
+                    intensity = artworkIntensityPercent.coerceIn(0, 100) / 100f,
+                    animate = animateArtworkBackground,
+                    effect = barEffect,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
