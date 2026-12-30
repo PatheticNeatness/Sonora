@@ -125,6 +125,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -624,18 +625,23 @@ private fun ReleaseScreen(
         )
     }
 
+    val density = LocalDensity.current
     val listBottomPadding = LocalBottomOverlayPadding.current + 16.dp
     val listTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
+    var measuredTopBarHeight by remember(loadKey) { mutableStateOf(listTopPadding) }
     val canScroll = remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
     }
     val topBarVisible = remember(loadKey) { mutableStateOf(true) }
+    var jumpingToTop by remember(loadKey) { mutableStateOf(false) }
     LaunchedEffect(listState, loadKey) {
         topBarVisible.value = true
-        snapshotFlow { listState.isScrollInProgress to listState.canScrollBackward }
+        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollBackward, jumpingToTop) }
             .distinctUntilChanged()
-            .collect { (scrolling, canScrollBack) ->
-                if (scrolling) {
+            .collect { (scrolling, canScrollBack, isJumpingTop) ->
+                if (isJumpingTop) {
+                    topBarVisible.value = true
+                } else if (scrolling) {
                     if (showPlaylistSearch) focusManager.clearFocus()
                     if (canScrollBack && topBarVisible.value) {
                         topBarVisible.value = false
@@ -704,6 +710,11 @@ private fun ReleaseScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        if (size.height > 0) {
+                            measuredTopBarHeight = maxOf(listTopPadding, with(density) { size.height.toDp() })
+                        }
+                    }
                     .background(
                         Brush.verticalGradient(
                             0f to MaterialTheme.colorScheme.background,
@@ -863,9 +874,9 @@ private fun ReleaseScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().nestedScroll(topBarScrollConnection),
-                        // Keep the content stable when the animated top bar slides away.
+                        // Keep contentPadding strictly constant when the animated top bar hides or reappears.
                         contentPadding = PaddingValues(
-                            top = maxOf(listTopPadding, padding.calculateTopPadding()),
+                            top = measuredTopBarHeight,
                             bottom = listBottomPadding + padding.calculateBottomPadding(),
                         ),
                     ) {
@@ -1171,7 +1182,20 @@ private fun ReleaseScreen(
                 PlaylistJumpOverlay(
                     canScroll = canScroll,
                     topBarVisible = topBarVisible,
-                    onJumpTop = { scope.launch { listState.animateScrollToItem(0) } },
+                    onJumpTop = {
+                        scope.launch {
+                            jumpingToTop = true
+                            topBarVisible.value = true
+                            try {
+                                if (listState.firstVisibleItemIndex > 10) {
+                                    listState.scrollToItem(8)
+                                }
+                                listState.animateScrollToItem(0)
+                            } finally {
+                                jumpingToTop = false
+                            }
+                        }
+                    },
                     canJumpToPlaying = playingIndex >= 0,
                     onJumpPlaying = {
                         val target = sortedTracks.getOrNull(playingIndex) ?: return@PlaylistJumpOverlay

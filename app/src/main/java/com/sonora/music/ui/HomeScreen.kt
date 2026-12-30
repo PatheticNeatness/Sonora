@@ -62,7 +62,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -150,8 +152,10 @@ fun HomeScreen(
         repo.verifyHomeIfStale()?.let { updated -> data = updated }
     }
 
+    val density = LocalDensity.current
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val listTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
+    var measuredTopBarHeight by remember { mutableStateOf(listTopPadding) }
     val listState = rememberLazyListState()
     val topBarVisible = remember { mutableStateOf(true) }
     LaunchedEffect(listState) {
@@ -185,6 +189,11 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        if (size.height > 0) {
+                            measuredTopBarHeight = maxOf(listTopPadding, with(density) { size.height.toDp() })
+                        }
+                    }
                     .background(
                         Brush.verticalGradient(
                             0f to MaterialTheme.colorScheme.background,
@@ -249,7 +258,7 @@ fun HomeScreen(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        top = maxOf(listTopPadding, padding.calculateTopPadding()) + 4.dp,
+                        top = measuredTopBarHeight + 4.dp,
                         bottom = bottomOverlayPadding + padding.calculateBottomPadding() + 16.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
