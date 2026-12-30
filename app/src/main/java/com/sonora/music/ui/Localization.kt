@@ -1167,6 +1167,54 @@ class SonoraStrings(
             else -> "Popular"
         }
 
+    val reorderSongs: String
+        get() = when (languageCode) {
+            "ru" -> "Изменить порядок"
+            "fr" -> "Réorganiser les titres"
+            "ko" -> "곡 순서 변경"
+            else -> "Reorder songs"
+        }
+
+    val reorderSongsHint: String
+        get() = when (languageCode) {
+            "ru" -> "Перетаскивайте за полоски или используйте стрелки"
+            "fr" -> "Glissez la poignée ou utilisez les flèches"
+            "ko" -> "손잡이를 끌거나 화살표로 이동"
+            else -> "Drag handle or use arrows"
+        }
+
+    val resetTrackOrder: String
+        get() = when (languageCode) {
+            "ru" -> "Сбросить свой порядок"
+            "fr" -> "Réinitialiser l’ordre"
+            "ko" -> "사용자 지정 순서 초기화"
+            else -> "Reset custom order"
+        }
+
+    val playlistOrderSavedCloud: String
+        get() = when (languageCode) {
+            "ru" -> "Порядок треков обновлён."
+            "fr" -> "Ordre de la playlist mis à jour."
+            "ko" -> "플레이리스트 순서가 업데이트되었습니다."
+            else -> "Playlist order updated."
+        }
+
+    val playlistOrderSavedLocal: String
+        get() = when (languageCode) {
+            "ru" -> "Порядок сохранён в Sonora."
+            "fr" -> "Ordre enregistré dans Sonora."
+            "ko" -> "Sonora에 순서가 저장되었습니다."
+            else -> "Order saved in Sonora."
+        }
+
+    val playlistOrderResetNotice: String
+        get() = when (languageCode) {
+            "ru" -> "Пользовательский порядок сброшен."
+            "fr" -> "Ordre personnalisé réinitialisé."
+            "ko" -> "사용자 지정 순서가 초기화되었습니다."
+            else -> "Custom playlist order reset."
+        }
+
     fun progressPassedEffectLabel(effect: ProgressBarPassedEffect): String = when (effect) {
         ProgressBarPassedEffect.NONE -> when (languageCode) {
             "ru" -> "Выкл."

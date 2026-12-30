@@ -68,3 +68,58 @@ internal suspend fun findContainingPlaylist(
     }
     return null
 }
+
+/**
+ * Stable identity key used to persist custom playlist track ordering, preferring the playlist
+ * entry's [Track.libraryId] so duplicate occurrences of the same song stay distinct.
+ */
+internal fun playlistTrackOrderKey(track: Track): String =
+    track.libraryId?.takeIf { it.isNotBlank() } ?: track.stableKey
+
+/** Moves the item at [fromIndex] to [toIndex], returning a new list without mutating the source. */
+internal fun <T> List<T>.moveItem(fromIndex: Int, toIndex: Int): List<T> {
+    if (fromIndex == toIndex || fromIndex !in indices || toIndex !in indices) return this
+    val copy = toMutableList()
+    val moved = copy.removeAt(fromIndex)
+    copy.add(toIndex, moved)
+    return copy
+}
+
+/**
+ * Applies a saved [customOrderKeys] sequence onto [tracks] safely:
+ * - Duplicate songs are matched occurrence-by-occurrence via queues per key
+ * - Tracks removed from the playlist are ignored
+ * - Newly added tracks not yet present in [customOrderKeys] stay appended in their original order
+ */
+internal fun applyCustomTrackOrder(
+    tracks: List<Track>,
+    customOrderKeys: List<String>?,
+): List<Track> {
+    if (customOrderKeys.isNullOrEmpty() || tracks.size <= 1) return tracks
+    val byPrimaryKey = LinkedHashMap<String, ArrayDeque<Track>>()
+    val byStableKey = LinkedHashMap<String, ArrayDeque<Track>>()
+    for (track in tracks) {
+        byPrimaryKey.getOrPut(playlistTrackOrderKey(track)) { ArrayDeque() }.addLast(track)
+        byStableKey.getOrPut(track.stableKey) { ArrayDeque() }.addLast(track)
+    }
+    val used = java.util.IdentityHashMap<Track, Boolean>(tracks.size)
+    val ordered = ArrayList<Track>(tracks.size)
+
+    fun takeUnused(queue: ArrayDeque<Track>?): Track? {
+        if (queue == null) return null
+        while (queue.isNotEmpty()) {
+            val candidate = queue.removeFirst()
+            if (used.put(candidate, true) == null) return candidate
+        }
+        return null
+    }
+
+    for (key in customOrderKeys) {
+        val picked = takeUnused(byPrimaryKey[key]) ?: takeUnused(byStableKey[key])
+        if (picked != null) ordered += picked
+    }
+    for (track in tracks) {
+        if (used.put(track, true) == null) ordered += track
+    }
+    return ordered
+}

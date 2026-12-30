@@ -21,7 +21,11 @@ data class PlaylistOverride(
     val coverUri: String? = null,
     val title: String? = null,
     val description: String? = null,
-)
+    val customTrackOrder: List<String>? = null,
+) {
+    val isEmpty: Boolean
+        get() = coverUri == null && title == null && description == null && customTrackOrder == null
+}
 
 @Serializable
 data class PlaylistOverridesData(
@@ -95,7 +99,7 @@ class PlaylistOverridesStore(context: Context) {
         updateLocked { state ->
             val prev = state.overrides[playlistId] ?: return@updateLocked state
             val updated = prev.copy(coverUri = null)
-            val nextMap = if (updated.title == null && updated.description == null) {
+            val nextMap = if (updated.isEmpty) {
                 state.overrides - playlistId
             } else {
                 state.overrides + (playlistId to updated)
@@ -122,7 +126,31 @@ class PlaylistOverridesStore(context: Context) {
         updateLocked { state ->
             val prev = state.overrides[playlistId] ?: return@updateLocked state
             val updated = prev.copy(title = null, description = null)
-            val nextMap = if (updated.coverUri == null) state.overrides - playlistId else state.overrides + (playlistId to updated)
+            val nextMap = if (updated.isEmpty) state.overrides - playlistId else state.overrides + (playlistId to updated)
+            state.copy(overrides = nextMap)
+        }
+    }
+
+    fun saveTrackOrderOverride(playlistId: String, trackOrderKeys: List<String>) {
+        if (trackOrderKeys.isEmpty()) {
+            clearTrackOrderOverride(playlistId)
+            return
+        }
+        updateLocked { state ->
+            val prev = state.overrides[playlistId] ?: PlaylistOverride()
+            state.copy(
+                overrides = state.overrides + (
+                    playlistId to prev.copy(customTrackOrder = trackOrderKeys)
+                ),
+            )
+        }
+    }
+
+    fun clearTrackOrderOverride(playlistId: String) {
+        updateLocked { state ->
+            val prev = state.overrides[playlistId] ?: return@updateLocked state
+            val updated = prev.copy(customTrackOrder = null)
+            val nextMap = if (updated.isEmpty) state.overrides - playlistId else state.overrides + (playlistId to updated)
             state.copy(overrides = nextMap)
         }
     }
@@ -168,7 +196,7 @@ class PlaylistOverridesStore(context: Context) {
                 ov.coverUri?.takeUnless { it.startsWith("file:", ignoreCase = true) }
             }
             ov.copy(coverUri = resolvedUri)
-        }.filterValues { it.coverUri != null || it.title != null || it.description != null }
+        }.filterValues { !it.isEmpty }
 
         updateLocked { state ->
             state.copy(

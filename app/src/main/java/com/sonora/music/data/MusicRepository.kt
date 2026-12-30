@@ -399,13 +399,18 @@ class MusicRepository(
     }
 
     private fun applyReleaseOverride(detail: ReleaseDetail, id: String, library: Boolean): ReleaseDetail {
-        if (!library) return detail
         val ov = playlistOverrides.overrideFor(id) ?: return detail
-        return detail.copy(
-            title = ov.title?.takeIf { it.isNotBlank() } ?: detail.title,
-            description = ov.description ?: detail.description,
-            artworkUrl = ov.coverUri?.takeIf { it.isNotBlank() } ?: detail.artworkUrl,
-        )
+        val reorderedTracks = applyCustomTrackOrder(detail.tracks, ov.customTrackOrder)
+        return if (library) {
+            detail.copy(
+                title = ov.title?.takeIf { it.isNotBlank() } ?: detail.title,
+                description = ov.description ?: detail.description,
+                artworkUrl = ov.coverUri?.takeIf { it.isNotBlank() } ?: detail.artworkUrl,
+                tracks = reorderedTracks,
+            )
+        } else {
+            detail.copy(tracks = reorderedTracks)
+        }
     }
 
     fun activeStorefront(): String {
@@ -799,7 +804,7 @@ class MusicRepository(
             artworkUrl = playlist.artworkUrl ?: mappedTracks.firstNotNullOfOrNull { it.artworkUrl },
             trackCount = resolvedCount,
             description = playlist.description,
-            tracks = mappedTracks,
+            tracks = applyCustomTrackOrder(mappedTracks, playlistOverrides.overrideFor(id)?.customTrackOrder),
             isLibrary = library,
         )
         if (library) playlistMemos.value
@@ -1080,6 +1085,53 @@ class MusicRepository(
             invalidatePlaylistCaches(playlistId)
         }
         true
+    }
+
+    /**
+     * Reorders tracks in a playlist. For signed-in library playlists, attempts Apple Music cloud
+     * sync first and falls back safely to a persistent local order override in [playlistOverrides]
+     * if Apple rejects remote reordering (never destructively removing songs).
+     */
+    suspend fun reorderPlaylistTracks(
+        playlistId: String,
+        library: Boolean,
+        orderedTracks: List<Track>,
+    ): PlaylistEditResult = withContext(Dispatchers.IO) {
+        val orderKeys = orderedTracks.map(::playlistTrackOrderKey)
+        val syncedRemote = if (library && sessionStore.current != null) {
+            runCatching { api.reorderLibraryPlaylistTracks(playlistId, orderedTracks) }.isSuccess
+        } else {
+            false
+        }
+        if (syncedRemote) {
+            playlistOverrides.clearTrackOrderOverride(playlistId)
+        } else {
+            playlistOverrides.saveTrackOrderOverride(playlistId, orderKeys)
+        }
+        val key = releaseKey("playlist", playlistId, library)
+        val now = System.currentTimeMillis()
+        val updatedDetail = synchronized(cacheLock) {
+            val existing = releaseCache[key]?.value
+            if (existing != null) {
+                val updated = existing.copy(tracks = orderedTracks)
+                releaseCache[key] = CacheEntry(updated, now)
+                updated
+            } else {
+                null
+            }
+        }
+        if (updatedDetail != null) {
+            diskCache?.write("release_v3_$key", updatedDetail, ReleaseDetail.serializer(), now)
+        }
+        PlaylistEditResult(
+            syncedRemote = syncedRemote,
+            message = if (syncedRemote) "Playlist order updated." else "Order saved in Sonora.",
+        )
+    }
+
+    suspend fun clearPlaylistTrackOrderOverride(playlistId: String, library: Boolean) = withContext(Dispatchers.IO) {
+        playlistOverrides.clearTrackOrderOverride(playlistId)
+        invalidatePlaylistCaches(playlistId)
     }
 
     suspend fun restoreHiddenPlaylists() = withContext(Dispatchers.IO) {

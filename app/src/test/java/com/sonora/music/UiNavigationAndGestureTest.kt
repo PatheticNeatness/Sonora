@@ -11,6 +11,9 @@ import com.sonora.music.core.ProgressBarPassedEffect
 import com.sonora.music.core.SongDownloadFilter
 import com.sonora.music.core.Track
 import com.sonora.music.core.downloadIndex
+import com.sonora.music.data.applyCustomTrackOrder
+import com.sonora.music.data.moveItem
+import com.sonora.music.data.playlistTrackOrderKey
 import com.sonora.music.ui.ArtworkColorPalette
 import com.sonora.music.ui.filterLibrarySongs
 import com.sonora.music.ui.liftForPassedAccent
@@ -163,10 +166,41 @@ class UiNavigationAndGestureTest {
             assertTrue(s.progressPassedEffectTitle.isNotBlank())
             assertTrue(s.progressPassedEffectSubtitle.isNotBlank())
             assertTrue(s.popularTrackLabel.isNotBlank())
+            assertTrue(s.reorderSongs.isNotBlank())
+            assertTrue(s.reorderSongsHint.isNotBlank())
+            assertTrue(s.resetTrackOrder.isNotBlank())
+            assertTrue(s.playlistOrderSavedCloud.isNotBlank())
+            assertTrue(s.playlistOrderSavedLocal.isNotBlank())
+            assertTrue(s.playlistOrderResetNotice.isNotBlank())
             for (effect in ProgressBarPassedEffect.entries) {
                 assertTrue(s.progressPassedEffectLabel(effect).isNotBlank())
             }
         }
+    }
+
+    @Test
+    fun playlistReorderHelpersHandleMovesDuplicatesAdditionsAndRemovals() {
+        val t1 = Track(id = "1", libraryId = "i.1", title = "One", artist = "A")
+        val t2 = Track(id = "2", libraryId = "i.2", title = "Two", artist = "A")
+        val t3 = Track(id = "1", libraryId = "i.3", title = "One (Dup)", artist = "A")
+        val t4 = Track(id = "4", libraryId = "i.4", title = "Four (New)", artist = "A")
+
+        val moved = listOf(t1, t2, t3).moveItem(0, 2)
+        assertEquals(listOf(t2, t3, t1), moved)
+        // Out-of-bounds or same-index moves are safe no-ops.
+        assertEquals(listOf(t1, t2, t3), listOf(t1, t2, t3).moveItem(1, 1))
+        assertEquals(listOf(t1, t2, t3), listOf(t1, t2, t3).moveItem(-1, 2))
+        assertEquals(listOf(t1, t2, t3), listOf(t1, t2, t3).moveItem(0, 99))
+
+        // Saved custom order with a removed track ("i.deleted") and a newly added track (t4).
+        val savedKeys = listOf(
+            playlistTrackOrderKey(t3),
+            "i.deleted",
+            playlistTrackOrderKey(t1),
+            playlistTrackOrderKey(t2),
+        )
+        val applied = applyCustomTrackOrder(listOf(t1, t2, t3, t4), savedKeys)
+        assertEquals(listOf(t3, t1, t2, t4), applied)
     }
 
     @Test

@@ -28,6 +28,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,6 +74,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
@@ -87,6 +90,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,6 +99,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -114,6 +119,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -121,6 +127,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
@@ -129,10 +136,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -144,6 +153,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.Album
 import com.sonora.music.core.AlbumPopularTracks
@@ -161,6 +171,8 @@ import com.sonora.music.data.ChartsData
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.SyncCompletion
 import com.sonora.music.data.SyncCoordinator
+import com.sonora.music.data.moveItem
+import com.sonora.music.data.playlistTrackOrderKey
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
@@ -326,6 +338,10 @@ private fun ReleaseScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showRemoveDownloadsConfirm by remember { mutableStateOf(false) }
+    var reorderMode by remember(loadKey) { mutableStateOf(false) }
+    var reorderSaving by remember(loadKey) { mutableStateOf(false) }
+    var reorderDraft by remember(loadKey) { mutableStateOf<List<Pair<String, Track>>>(emptyList()) }
+    var reorderInitialKeys by remember(loadKey) { mutableStateOf<List<String>>(emptyList()) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var aboutSongTrack by remember { mutableStateOf<Track?>(null) }
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
@@ -907,9 +923,76 @@ private fun ReleaseScreen(
     val topBarVisible = remember(loadKey) { mutableStateOf(true) }
     var activeJumpCount by remember(loadKey) { mutableIntStateOf(0) }
     var jumpJob by remember(loadKey) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val reorderHasChanges = remember(reorderDraft, reorderInitialKeys) {
+        reorderDraft.map { it.first } != reorderInitialKeys
+    }
+    val hasCustomOrderOverride = !isAlbum && detail != null &&
+        overridesState.overrides[detail!!.id]?.customTrackOrder != null
+    fun enterReorderMode() {
+        val base = sortedTracks
+        if (isAlbum || base.size <= 1) return
+        focusManager.clearFocus()
+        playlistSearchQuery = ""
+        playlistSearchRevealed = false
+        val keys = stableOccurrenceKeys(base) { playlistTrackOrderKey(it) }
+        reorderDraft = keys.zip(base)
+        reorderInitialKeys = keys
+        reorderMode = true
+        topBarVisible.value = true
+    }
+    fun commitReorder() {
+        val releaseSnapshot = detail ?: return
+        if (reorderSaving) return
+        val newOrder = reorderDraft.map { it.second }
+        if (newOrder.isEmpty()) {
+            reorderMode = false
+            return
+        }
+        reorderSaving = true
+        scope.launch {
+            runUiCatching {
+                if (sortOption != SongSortOption.DEFAULT) {
+                    prefs.setPlaylistTrackSort(SongSortOption.DEFAULT)
+                }
+                repo.reorderPlaylistTracks(
+                    playlistId = releaseSnapshot.id,
+                    library = releaseSnapshot.isLibrary,
+                    orderedTracks = newOrder,
+                )
+            }.onSuccess { result ->
+                detail = releaseSnapshot.copy(tracks = newOrder)
+                onPlaylistMutated()
+                AppNoticeBus.show(
+                    if (result.syncedRemote) strings.playlistOrderSavedCloud else strings.playlistOrderSavedLocal,
+                )
+                reorderMode = false
+                reorderSaving = false
+            }.onFailure { err ->
+                reorderSaving = false
+                AppNoticeBus.show(err.message ?: strings.somethingWentWrong, long = true)
+            }
+        }
+    }
+    fun resetCustomTrackOrder() {
+        val releaseSnapshot = detail ?: return
+        scope.launch {
+            runUiCatching {
+                repo.clearPlaylistTrackOrderOverride(releaseSnapshot.id, releaseSnapshot.isLibrary)
+            }.onSuccess {
+                AppNoticeBus.show(strings.playlistOrderResetNotice)
+                onPlaylistMutated()
+                refreshTick++
+            }.onFailure { err ->
+                AppNoticeBus.show(err.message ?: strings.somethingWentWrong, long = true)
+            }
+        }
+    }
+    BackHandler(enabled = reorderMode && !reorderSaving) {
+        reorderMode = false
+    }
     LaunchedEffect(listState, loadKey) {
         topBarVisible.value = true
-        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollBackward, activeJumpCount > 0) }
+        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollBackward, activeJumpCount > 0 || reorderMode) }
             .distinctUntilChanged()
             .collect { (scrolling, canScrollBack, isJumping) ->
                 if (isJumping) {
@@ -1002,16 +1085,66 @@ private fun ReleaseScreen(
                     scrolledContainerColor = Color.Transparent,
                 ),
                 title = {
-                    Text(detail?.title ?: title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (reorderMode) {
+                        Column {
+                            Text(
+                                text = strings.reorderSongs,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = strings.reorderSongsHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        Text(detail?.title ?: title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    if (reorderMode) {
+                        IconButton(
+                            onClick = { if (!reorderSaving) reorderMode = false },
+                            enabled = !reorderSaving,
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = strings.cancel)
+                        }
+                    } else {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        }
                     }
                 },
                 actions = {
                     val strings = LocalStrings.current
-                    if (detail != null) {
+                    if (reorderMode) {
+                        FilledTonalButton(
+                            onClick = { commitReorder() },
+                            enabled = !reorderSaving && (reorderHasChanges || sortOption != SongSortOption.DEFAULT),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(end = 8.dp),
+                        ) {
+                            if (reorderSaving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(Modifier.size(6.dp))
+                            Text(strings.save)
+                        }
+                    } else if (detail != null) {
                         Box {
                             IconButton(onClick = { showSortMenu = true }) {
                                 Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = strings.sortBy)
@@ -1034,6 +1167,30 @@ private fun ReleaseScreen(
                                             prefs.setPlaylistTrackSort(option)
                                         },
                                     )
+                                }
+                                if (!isAlbum && sortedTracks.size > 1) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(vertical = 4.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(strings.reorderSongs) },
+                                        leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
+                                        onClick = {
+                                            showSortMenu = false
+                                            enterReorderMode()
+                                        },
+                                    )
+                                    if (hasCustomOrderOverride) {
+                                        DropdownMenuItem(
+                                            text = { Text(strings.resetTrackOrder) },
+                                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                            onClick = {
+                                                showSortMenu = false
+                                                resetCustomTrackOrder()
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1129,6 +1286,26 @@ private fun ReleaseScreen(
                                         )
                                     }
                                 }
+                                if (!isAlbum && sortedTracks.size > 1) {
+                                    DropdownMenuItem(
+                                        text = { Text(strings.reorderSongs) },
+                                        leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
+                                        onClick = {
+                                            showMenu = false
+                                            enterReorderMode()
+                                        },
+                                    )
+                                    if (hasCustomOrderOverride) {
+                                        DropdownMenuItem(
+                                            text = { Text(strings.resetTrackOrder) },
+                                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                            onClick = {
+                                                showMenu = false
+                                                resetCustomTrackOrder()
+                                            },
+                                        )
+                                    }
+                                }
                                 if (!isAlbum && pendingLicenseFixCount > 0) {
                                     DropdownMenuItem(
                                         text = { Text(strings.checkOfflineLicensesWithCount(pendingLicenseFixCount)) },
@@ -1216,6 +1393,18 @@ private fun ReleaseScreen(
                 loading && release == null -> AppLoading(label = strings.loadingTracksLabel, modifier = Modifier.align(Alignment.Center))
                 error != null && release == null -> ErrorState(error.orEmpty(), onRetry = { refreshTick++ }, modifier = Modifier.align(Alignment.Center))
                 release == null -> Unit
+                reorderMode -> PlaylistReorderList(
+                    draft = reorderDraft,
+                    initialFirstIndex = (listState.firstVisibleItemIndex - headerItemsCount)
+                        .coerceIn(0, (reorderDraft.size - 1).coerceAtLeast(0)),
+                    offlineByKey = offlineByKey,
+                    topPadding = measuredTopBarHeight,
+                    bottomPadding = listBottomPadding + padding.calculateBottomPadding(),
+                    onMove = { fromIndex, toIndex ->
+                        reorderDraft = reorderDraft.moveItem(fromIndex, toIndex)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
                 else -> HapticPullToRefreshBox(
                     isRefreshing = isSyncing,
                     onRefresh = { if (!isSyncing) onBackgroundSync() },
@@ -1761,7 +1950,7 @@ private fun ReleaseScreen(
                     }
                 }
             }
-            if (!isAlbum && release != null) {
+            if (!isAlbum && !reorderMode && release != null) {
                 fun runListJump(block: suspend () -> Unit) {
                     focusManager.clearFocus()
                     jumpJob?.cancel()
@@ -1794,6 +1983,278 @@ private fun ReleaseScreen(
                         .align(Alignment.BottomEnd)
                         .padding(end = 16.dp, bottom = LocalBottomOverlayPadding.current),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistReorderList(
+    draft: List<Pair<String, Track>>,
+    initialFirstIndex: Int,
+    offlineByKey: Map<String, com.sonora.music.core.OfflineTrack>,
+    topPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onMove: (fromIndex: Int, toIndex: Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val reorderListState = rememberLazyListState(initialFirstVisibleItemIndex = initialFirstIndex)
+    val currentDraft by rememberUpdatedState(draft)
+    val currentOnMove by rememberUpdatedState(onMove)
+
+    var draggedKey by remember { mutableStateOf<String?>(null) }
+    var draggedOffsetY by remember { mutableFloatStateOf(0f) }
+
+    fun performAnchoredMove(fromIndex: Int, toIndex: Int) {
+        if (fromIndex == toIndex || fromIndex !in currentDraft.indices || toIndex !in currentDraft.indices) return
+        val firstIdx = reorderListState.firstVisibleItemIndex
+        val firstOff = reorderListState.firstVisibleItemScrollOffset
+        currentOnMove(fromIndex, toIndex)
+        if (fromIndex == firstIdx || toIndex == firstIdx) {
+            reorderListState.requestScrollToItem(firstIdx, firstOff)
+        }
+    }
+
+    fun checkAndSwapIfCrossed() {
+        val activeKey = draggedKey ?: return
+        val visible = reorderListState.layoutInfo.visibleItemsInfo
+        val draggedInfo = visible.firstOrNull { it.key == activeKey } ?: return
+        val currentIndex = currentDraft.indexOfFirst { it.first == activeKey }
+        if (currentIndex < 0) return
+        val draggedCenterY = draggedInfo.offset + draggedInfo.size / 2f + draggedOffsetY
+
+        if (draggedOffsetY > 0f && currentIndex < currentDraft.lastIndex) {
+            val nextKey = currentDraft[currentIndex + 1].first
+            val nextInfo = visible.firstOrNull { it.key == nextKey }
+            if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) {
+                val delta = (nextInfo.offset - draggedInfo.offset).toFloat()
+                performAnchoredMove(currentIndex, currentIndex + 1)
+                draggedOffsetY -= delta
+                view.performSoftHaptic()
+            }
+        } else if (draggedOffsetY < 0f && currentIndex > 0) {
+            val prevKey = currentDraft[currentIndex - 1].first
+            val prevInfo = visible.firstOrNull { it.key == prevKey }
+            if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) {
+                val delta = (prevInfo.offset - draggedInfo.offset).toFloat()
+                performAnchoredMove(currentIndex, currentIndex - 1)
+                draggedOffsetY -= delta
+                view.performSoftHaptic()
+            }
+        }
+    }
+
+    // Smooth auto-scroll when dragging a song near the top or bottom edge of the viewport.
+    LaunchedEffect(draggedKey) {
+        val activeKey = draggedKey ?: return@LaunchedEffect
+        val edgeZonePx = with(density) { 88.dp.toPx() }
+        val maxSpeedPxPerSec = with(density) { 560.dp.toPx() }
+        var lastFrameMs = -1L
+        while (draggedKey == activeKey) {
+            var scrollStep = 0f
+            withFrameMillis { frameMs ->
+                val dtSec = if (lastFrameMs < 0L) 0f else ((frameMs - lastFrameMs).coerceIn(0L, 64L) / 1000f)
+                lastFrameMs = frameMs
+                val info = reorderListState.layoutInfo
+                val draggedInfo = info.visibleItemsInfo.firstOrNull { it.key == activeKey }
+                if (draggedInfo != null && dtSec > 0f) {
+                    val visualCenter = draggedInfo.offset + draggedInfo.size / 2f + draggedOffsetY
+                    val contentEnd = (info.viewportEndOffset - info.afterContentPadding).toFloat()
+                    scrollStep = when {
+                        visualCenter < edgeZonePx && reorderListState.canScrollBackward -> {
+                            val factor = ((edgeZonePx - visualCenter) / edgeZonePx).coerceIn(0f, 1f)
+                            -maxSpeedPxPerSec * factor * dtSec
+                        }
+                        visualCenter > contentEnd - edgeZonePx && reorderListState.canScrollForward -> {
+                            val factor = ((visualCenter - (contentEnd - edgeZonePx)) / edgeZonePx).coerceIn(0f, 1f)
+                            maxSpeedPxPerSec * factor * dtSec
+                        }
+                        else -> 0f
+                    }
+                }
+            }
+            if (scrollStep != 0f) {
+                val consumed = reorderListState.scrollBy(scrollStep)
+                if (consumed != 0f) {
+                    checkAndSwapIfCrossed()
+                }
+            }
+        }
+    }
+
+    LazyColumn(
+        state = reorderListState,
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            top = topPadding + 4.dp,
+            bottom = bottomPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        itemsIndexed(
+            items = draft,
+            key = { _, pair -> pair.first },
+            contentType = { _, _ -> "reorder-track" },
+        ) { index, (itemKey, rawTrack) ->
+            val track = offlineDisplayTrack(rawTrack, offlineByKey)
+            val isDragged = draggedKey == itemKey
+            val shape = RoundedCornerShape(14.dp)
+            Surface(
+                shape = shape,
+                color = if (isDragged) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                border = if (isDragged) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)) else null,
+                shadowElevation = if (isDragged) 10.dp else 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 1.dp)
+                    .zIndex(if (isDragged) 2f else 0f)
+                    .then(
+                        if (!isDragged) {
+                            Modifier.animateItem(
+                                fadeInSpec = null,
+                                fadeOutSpec = null,
+                                placementSpec = tween(170, easing = FastOutSlowInEasing),
+                            )
+                        } else Modifier,
+                    )
+                    .graphicsLayer {
+                        translationY = if (isDragged) draggedOffsetY else 0f
+                        val scale = if (isDragged) 1.02f else 1f
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = (index + 1).toString(),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isDragged) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isDragged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.size(width = 28.dp, height = 20.dp),
+                    )
+                    Artwork(
+                        url = track.artworkUrl,
+                        contentDescription = null,
+                        modifier = Modifier.size(44.dp),
+                        sizePx = 200,
+                        shape = RoundedCornerShape(10.dp),
+                        iconSize = 20.dp,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (isDragged) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (track.artist.isNotBlank()) {
+                            Text(
+                                text = track.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (index > 0) {
+                                    view.performSoftHaptic()
+                                    performAnchoredMove(index, index - 1)
+                                }
+                            },
+                            enabled = index > 0 && draggedKey == null,
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "Move up",
+                                tint = if (index > 0 && draggedKey == null) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (index < draft.lastIndex) {
+                                    view.performSoftHaptic()
+                                    performAnchoredMove(index, index + 1)
+                                }
+                            },
+                            enabled = index < draft.lastIndex && draggedKey == null,
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Move down",
+                                tint = if (index < draft.lastIndex && draggedKey == null) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .pointerInput(itemKey) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            view.performSoftHaptic()
+                                            draggedKey = itemKey
+                                            draggedOffsetY = 0f
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            if (draggedKey == itemKey) {
+                                                draggedOffsetY += dragAmount.y
+                                                checkAndSwapIfCrossed()
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            if (draggedKey == itemKey) {
+                                                draggedKey = null
+                                                draggedOffsetY = 0f
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            if (draggedKey == itemKey) {
+                                                draggedKey = null
+                                                draggedOffsetY = 0f
+                                            }
+                                        },
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DragHandle,
+                                contentDescription = "Drag to reorder",
+                                tint = if (isDragged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

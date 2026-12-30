@@ -1049,11 +1049,41 @@ fun TrackRow(
                     val metaText = listOf(subtitleText, inlineStatus)
                         .filter { it.isNotBlank() }
                         .joinToString(" · ")
+                        .ifBlank { track.artist.trim().ifBlank { albumArtist.trim() } }
                     val showPopularPill = isPopular && !isRemoving
                     val showInlineHeart = showFavoriteIndicator && isFavorited && !isRemoving
                     val showInlineSavedIcon = showDownload && isOffline && !showQualityRow
-                    if (showPopularPill || showInlineHeart || showInlineSavedIcon || showQualityRow || metaText.isNotBlank()) {
+                    if (showInlineHeart || showInlineSavedIcon || metaText.isNotBlank()) {
                         Spacer(Modifier.height(2.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            if (showInlineHeart) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Favorite,
+                                    contentDescription = strings.favoriteSong,
+                                    tint = FavoriteHeartColor.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                            if (showInlineSavedIcon) {
+                                SavedTrackIcon(downloadState, subtitleColor, Modifier.size(12.dp))
+                            }
+                            if (metaText.isNotBlank()) {
+                                Text(
+                                    text = metaText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isQueued || isDownloading) MaterialTheme.colorScheme.primary else subtitleColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    val hasStatusChip = unavailable || !statusBadge.isNullOrBlank()
+                    if (showPopularPill || showQualityRow || hasStatusChip) {
+                        Spacer(Modifier.height(3.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1085,83 +1115,66 @@ fun TrackRow(
                                     }
                                 }
                             }
-                            if (showInlineHeart) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Favorite,
-                                    contentDescription = strings.favoriteSong,
-                                    tint = FavoriteHeartColor.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(12.dp),
-                                )
-                            }
-                            if (showInlineSavedIcon) {
-                                SavedTrackIcon(downloadState, subtitleColor, Modifier.size(12.dp))
-                            } else if (showQualityRow) {
-                                SavedTrackIcon(downloadState, subtitleColor, Modifier.size(12.dp))
+                            if (unavailable) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Error,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(11.dp),
+                                        )
+                                        Text(
+                                            text = strings.notAvailableInRegion,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                            color = MaterialTheme.colorScheme.error,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            } else if (showQualityRow) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    SavedTrackIcon(downloadState, subtitleColor, Modifier.size(12.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                    ) {
+                                        Text(
+                                            text = downloadQualityTag.orEmpty(),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                }
+                            } else if (!statusBadge.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
                                 ) {
                                     Text(
-                                        text = downloadQualityTag.orEmpty(),
+                                        text = statusBadge,
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                     )
                                 }
                             }
-                            if (metaText.isNotBlank()) {
-                                Text(
-                                    text = metaText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isQueued || isDownloading) MaterialTheme.colorScheme.primary else subtitleColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                    if (unavailable) {
-                        Spacer(Modifier.height(3.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Error,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(11.dp),
-                                )
-                                Text(
-                                    text = strings.notAvailableInRegion,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                    color = MaterialTheme.colorScheme.error,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    } else if (!statusBadge.isNullOrBlank()) {
-                        Spacer(Modifier.height(3.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
-                        ) {
-                            Text(
-                                text = statusBadge,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                            )
                         }
                     }
                 } else {

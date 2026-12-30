@@ -1103,6 +1103,35 @@ class AppleMusicApi(
         )
     }
 
+    /**
+     * Attempts to persist a reordered track sequence on Apple Music's web API using `PUT`
+     * against the library playlist tracks relationship. Callers should fall back cleanly to
+     * local override storage if Apple's API rejects the mutation (e.g. 400/403/405).
+     */
+    suspend fun reorderLibraryPlaylistTracks(playlistId: String, tracks: List<Track>) {
+        val refs = tracks.mapNotNull { track ->
+            val libId = track.libraryId?.takeIf { it.isNotBlank() }
+            if (libId != null) {
+                buildJsonObject {
+                    put("id", libId)
+                    put("type", track.libraryEntityType?.takeIf { it.startsWith("library-") } ?: "library-songs")
+                }
+            } else {
+                trackToAppleRef(track)
+            }
+        }
+        if (refs.isEmpty()) throw AppleApiException(400, "No valid tracks to reorder.")
+        val payload = buildJsonObject {
+            put("data", buildJsonArray { refs.forEach { add(it) } })
+        }.toString()
+        request(
+            method = "PUT",
+            path = "/v1/me/library/playlists/$playlistId/tracks",
+            jsonBody = payload,
+            requiresSession = true,
+        )
+    }
+
     suspend fun deleteLibraryPlaylist(playlistId: String) {
         request(
             method = "DELETE",
