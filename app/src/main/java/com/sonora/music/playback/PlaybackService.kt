@@ -66,6 +66,8 @@ class PlaybackService : MediaSessionService() {
     private var audioDeviceCallback: AudioDeviceCallback? = null
     @Volatile
     private var lastPcm: AudioProcessor.AudioFormat? = null
+    @Volatile
+    private var lastMediaVolume: Float = 1f
     private val drmLock = Any()
     private val drmManagers = LinkedHashMap<String, DrmSessionManager>(8, 0.75f, true)
 
@@ -209,7 +211,9 @@ class PlaybackService : MediaSessionService() {
 
     private fun createDeck(id: Int, handleAudioFocus: Boolean): Deck {
         lateinit var deck: Deck
-        val processor = SoundEnhancementProcessor(container.prefs.settings.value.soundEnhancement)
+        val processor = SoundEnhancementProcessor(container.prefs.settings.value.soundEnhancement).apply {
+            mediaVolume = lastMediaVolume
+        }
         val tailAnalyzer = AudioTailAnalyzer { snapshot ->
             if (activeDeck === deck) {
                 container.playback.onLiveTailSnapshot(snapshot)
@@ -645,11 +649,18 @@ class PlaybackService : MediaSessionService() {
             }.distinctUntilChanged().combine(
                 container.playback.state.map { it.isPlaying }.distinctUntilChanged(),
             ) { selected, playing -> selected && playing }.distinctUntilChanged().collectLatest { enabled ->
-                while (enabled && isActive) {
+                if (!enabled) {
+                    lastMediaVolume = 1f
+                    activeDeck?.processor?.mediaVolume = 1f
+                    standbyDeck?.processor?.mediaVolume = 1f
+                    return@collectLatest
+                }
+                while (isActive) {
                     val volume = runCatching {
                         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                         audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
                     }.getOrDefault(1f)
+                    lastMediaVolume = volume
                     activeDeck?.processor?.mediaVolume = volume
                     standbyDeck?.processor?.mediaVolume = volume
                     delay(1000L)

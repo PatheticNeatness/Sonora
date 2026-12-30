@@ -52,7 +52,8 @@ internal class EnhancementAudioSink(
         if (pending == null) {
             tailAnalyzer?.analyze(buffer.duplicate())
             // The first queued frame can belong to the previous decoder buffer.
-            pendingTimeUs = presentationTimeUs - processor.bufferedFrames * 1_000_000L / sampleRate
+            val shifted = presentationTimeUs - processor.bufferedFrames * 1_000_000L / sampleRate
+            pendingTimeUs = if (presentationTimeUs >= 0L) shifted.coerceAtLeast(0L) else shifted
         }
         // The downstream sink can consume any prefix and request the same buffer
         // again. Keep its identity even if the user switches modes between writes.

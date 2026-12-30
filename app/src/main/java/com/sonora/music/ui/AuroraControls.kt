@@ -1,31 +1,42 @@
 package com.sonora.music.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.text.font.FontWeight
-import com.sonora.music.core.SoundEnhancementSettings
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sonora.music.core.AuroraSettings
 import com.sonora.music.core.AuroraTuning
 import com.sonora.music.core.HeadphoneSignature
+import com.sonora.music.core.SoundEnhancementSettings
 import com.sonora.music.core.auroraCenters
 import com.sonora.music.playback.AuroraResponse
 import java.util.Locale
@@ -33,53 +44,288 @@ import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
+internal fun auroraActiveSummary(tuning: AuroraTuning, s: SonoraStrings): String = when {
+    tuning.intensity > 0 -> "Aurora · ${tuning.intensity}%"
+    tuning.hasEqOrCorrection -> "Aurora · EQ"
+    tuning.noise > 0 -> "Aurora · ${s.audioText("Noise", "Шумопод.", "Bruit", "노이즈")} ${tuning.noise}%"
+    else -> "Aurora · 0%"
+}
+
+/**
+ * High-readability Classic vs Aurora engine switcher for Settings -> Sound & quality.
+ * Uses native Material 3 Expressive surface and container roles so contrast adapts to
+ * light, dark, wallpaper dynamic color, and custom seed palettes.
+ */
 @Composable
 internal fun SoundMethodTabs(settings: SoundEnhancementSettings, select: (Boolean) -> Unit) {
     val s = LocalStrings.current
     val scheme = MaterialTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.5f
-    val inactive = if (dark) Color(0xFF353535) else Color(0xFFE7E7E7)
-    val mutedText = if (dark) Color(0xFFC6C6C6) else Color(0xFF555555)
-    val classic = s.audioText("Classic", "Классика", "Classique", "클래식")
+    val view = LocalView.current
+    val classicTitle = s.audioText("Classic", "Классика", "Classique", "클래식")
+    val classicSubtitle = s.audioText(
+        "Adaptive modes & EQ presets",
+        "Адаптивные режимы и пресеты EQ",
+        "Modes adaptatifs et préréglages EQ",
+        "어댑티브 모드 및 EQ 프리셋",
+    )
+    val auroraSubtitle = s.audioText(
+        "Dynamic DSP, headphones & 10-band EQ",
+        "Динамический DSP, наушники и 10-полосный EQ",
+        "DSP dynamique, casque et EQ 10 bandes",
+        "다이내믹 DSP, 헤드폰 보정 및 10밴드 EQ",
+    )
     val aurora = settings.aurora.enabled
-    Row(
-        modifier = Modifier.fillMaxWidth().selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for (useAurora in listOf(false, true)) {
-            val selected = useAurora == aurora
-            val foreground = if (selected) scheme.onPrimary else mutedText
-            Tab(
-                selected = selected,
-                onClick = { select(useAurora) },
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                    .background(if (selected) scheme.primary else inactive)
-                    .heightIn(min = 52.dp),
-                selectedContentColor = foreground,
-                unselectedContentColor = foreground,
+    val statusBadgeText = when {
+        settings.compareDry -> s.compareDryActive
+        !settings.hasActiveProcessing -> s.effectBypass
+        aurora -> auroraActiveSummary(settings.aurora.tuning, s)
+        else -> "$classicTitle · ${s.audioText("Active", "Активно", "Actif", "사용 중")}"
+    }
+    val (badgeBg, badgeFg) = when {
+        settings.compareDry -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        !settings.hasActiveProcessing -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+        else -> scheme.primaryContainer to scheme.onPrimaryContainer
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = s.audioText("Sound engine", "Звуковой движок", "Moteur audio", "사운드 엔진"),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+            Surface(
+                shape = CircleShape,
+                color = badgeBg,
             ) {
-                Row(
-                    modifier = Modifier.padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                Text(
+                    text = statusBadgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = badgeFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            for (useAurora in listOf(false, true)) {
+                val selected = useAurora == aurora
+                val containerColor by animateColorAsState(
+                    targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                    animationSpec = tween(180),
+                    label = "soundMethodCardBg",
+                )
+                val borderColor by animateColorAsState(
+                    targetValue = if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.55f),
+                    animationSpec = tween(180),
+                    label = "soundMethodCardBorder",
+                )
+                val titleColor by animateColorAsState(
+                    targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                    animationSpec = tween(180),
+                    label = "soundMethodCardTitle",
+                )
+                val subtitleColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        scheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    } else {
+                        scheme.onSurfaceVariant
+                    },
+                    animationSpec = tween(180),
+                    label = "soundMethodCardSub",
+                )
+                val iconTint by animateColorAsState(
+                    targetValue = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                    animationSpec = tween(180),
+                    label = "soundMethodCardIcon",
+                )
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = containerColor,
+                    border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(18.dp))
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = {
+                                if (!selected) {
+                                    view.performSoftHaptic()
+                                    select(useAurora)
+                                }
+                            },
+                        ),
                 ) {
-                    if (selected) Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(
-                        if (useAurora) "Aurora" else classic,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 13.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (useAurora) Icons.Rounded.AutoAwesome else Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = if (useAurora) "Aurora" else classicTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                color = titleColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .background(scheme.primary, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = s.selected,
+                                        tint = scheme.onPrimary,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = if (useAurora) auroraSubtitle else classicSubtitle,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
+                            color = subtitleColor,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
     }
-    val method = if (aurora) "Aurora" else classic
-    val status = when {
-        settings.compareDry -> s.compareDryActive
-        !settings.hasActiveProcessing -> s.effectBypass
-        else -> s.audioText("Active", "Активно", "Actif", "사용 중")
+}
+
+/**
+ * Compact, translucent Material 3 pill switcher tailored for the fullscreen player's
+ * Audio Quality modal so switching between Classic and Aurora matches the glass card
+ * aesthetic without adding vertical clutter.
+ */
+@Composable
+internal fun CompactSoundMethodSelector(
+    settings: SoundEnhancementSettings,
+    select: (Boolean) -> Unit,
+) {
+    val s = LocalStrings.current
+    val scheme = MaterialTheme.colorScheme
+    val view = LocalView.current
+    val classicTitle = s.audioText("Classic", "Классика", "Classique", "클래식")
+    val aurora = settings.aurora.enabled
+
+    HorizontalDivider(
+        color = scheme.outlineVariant.copy(alpha = 0.28f),
+        modifier = Modifier.padding(vertical = 4.dp),
+    )
+    Surface(
+        shape = CircleShape,
+        color = scheme.surfaceContainerHighest.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (useAurora in listOf(false, true)) {
+                val selected = useAurora == aurora
+                val pillBg by animateColorAsState(
+                    targetValue = if (selected) scheme.primaryContainer else Color.Transparent,
+                    animationSpec = tween(180),
+                    label = "compactMethodBg",
+                )
+                val pillFg by animateColorAsState(
+                    targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                    animationSpec = tween(180),
+                    label = "compactMethodFg",
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = pillBg,
+                    border = if (selected) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.5f)) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 34.dp)
+                        .clip(CircleShape)
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = {
+                                if (!selected) {
+                                    view.performSoftHaptic()
+                                    select(useAurora)
+                                }
+                            },
+                        ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    ) {
+                        Icon(
+                            imageVector = if (useAurora) Icons.Rounded.AutoAwesome else Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = if (selected) scheme.primary else pillFg,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = if (useAurora) "Aurora" else classicTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = pillFg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = s.selected,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
-    Text("$method · $status", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
 }
 
 @Composable
@@ -94,7 +340,23 @@ internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -
     fun update(next: AuroraTuning) = change(settings.copy(tuning = next))
     var advanced by rememberSaveable { mutableStateOf(false) }
     var equalizer by rememberSaveable { mutableStateOf(false) }
-    Text("Aurora", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.AutoAwesome,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = "Aurora",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
     Hint(s.audioText(
         "Adapts bass and vocal presence to the mix, protects attacks and adds harmonics where treble rolls off.",
         "Подстраивает бас и вокал под запись, сохраняет атаки и добавляет гармоники при нехватке высоких частот.",
@@ -114,15 +376,28 @@ internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -
         Text(if (advanced) s.hide else s.advancedSound)
     }
     if (advanced) {
-        AuroraSlider(s.fullness, t.bass) { update(t.copy(bass = it)) }
-        AuroraSlider(s.vocalPresence, t.presence) { update(t.copy(presence = it)) }
-        AuroraSlider(s.stereoWidth, t.width) { update(t.copy(width = it)) }
-        AuroraSlider(s.detailLevel, t.detail) { update(t.copy(detail = it)) }
-        AuroraSlider(s.audioText("Attack", "Атака", "Attaque", "어택"), t.transients) { update(t.copy(transients = it)) }
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AuroraSlider(s.fullness, t.bass) { update(t.copy(bass = it)) }
+                AuroraSlider(s.vocalPresence, t.presence) { update(t.copy(presence = it)) }
+                AuroraSlider(s.stereoWidth, t.width) { update(t.copy(width = it)) }
+                AuroraSlider(s.detailLevel, t.detail) { update(t.copy(detail = it)) }
+                AuroraSlider(s.audioText("Attack", "Атака", "Attaque", "어택"), t.transients) { update(t.copy(transients = it)) }
+            }
+        }
     }
-    HorizontalDivider()
-    Text(s.audioText("Headphone correction", "Коррекция наушников", "Correction du casque", "헤드폰 보정"),
-        style = MaterialTheme.typography.titleMedium)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+    Text(
+        s.audioText("Headphone correction", "Коррекция наушников", "Correction du casque", "헤드폰 보정"),
+        style = MaterialTheme.typography.titleMedium,
+    )
     Hint(s.audioText("Choose what you hear before correction. These are general profiles.",
         "Выберите характер звука до коррекции. Это универсальные профили.",
         "Choisissez le son avant correction. Ces profils sont génériques.",
@@ -136,7 +411,15 @@ internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -
                 HeadphoneSignature.BRIGHT -> s.audioText("Too bright", "Резкие ВЧ", "Trop brillant", "고음 과다")
                 HeadphoneSignature.RECESSED_MIDS -> s.audioText("Distant vocals", "Далёкий вокал", "Voix en retrait", "묻히는 보컬")
             }
-            FilterChip(selected = t.headphones == h, onClick = { update(t.copy(headphones = h)) }, label = { Text(label) })
+            val selected = t.headphones == h
+            FilterChip(
+                selected = selected,
+                onClick = { update(t.copy(headphones = h)) },
+                label = { Text(label) },
+                leadingIcon = if (selected) {
+                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                } else null,
+            )
         }
     }
     ResponseGraph(t)
@@ -144,7 +427,7 @@ internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -
         Text(if (equalizer) s.hide else s.soundEqualizerTitle)
     }
     if (equalizer) EqualizerControls(t, ::update)
-    HorizontalDivider()
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
     ProfileControls(settings, change)
     TextButton(onClick = { update(AuroraTuning()) }) { Text(s.resetSound) }
 }
@@ -179,29 +462,60 @@ private fun EqualizerControls(t: AuroraTuning, update: (AuroraTuning) -> Unit) {
     val graphic = s.audioText("10 bands", "10 полос", "10 bandes", "10밴드")
     val parametric = s.audioText("Parametric", "Параметрический", "Paramétrique", "파라메트릭")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(!t.parametric, { update(t.copy(parametric = false)) }, { Text(graphic) })
-        FilterChip(t.parametric, { update(t.copy(parametric = true)) }, { Text(parametric) })
+        FilterChip(
+            selected = !t.parametric,
+            onClick = { update(t.copy(parametric = false)) },
+            label = { Text(graphic) },
+            leadingIcon = if (!t.parametric) {
+                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            } else null,
+        )
+        FilterChip(
+            selected = t.parametric,
+            onClick = { update(t.copy(parametric = true)) },
+            label = { Text(parametric) },
+            leadingIcon = if (t.parametric) {
+                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            } else null,
+        )
     }
-    if (t.parametric) {
+    if (t.parametric && t.bands.isNotEmpty()) {
         var index by rememberSaveable { mutableIntStateOf(0) }
+        val safeIndex = index.coerceIn(0, t.bands.lastIndex)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             t.bands.forEachIndexed { i, band ->
-                FilterChip(index == i, { index = i }, { Text("${i+1} · ${band.hz} Hz") })
+                val selected = safeIndex == i
+                FilterChip(
+                    selected = selected,
+                    onClick = { index = i },
+                    label = { Text("${i + 1} · ${band.hz} Hz") },
+                    leadingIcon = if (selected) {
+                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                )
             }
         }
-        val band = t.bands[index]
+        val band = t.bands[safeIndex]
         fun edit(hz: Int = band.hz, db: Int = band.db, q: Int = band.qTenths) {
             val bands = t.bands.toMutableList()
-            bands[index] = band.copy(hz = hz, db = db, qTenths = q)
+            bands[safeIndex] = band.copy(hz = hz, db = db, qTenths = q)
             update(t.copy(bands = bands))
         }
         fun hz(x: Int) = (30 * 600.0.pow(x / 1000.0)).roundToInt()
         val x = (1000 * ln(band.hz / 30.0) / ln(600.0)).roundToInt()
-        AuroraSlider(s.audioText("Frequency", "Частота", "Fréquence", "주파수"),
-            x, 0..1000, 0, { "${if (it == x) band.hz else hz(it)} Hz" }) { edit(hz = hz(it)) }
-        AuroraSlider(s.audioText("Gain", "Усиление", "Gain", "게인"),
-            band.db, -9..9, 17, { "$it dB" }) { edit(db = it) }
-        AuroraSlider("Q", band.qTenths, 3..60, 56, { "%.1f".format(Locale.ROOT, it / 10.0) }) { edit(q = it) }
+        key(safeIndex) {
+            AuroraSlider(
+                s.audioText("Frequency", "Частота", "Fréquence", "주파수"),
+                x, 0..1000, 0, { "${if (it == x) band.hz else hz(it)} Hz" },
+            ) { edit(hz = hz(it)) }
+            AuroraSlider(
+                s.audioText("Gain", "Усиление", "Gain", "게인"),
+                band.db, -9..9, 17, { "$it dB" },
+            ) { edit(db = it) }
+            AuroraSlider(
+                "Q", band.qTenths, 3..60, 56, { "%.1f".format(Locale.ROOT, it / 10.0) },
+            ) { edit(q = it) }
+        }
     } else {
         for ((i, hz) in auroraCenters.withIndex()) {
             AuroraSlider("$hz Hz", t.graphic[i], -9..9, 17, { "$it dB" }) { db ->
@@ -215,8 +529,13 @@ private fun EqualizerControls(t: AuroraTuning, update: (AuroraTuning) -> Unit) {
             "Baisse le niveau pour compenser les amplifications.", "EQ 증폭에 맞춰 레벨을 낮춥니다."),
         t.autoPreamp,
     ) { update(t.copy(autoPreamp = it)) }
-    AuroraSlider(s.audioText("Balance", "Баланс", "Balance", "밸런스"), t.balance, -100..100, 39,
-        { if (it == 0) "0" else if (it < 0) "L ${-it}%" else "R $it%" }) { update(t.copy(balance = it)) }
+    AuroraSlider(
+        s.audioText("Balance", "Баланс", "Balance", "밸런스"),
+        t.balance,
+        -100..100,
+        39,
+        { if (it == 0) "0" else if (it < 0) "L ${-it}%" else "R $it%" },
+    ) { update(t.copy(balance = it)) }
 }
 
 @Composable
@@ -263,27 +582,59 @@ private fun ResponseGraph(t: AuroraTuning) {
 private fun ProfileControls(a: AuroraSettings, change: (AuroraSettings) -> Unit) {
     val s = LocalStrings.current
     var name by rememberSaveable { mutableStateOf("") }
-    Text(s.audioText("My profiles", "Мои профили", "Mes profils", "내 프로필"), style = MaterialTheme.typography.titleMedium)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            s.audioText("My profiles", "Мои профили", "Mes profils", "내 프로필"),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            text = "${a.profiles.size}/${AuroraSettings.MAX_PROFILES}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     for (profile in a.profiles) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        val activeProfile = profile.tuning == a.tuning
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(
-                selected = profile.tuning == a.tuning,
+                selected = activeProfile,
                 onClick = { change(a.copy(tuning = profile.tuning)) },
-                label = { Text(profile.name) }, modifier = Modifier.weight(1f),
+                leadingIcon = if (activeProfile) {
+                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                } else null,
+                label = { Text(profile.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.weight(1f),
             )
             TextButton(onClick = { change(a.copy(profiles = a.profiles - profile)) }) { Text(s.delete) }
         }
     }
     if (a.profiles.size < AuroraSettings.MAX_PROFILES) {
         OutlinedTextField(
-            value = name, onValueChange = { name = it.take(32) }, singleLine = true,
+            value = name,
+            onValueChange = { name = it.take(32) },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth(),
-            label = { Text(s.audioText("New profile name", "Имя нового профиля", "Nom du nouveau profil", "새 프로필 이름")) },
+            label = {
+                Text(
+                    s.audioText("New profile name", "Имя нового профиля", "Nom du nouveau profil", "새 프로필 이름"),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
             trailingIcon = {
-                TextButton(enabled = name.isNotBlank() && a.profiles.none { it.name == name.trim() }, onClick = {
-                    change(a.saveProfile(name))
-                    name = ""
-                }) { Text(s.save) }
+                TextButton(
+                    enabled = name.isNotBlank() && a.profiles.none { it.name == name.trim() },
+                    onClick = {
+                        change(a.saveProfile(name))
+                        name = ""
+                    },
+                ) { Text(s.save) }
             },
         )
     }

@@ -21,7 +21,7 @@ internal class PreciseCoefficients(
             val im = c1 * y + c2 * 2 * x * y
             return re * re + im * im
         }
-        return 10 * log10(power(b0, b1, b2) / power(1.0, a1, a2))
+        return 10 * log10((power(b0, b1, b2) / power(1.0, a1, a2).coerceAtLeast(1e-18)).coerceAtLeast(1e-18))
     }
 }
 

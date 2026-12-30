@@ -34,6 +34,14 @@ data class AuroraTuning(
     val balance: Int = 0,
     val autoPreamp: Boolean = true,
 ) {
+    val hasEqOrCorrection: Boolean
+        get() = headphones != HeadphoneSignature.NEUTRAL ||
+            balance != 0 ||
+            if (parametric) bands.any { it.db != 0 } else graphic.any { it != 0 }
+
+    val hasAnyEffect: Boolean
+        get() = intensity > 0 || noise > 0 || hasEqOrCorrection
+
     fun normalized() = copy(
         intensity = intensity.coerceIn(0, 100),
         bass = bass.coerceIn(0, 100),

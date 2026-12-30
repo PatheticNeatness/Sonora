@@ -623,7 +623,7 @@ fun NowPlayingScreen(
                                     when {
                                         !active -> strings.effectBypass
                                         effects.compareDry -> strings.compareDry
-                                        effects.aurora.enabled -> "Aurora · ${effects.aurora.tuning.intensity}%"
+                                        effects.aurora.enabled -> auroraActiveSummary(effects.aurora.tuning, strings)
                                         effects.adaptive.active && effects.eqActive ->
                                             "$mode + ${strings.soundPresetLabel(effects.preset)} · ${effects.strengthPercent}%"
                                         effects.adaptive.active -> "$mode · ${effects.adaptive.intensity}%"
@@ -631,7 +631,7 @@ fun NowPlayingScreen(
                                     },
                                 )
                                 if (supportsEffects && !sink.offload) {
-                                    SoundMethodTabs(effects, playback::selectAurora)
+                                    CompactSoundMethodSelector(effects, playback::selectAurora)
                                 }
                             } ?: QualityDetailRow("AudioTrack", strings.unknownOutput)
                         }

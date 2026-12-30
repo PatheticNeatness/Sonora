@@ -133,15 +133,16 @@ internal class SoundEnhancementProcessor(
     }
 
     private fun ByteBuffer.writeSample(value: Float, encoding: Int) {
+        val safe = if (value.isFinite()) value else 0f
         when (encoding) {
-            C.ENCODING_PCM_16BIT -> putShort((value * 32768f).roundToInt().coerceIn(-32768, 32767).toShort())
+            C.ENCODING_PCM_16BIT -> putShort((safe * 32768f).roundToInt().coerceIn(-32768, 32767).toShort())
             C.ENCODING_PCM_24BIT -> {
-                val sample = (value * 8388608f).roundToInt().coerceIn(-8388608, 8388607)
+                val sample = (safe * 8388608f).roundToInt().coerceIn(-8388608, 8388607)
                 put(sample.toByte())
                 putShort((sample shr 8).toShort())
             }
-            C.ENCODING_PCM_32BIT -> putInt((value * 2147483648f).roundToInt())
-            else -> putFloat(value)
+            C.ENCODING_PCM_32BIT -> putInt((safe * 2147483648f).roundToInt())
+            else -> putFloat(safe)
         }
     }
 

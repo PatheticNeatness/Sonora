@@ -327,4 +327,56 @@ class AuroraTest {
         val louder = render(x, defaults.copy(preserveVolume = false))
         assertTrue(rms(louder) / rms(open) in 1.07..1.15)
     }
+
+    @Test fun auroraSummaryAndNonFiniteSafetyAndClampedTimestamps() {
+        val en = com.sonora.music.ui.stringsFor(AppLanguage.ENGLISH)
+        assertEquals("Aurora · 55%", com.sonora.music.ui.auroraActiveSummary(defaults, en))
+        assertEquals(
+            "Aurora · EQ",
+            com.sonora.music.ui.auroraActiveSummary(
+                flat.copy(headphones = HeadphoneSignature.BRIGHT),
+                en,
+            ),
+        )
+        assertEquals(
+            "Aurora · Noise 40%",
+            com.sonora.music.ui.auroraActiveSummary(flat.copy(noise = 40), en),
+        )
+        assertEquals("Aurora · 0%", com.sonora.music.ui.auroraActiveSummary(flat, en))
+        assertFalse(flat.hasAnyEffect)
+        assertTrue(flat.copy(balance = 10).hasEqOrCorrection)
+
+        // Verify non-finite PCM samples cannot crash integer encoders.
+        val p = SoundEnhancementProcessor(settings(flat))
+        val fmt = AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_FLOAT)
+        p.configure(fmt)
+        p.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        val bad = ByteBuffer.allocateDirect(8).order(ByteOrder.LITTLE_ENDIAN)
+            .putFloat(Float.NaN).putFloat(Float.POSITIVE_INFINITY).apply { flip() }
+        p.queueInput(bad)
+        p.queueEndOfStream()
+        val out = p.output.order(ByteOrder.LITTLE_ENDIAN)
+        while (out.hasRemaining()) assertTrue(out.float.isFinite())
+
+        // Verify EnhancementAudioSink never emits a negative timestamp when look-ahead exceeds early pts.
+        val observedPts = mutableListOf<Long>()
+        val sink = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(AudioSink::class.java)) { _, method, args ->
+            when (method.name) {
+                "handleBuffer" -> {
+                    observedPts += args[1] as Long
+                    (args[0] as ByteBuffer).apply { position(limit()) }
+                    true
+                }
+                else -> null
+            }
+        } as AudioSink
+        val wrapper = EnhancementAudioSink(sink, SoundEnhancementProcessor(settings(flat))) {}
+        val fmt16 = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setSampleRate(48000)
+            .setPcmEncoding(C.ENCODING_PCM_16BIT).setChannelCount(2).build()
+        wrapper.configure(AudioSink.AudioSinkConfig.Builder(fmt16).build())
+        assertTrue(wrapper.handleBuffer(ByteBuffer.allocateDirect(96 * 4), 0L, 1))
+        assertTrue(wrapper.handleBuffer(ByteBuffer.allocateDirect(904 * 4), 500L, 1))
+        assertTrue(observedPts.isNotEmpty())
+        assertTrue(observedPts.all { it >= 0L })
+    }
 }
