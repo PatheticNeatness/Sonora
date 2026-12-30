@@ -3052,6 +3052,7 @@ private fun FloatingBarsLivePreview(
                             Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
                             Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
                             Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
                         }
                     }
                 }

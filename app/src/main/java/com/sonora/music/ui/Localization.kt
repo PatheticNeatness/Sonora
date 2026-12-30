@@ -2973,6 +2973,274 @@ class SonoraStrings(
         "ko" -> if (currentlyGrid) "앨범을 목록으로 보기" else "앨범을 그리드로 보기"
         else -> if (currentlyGrid) "Show albums as list" else "Show albums as grid"
     }
+
+    // ── Listening History ────────────────────────────────────────
+    val tabHistory: String
+        get() = when (languageCode) {
+            "ru" -> "История"
+            "fr" -> "Historique"
+            "ko" -> "기록"
+            else -> "History"
+        }
+
+    val listeningHistoryTitle: String
+        get() = when (languageCode) {
+            "ru" -> "История прослушиваний"
+            "fr" -> "Historique d’écoute"
+            "ko" -> "재생 기록"
+            else -> "Listening history"
+        }
+
+    val historyRecentTab: String
+        get() = when (languageCode) {
+            "ru" -> "Недавние"
+            "fr" -> "Récents"
+            "ko" -> "최근"
+            else -> "Recent"
+        }
+
+    val historyMostPlayedTab: String
+        get() = when (languageCode) {
+            "ru" -> "Чаще всего"
+            "fr" -> "Les plus écoutés"
+            "ko" -> "자주 들은 곡"
+            else -> "Most played"
+        }
+
+    val historySearchPlaceholder: String
+        get() = when (languageCode) {
+            "ru" -> "Поиск в истории…"
+            "fr" -> "Rechercher dans l’historique…"
+            "ko" -> "기록 검색…"
+            else -> "Search history…"
+        }
+
+    val noHistoryYet: String
+        get() = when (languageCode) {
+            "ru" -> "История прослушиваний пуста"
+            "fr" -> "Aucun historique d’écoute"
+            "ko" -> "재생 기록이 없습니다"
+            else -> "No listening history yet"
+        }
+
+    val noHistoryMessage: String
+        get() = when (languageCode) {
+            "ru" -> "Прослушанные треки появятся здесь с датой и количеством прослушиваний."
+            "fr" -> "Les titres que vous écoutez apparaîtront ici avec la date et le nombre d’écoutes."
+            "ko" -> "감상한 곡들이 날짜와 재생 횟수와 함께 여기에 표시됩니다."
+            else -> "Songs you listen to will appear here with the date and how many times you played them."
+        }
+
+    val noHistorySearchResults: String
+        get() = when (languageCode) {
+            "ru" -> "В истории ничего не найдено"
+            "fr" -> "Aucun titre correspondant dans l’historique"
+            "ko" -> "기록에서 일치하는 곡이 없습니다"
+            else -> "No matching tracks in history"
+        }
+
+    val clearHistory: String
+        get() = when (languageCode) {
+            "ru" -> "Очистить историю"
+            "fr" -> "Effacer l’historique"
+            "ko" -> "기록 지우기"
+            else -> "Clear history"
+        }
+
+    val clearHistoryConfirmTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Очистить историю прослушиваний?"
+            "fr" -> "Effacer l’historique d’écoute ?"
+            "ko" -> "재생 기록을 지울까요?"
+            else -> "Clear listening history?"
+        }
+
+    val clearHistoryConfirmMessage: String
+        get() = when (languageCode) {
+            "ru" -> "Все сохранённые даты и счётчики прослушиваний на этом устройстве будут удалены."
+            "fr" -> "Toutes les dates et compteurs d’écoute enregistrés sur cet appareil seront supprimés."
+            "ko" -> "이 기기에 저장된 모든 재생 날짜와 재생 횟수가 삭제됩니다."
+            else -> "This removes all saved listening dates and play counts on this device."
+        }
+
+    val removeFromHistory: String
+        get() = when (languageCode) {
+            "ru" -> "Убрать из истории"
+            "fr" -> "Retirer de l’historique"
+            "ko" -> "기록에서 제거"
+            else -> "Remove from history"
+        }
+
+    val historyClearedNotice: String
+        get() = when (languageCode) {
+            "ru" -> "История прослушиваний очищена"
+            "fr" -> "Historique d’écoute effacé"
+            "ko" -> "재생 기록을 지웠습니다"
+            else -> "Listening history cleared"
+        }
+
+    val findInHistory: String
+        get() = when (languageCode) {
+            "ru" -> "Найти в истории"
+            "fr" -> "Voir dans l’historique"
+            "ko" -> "기록에서 찾기"
+            else -> "Find in History"
+        }
+
+    fun playCountText(count: Int): String = when (languageCode) {
+        "ru" -> {
+            val mod100 = kotlin.math.abs(count) % 100
+            val mod10 = mod100 % 10
+            val word = when {
+                mod100 in 11..14 -> "раз"
+                mod10 in 2..4 -> "раза"
+                else -> "раз"
+            }
+            "$count $word"
+        }
+        "fr" -> if (count == 1) "1 écoute" else "$count écoutes"
+        "ko" -> "${count}회"
+        else -> if (count == 1) "1 play" else "$count plays"
+    }
+
+    fun historySummary(totalPlays: Int, uniqueTracks: Int): String = when (languageCode) {
+        "ko" -> "총 ${playCountText(totalPlays)} · ${trackCountText(uniqueTracks)}"
+        else -> "${playCountText(totalPlays)} · ${trackCountText(uniqueTracks)}"
+    }
+
+    fun historyDayPlaysBadge(dayPlays: Int, isToday: Boolean): String = when (languageCode) {
+        "ru" -> if (isToday) "${dayPlays}× сегодня" else "${dayPlays}× в этот день"
+        "fr" -> if (isToday) "${dayPlays}× aujourd’hui" else "${dayPlays}× ce jour-là"
+        "ko" -> if (isToday) "오늘 ${dayPlays}회" else "이날 ${dayPlays}회"
+        else -> if (isToday) "${dayPlays}× today" else "${dayPlays}× that day"
+    }
+
+    private fun historyLocale(): Locale = when (languageCode) {
+        "ru" -> Locale.forLanguageTag("ru")
+        "fr" -> Locale.FRENCH
+        "ko" -> Locale.KOREAN
+        else -> Locale.ENGLISH
+    }
+
+    fun formatHistoryDayHeader(
+        dayStartMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): String {
+        val locale = historyLocale()
+        val calNow = java.util.Calendar.getInstance(timeZone).apply { timeInMillis = nowMs }
+        val calDay = java.util.Calendar.getInstance(timeZone).apply { timeInMillis = dayStartMs }
+        val sameDay = calNow.get(java.util.Calendar.YEAR) == calDay.get(java.util.Calendar.YEAR) &&
+            calNow.get(java.util.Calendar.DAY_OF_YEAR) == calDay.get(java.util.Calendar.DAY_OF_YEAR)
+        val calYesterday = java.util.Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }
+        val yesterday = calYesterday.get(java.util.Calendar.YEAR) == calDay.get(java.util.Calendar.YEAR) &&
+            calYesterday.get(java.util.Calendar.DAY_OF_YEAR) == calDay.get(java.util.Calendar.DAY_OF_YEAR)
+        val sameYear = calNow.get(java.util.Calendar.YEAR) == calDay.get(java.util.Calendar.YEAR)
+
+        return when {
+            sameDay -> when (languageCode) {
+                "ru" -> "Сегодня"
+                "fr" -> "Aujourd’hui"
+                "ko" -> "오늘"
+                else -> "Today"
+            }
+            yesterday -> when (languageCode) {
+                "ru" -> "Вчера"
+                "fr" -> "Hier"
+                "ko" -> "어제"
+                else -> "Yesterday"
+            }
+            sameYear -> {
+                val pattern = when (languageCode) {
+                    "ru" -> "EEE, d MMM"
+                    "fr" -> "EEE d MMM"
+                    "ko" -> "M월 d일 (E)"
+                    else -> "EEE, MMM d"
+                }
+                val fmt = java.text.SimpleDateFormat(pattern, locale).apply { this.timeZone = timeZone }
+                fmt.format(java.util.Date(dayStartMs)).replaceFirstChar { ch ->
+                    if (ch.isLowerCase()) ch.titlecase(locale) else ch.toString()
+                }
+            }
+            else -> {
+                val pattern = when (languageCode) {
+                    "ru" -> "d MMM yyyy"
+                    "fr" -> "d MMM yyyy"
+                    "ko" -> "yyyy년 M월 d일"
+                    else -> "MMM d, yyyy"
+                }
+                val fmt = java.text.SimpleDateFormat(pattern, locale).apply { this.timeZone = timeZone }
+                fmt.format(java.util.Date(dayStartMs))
+            }
+        }
+    }
+
+    fun formatHistoryTime(
+        timestampMs: Long,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): String {
+        val fmt = java.text.SimpleDateFormat("HH:mm", historyLocale()).apply { this.timeZone = timeZone }
+        return fmt.format(java.util.Date(timestampMs))
+    }
+
+    fun formatHistoryDateTime(
+        timestampMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): String {
+        if (timestampMs <= 0L) return ""
+        val locale = historyLocale()
+        val calNow = java.util.Calendar.getInstance(timeZone).apply { timeInMillis = nowMs }
+        val calThen = java.util.Calendar.getInstance(timeZone).apply { timeInMillis = timestampMs }
+        val sameDay = calNow.get(java.util.Calendar.YEAR) == calThen.get(java.util.Calendar.YEAR) &&
+            calNow.get(java.util.Calendar.DAY_OF_YEAR) == calThen.get(java.util.Calendar.DAY_OF_YEAR)
+        val calYesterday = java.util.Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }
+        val yesterday = calYesterday.get(java.util.Calendar.YEAR) == calThen.get(java.util.Calendar.YEAR) &&
+            calYesterday.get(java.util.Calendar.DAY_OF_YEAR) == calThen.get(java.util.Calendar.DAY_OF_YEAR)
+        val sameYear = calNow.get(java.util.Calendar.YEAR) == calThen.get(java.util.Calendar.YEAR)
+        val timeText = formatHistoryTime(timestampMs, timeZone)
+
+        return when {
+            sameDay -> when (languageCode) {
+                "ru" -> "Сегодня, $timeText"
+                "fr" -> "Aujourd’hui, $timeText"
+                "ko" -> "오늘 $timeText"
+                else -> "Today, $timeText"
+            }
+            yesterday -> when (languageCode) {
+                "ru" -> "Вчера, $timeText"
+                "fr" -> "Hier, $timeText"
+                "ko" -> "어제 $timeText"
+                else -> "Yesterday, $timeText"
+            }
+            sameYear -> {
+                val pattern = when (languageCode) {
+                    "ru" -> "d MMM, HH:mm"
+                    "fr" -> "d MMM, HH:mm"
+                    "ko" -> "M월 d일 HH:mm"
+                    else -> "MMM d, HH:mm"
+                }
+                java.text.SimpleDateFormat(pattern, locale).apply { this.timeZone = timeZone }
+                    .format(java.util.Date(timestampMs))
+            }
+            else -> {
+                val pattern = when (languageCode) {
+                    "ru" -> "d MMM yyyy · HH:mm"
+                    "fr" -> "d MMM yyyy · HH:mm"
+                    "ko" -> "yyyy.MM.dd HH:mm"
+                    else -> "MMM d, yyyy · HH:mm"
+                }
+                java.text.SimpleDateFormat(pattern, locale).apply { this.timeZone = timeZone }
+                    .format(java.util.Date(timestampMs))
+            }
+        }
+    }
 }
 
 val EnglishStrings = SonoraStrings(

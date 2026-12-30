@@ -51,6 +51,7 @@ private const val ENTRY_MANIFEST = "manifest.json"
 private const val ENTRY_SETTINGS = "settings.json"
 private const val ENTRY_SESSION = "session.json"
 private const val ENTRY_PLAYLIST_OVERRIDES = "playlist_overrides.json"
+private const val ENTRY_LISTENING_HISTORY = "listening_history.json"
 private const val ENTRY_OFFLINE_MANIFEST = "offline_manifest.json"
 private const val DIR_PLAYLIST_COVERS = "playlist_covers/"
 private const val DIR_MUSIC_CACHE = "music_cache/"
@@ -144,6 +145,7 @@ internal data class BackupExportSource(
     val musicCacheDir: File?,
     val offlineTracks: List<OfflineTrack>,
     val offlineRootDir: File?,
+    val listeningHistory: ListeningHistoryData? = null,
     val createdAt: Long = System.currentTimeMillis(),
 )
 
@@ -152,6 +154,7 @@ internal data class StagedBackup(
     val settings: AppPrefsBackup?,
     val session: AppleSession?,
     val playlistOverrides: PlaylistOverridesData?,
+    val listeningHistory: ListeningHistoryData? = null,
     val offlineEntries: List<OfflineBackupEntry>,
     val stagedCoversDir: File,
     val stagedCacheDir: File,
@@ -326,6 +329,9 @@ internal fun writeBackupArchive(
     val settingsData = if (options.includeSettings) source.settings else null
     val sessionData = if (options.includeSession) source.session else null
     val playlistOverridesData = if (options.includePlaylists) source.playlistOverrides else null
+    val listeningHistoryData = if (options.includeSettings || options.includePlaylists) {
+        source.listeningHistory?.takeIf { it.events.isNotEmpty() || it.stats.isNotEmpty() }
+    } else null
 
     val coverFiles = if (options.includePlaylists) {
         source.playlistCoversDir?.listFiles()?.filter(::isExportableCoverFile)?.sortedBy { it.name }.orEmpty()
@@ -463,6 +469,9 @@ internal fun writeBackupArchive(
         if (playlistOverridesData != null) {
             writeJsonEntry(ENTRY_PLAYLIST_OVERRIDES, backupJson.encodeToString(playlistOverridesData))
         }
+        if (listeningHistoryData != null) {
+            writeJsonEntry(ENTRY_LISTENING_HISTORY, backupJson.encodeToString(listeningHistoryData))
+        }
         for (cover in coverFiles) {
             writeFileEntry("$DIR_PLAYLIST_COVERS${cover.name}", cover)
         }
@@ -525,6 +534,7 @@ internal fun readAndStageBackupArchive(
     var settings: AppPrefsBackup? = null
     var session: AppleSession? = null
     var playlistOverrides: PlaylistOverridesData? = null
+    var listeningHistory: ListeningHistoryData? = null
     var offlineEntries: List<OfflineBackupEntry> = emptyList()
 
     val progressStream = if (totalArchiveBytes > 0L) {
@@ -562,6 +572,10 @@ internal fun readAndStageBackupArchive(
                     val raw = readCappedText(zis, MAX_JSON_ENTRY_BYTES)
                     playlistOverrides = runCatching { backupJson.decodeFromString<PlaylistOverridesData>(raw) }.getOrNull()
                 }
+                name == ENTRY_LISTENING_HISTORY -> {
+                    val raw = readCappedText(zis, MAX_JSON_ENTRY_BYTES)
+                    listeningHistory = runCatching { backupJson.decodeFromString<ListeningHistoryData>(raw) }.getOrNull()
+                }
                 name == ENTRY_OFFLINE_MANIFEST -> {
                     val raw = readCappedText(zis, MAX_JSON_ENTRY_BYTES)
                     offlineEntries = runCatching { backupJson.decodeFromString<List<OfflineBackupEntry>>(raw) }
@@ -592,6 +606,7 @@ internal fun readAndStageBackupArchive(
         settings = settings,
         session = session,
         playlistOverrides = playlistOverrides,
+        listeningHistory = listeningHistory,
         offlineEntries = offlineEntries,
         stagedCoversDir = stagedCoversDir,
         stagedCacheDir = stagedCacheDir,
@@ -653,6 +668,7 @@ class BackupManager(
     private val musicDiskCache: MusicDiskCache,
     private val repo: MusicRepository,
     private val downloads: DownloadRepository,
+    private val listeningHistory: ListeningHistoryStore? = null,
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -830,6 +846,7 @@ class BackupManager(
             musicCacheDir = musicDiskCache.rootDirectory(),
             offlineTracks = downloads.downloads.value,
             offlineRootDir = downloads.offlineRootDir(),
+            listeningHistory = listeningHistory?.current,
         )
         val outStream = appContext.contentResolver.openOutputStream(destUri, "wt")
             ?: appContext.contentResolver.openOutputStream(destUri)
@@ -901,6 +918,9 @@ class BackupManager(
                 val restoredOverrides = staged.playlistOverrides?.let { incoming ->
                     playlistOverrides.importBackup(incoming, restoredCoverFiles)
                 } ?: 0
+                staged.listeningHistory?.let { incoming ->
+                    listeningHistory?.importBackup(incoming)
+                }
 
                 // 4) Cached library, playlists & song credits JSON snapshots
                 var restoredCaches = 0

@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
@@ -99,6 +100,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -197,8 +199,9 @@ private fun SonoraPillNav(
     }
     val unselectedColor by animateColorAsState(effectiveColors.secondaryContent, tween(280), label = "pillUnselectedFg")
     val pillBorder = outlineSpec?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) }
+    val compact = tabs.size >= 5
     Surface(
-        modifier = modifier.height(64.dp),
+        modifier = modifier.padding(horizontal = 10.dp).height(64.dp),
         shape = CircleShape,
         color = if (useArtworkTint) Color.Transparent else effectiveColors.container,
         contentColor = unselectedColor,
@@ -218,18 +221,21 @@ private fun SonoraPillNav(
                 )
             }
             Row(
-                modifier = Modifier.padding(horizontal = 6.dp),
+                modifier = Modifier.padding(horizontal = if (compact) 5.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp),
             ) {
                 tabs.forEachIndexed { index, spec ->
+                    val isSelected = index == selectedIndex
                     PillNavButton(
                         spec = spec,
-                        selected = index == selectedIndex,
+                        selected = isSelected,
+                        compact = compact,
                         selectedBgColor = selectedBg,
                         selectedFgColor = selectedFg,
                         unselectedContentColor = unselectedColor,
                         onClick = { onSelect(index) },
+                        modifier = if (isSelected) Modifier.weight(1f, fill = false) else Modifier,
                     )
                 }
             }
@@ -242,10 +248,12 @@ private fun SonoraPillNav(
 private fun PillNavButton(
     spec: TabSpec,
     selected: Boolean,
+    compact: Boolean = false,
     selectedBgColor: Color = MaterialTheme.colorScheme.primary,
     selectedFgColor: Color = MaterialTheme.colorScheme.onPrimary,
     unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val spatial = MaterialTheme.motionScheme.fastSpatialSpec<IntSize>()
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
@@ -264,13 +272,19 @@ private fun PillNavButton(
         shape = CircleShape,
         color = bg,
         contentColor = fg,
-        modifier = Modifier.height(48.dp).semantics {
+        modifier = modifier.height(48.dp).semantics {
             role = Role.Tab
             this.selected = selected
         },
     ) {
+        val horizontalPad = when {
+            selected && compact -> 12.dp
+            selected -> 15.dp
+            compact -> 9.dp
+            else -> 11.dp
+        }
         Row(
-            modifier = Modifier.padding(horizontal = if (selected) 15.dp else 11.dp),
+            modifier = Modifier.padding(horizontal = horizontalPad),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(spec.icon, contentDescription = spec.label, modifier = Modifier.size(24.dp))
@@ -279,13 +293,14 @@ private fun PillNavButton(
                 enter = expandHorizontally(spatial) + fadeIn(),
                 exit = shrinkHorizontally(spatial) + fadeOut(),
             ) {
-                Row {
-                    Spacer(Modifier.width(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(if (compact) 5.dp else 6.dp))
                     Text(
                         text = spec.label,
                         style = MaterialTheme.typography.labelLargeEmphasized,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -359,6 +374,7 @@ fun SonoraRoot() {
     var dismissedUpdateTag by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryFocusRequest by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var downloadsFocusTrackKey by remember { mutableStateOf<String?>(null) }
+    var historyFocusTrackKey by remember { mutableStateOf<String?>(null) }
     var libraryRevision by remember { mutableIntStateOf(0) }
     val backupRestoreVersion by container.backup.restoreVersion.collectAsStateWithLifecycle()
     LaunchedEffect(backupRestoreVersion) {
@@ -528,6 +544,7 @@ fun SonoraRoot() {
             TabSpec(strings.tabSearch, Icons.Rounded.Search),
             TabSpec(strings.tabLibrary, Icons.Rounded.LibraryMusic),
             TabSpec(strings.tabDownloads, Icons.Rounded.Download),
+            TabSpec(strings.tabHistory, Icons.Rounded.History),
         )
         val safeTab = tab.coerceIn(0, tabs.lastIndex)
         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -621,7 +638,7 @@ fun SonoraRoot() {
                                         onOpenPlaylist = { route = Route.PlaylistRoute(it) },
                                         onOpenAlbum = { route = Route.AlbumRoute(it) },
                                     )
-                                    else -> DownloadsScreen(
+                                    3 -> DownloadsScreen(
                                         repo = container.repo,
                                         downloads = container.downloads,
                                         playback = container.playback,
@@ -629,6 +646,17 @@ fun SonoraRoot() {
                                         focusTrackKey = downloadsFocusTrackKey,
                                         onFocusHandled = { downloadsFocusTrackKey = null },
                                         onSignIn = { showLogin = true },
+                                    )
+                                    else -> HistoryScreen(
+                                        history = container.listeningHistory,
+                                        repo = container.repo,
+                                        downloads = container.downloads,
+                                        playback = container.playback,
+                                        session = session,
+                                        focusTrackKey = historyFocusTrackKey,
+                                        onFocusHandled = { historyFocusTrackKey = null },
+                                        onSignIn = { showLogin = true },
+                                        onLibraryMutated = { libraryRevision++ },
                                     )
                                 }
                             }
@@ -828,6 +856,11 @@ fun SonoraRoot() {
                                         route = Route.Tabs
                                         tab = 3
                                         downloadsFocusTrackKey = track.stableKey
+                                    }
+                                    PlaybackOrigin.HistoryOrigin -> {
+                                        route = Route.Tabs
+                                        tab = 4
+                                        historyFocusTrackKey = track.stableKey
                                     }
                                     PlaybackOrigin.None -> Unit
                                 }

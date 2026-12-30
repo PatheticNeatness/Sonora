@@ -798,6 +798,7 @@ fun NowPlayingScreen(
                                             PlaybackOrigin.LibrarySongsOrigin -> strings.findInLibrarySongs
                                             is PlaybackOrigin.ChartsOrigin -> strings.findInChart
                                             PlaybackOrigin.DownloadsOrigin -> strings.findInDownloads
+                                            PlaybackOrigin.HistoryOrigin -> strings.findInHistory
                                             PlaybackOrigin.None -> strings.findInPlaylist
                                         }
                                         DropdownMenuItem(

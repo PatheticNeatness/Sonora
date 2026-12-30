@@ -10,6 +10,7 @@ import com.sonora.music.auth.AppleAuthManager
 import com.sonora.music.auth.SessionStore
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.data.BackupManager
+import com.sonora.music.data.ListeningHistoryStore
 import com.sonora.music.data.MusicDiskCache
 import com.sonora.music.data.MusicRepository
 import com.sonora.music.data.PlaylistOverridesStore
@@ -46,8 +47,9 @@ class AppContainer(application: Application) {
     val repo = MusicRepository(api, sessionStore, prefs, playlistOverrides, musicDiskCache, regionAvailability)
     val sync = SyncCoordinator(application, repo, prefs)
     val downloads = DownloadRepository(application, httpClient, api, sessionStore, authManager, hls, prefs, lyrics, repo)
-    val backup = BackupManager(application, prefs, sessionStore, playlistOverrides, musicDiskCache, repo, downloads)
-    val playback = PlaybackCoordinator(application, sessionStore, hls, downloads, prefs)
+    val listeningHistory = ListeningHistoryStore(application)
+    val backup = BackupManager(application, prefs, sessionStore, playlistOverrides, musicDiskCache, repo, downloads, listeningHistory)
+    val playback = PlaybackCoordinator(application, sessionStore, hls, downloads, prefs, listeningHistory)
     val updater = UpdateChecker(application, httpClient)
 }
 

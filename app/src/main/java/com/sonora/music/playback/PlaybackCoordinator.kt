@@ -32,6 +32,7 @@ import com.sonora.music.core.NetworkState
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
 import com.sonora.music.core.artworkAt
+import com.sonora.music.data.ListeningHistoryStore
 import com.sonora.music.download.DownloadRepository
 import com.google.common.util.concurrent.MoreExecutors
 import com.sonora.music.ui.stringsFor
@@ -62,6 +63,7 @@ sealed interface PlaybackOrigin {
     data object LibrarySongsOrigin : PlaybackOrigin
     data class ChartsOrigin(val type: String) : PlaybackOrigin
     data object DownloadsOrigin : PlaybackOrigin
+    data object HistoryOrigin : PlaybackOrigin
 }
 
 data class NowPlaying(
@@ -172,6 +174,7 @@ class PlaybackCoordinator(
     private val hls: AppleHlsResolver,
     private val downloads: DownloadRepository,
     private val prefs: AppPrefs,
+    private val listeningHistory: ListeningHistoryStore? = null,
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -202,9 +205,13 @@ class PlaybackCoordinator(
     private var pendingSeekAtElapsed: Long = 0L
     private var pendingSeekRetryUsed: Boolean = false
     private val pendingSeekActive = MutableStateFlow(false)
+    private val listenTracker = ListeningHistoryTracker { track, playedAt ->
+        listeningHistory?.recordListen(track, playedAt)
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            listenTracker.onPlayingChanged(isPlaying, SystemClock.elapsedRealtime(), System.currentTimeMillis())
             _state.update { it.copy(isPlaying = isPlaying, isBuffering = if (isPlaying) false else it.isBuffering) }
         }
 
@@ -213,9 +220,13 @@ class PlaybackCoordinator(
                 Player.STATE_BUFFERING -> _state.update { it.copy(isBuffering = true) }
                 Player.STATE_READY -> {
                     val duration = controller?.duration?.takeIf { it > 0L }
+                    if (duration != null) {
+                        _state.value.nowPlaying?.track?.let { listenTracker.updateTrack(it, duration) }
+                    }
                     _state.update { it.copy(isBuffering = false, durationMs = duration ?: it.durationMs) }
                 }
                 Player.STATE_ENDED -> {
+                    listenTracker.onTrackEnded(SystemClock.elapsedRealtime(), System.currentTimeMillis())
                     _state.update { it.copy(isBuffering = false, isPlaying = false) }
                     scope.launch { handleEnded() }
                 }
@@ -284,6 +295,7 @@ class PlaybackCoordinator(
             loadedFullOnlineKey = null
             loadedFullOnlineLossless = false
             loadedOfflineKey = null
+            listenTracker.onPlayingChanged(false, SystemClock.elapsedRealtime(), System.currentTimeMillis())
             _state.update {
                 it.copy(
                     isBuffering = false,
@@ -349,6 +361,7 @@ class PlaybackCoordinator(
                             }
                         }
                         val duration = c.duration.takeIf { it > 0L }
+                        listenTracker.onTick(c.isPlaying, duration ?: 0L, nowElapsed, System.currentTimeMillis())
                         _state.update { current ->
                             if (!c.isPlaying && !current.isBuffering && pendingSeekMs == null) {
                                 current
@@ -422,7 +435,12 @@ class PlaybackCoordinator(
             c.pause()
         } else {
             if (c.playbackState == Player.STATE_IDLE) c.prepare()
-            if (c.playbackState == Player.STATE_ENDED) c.seekTo(0L)
+            if (c.playbackState == Player.STATE_ENDED) {
+                val track = current.nowPlaying.track
+                val dur = current.durationMs.takeIf { it > 0L } ?: track.durationMs
+                listenTracker.startSession(track, dur, SystemClock.elapsedRealtime())
+                c.seekTo(0L)
+            }
             c.play()
         }
     }
@@ -548,6 +566,7 @@ class PlaybackCoordinator(
         pendingSeekMs = null
         pendingSeekRetryUsed = false
         pendingSeekActive.value = false
+        listenTracker.clear()
         _state.update { current ->
             PlaybackUiState(
                 shuffle = current.shuffle,
@@ -588,6 +607,7 @@ class PlaybackCoordinator(
         pendingSeekMs = null
         pendingSeekRetryUsed = false
         pendingSeekActive.value = false
+        listenTracker.clear()
         _state.update {
             it.copy(
                 index = index,
@@ -664,6 +684,8 @@ class PlaybackCoordinator(
             return
         }
         if (myGeneration != generation) return
+        val displayTrack = offlineAwareTrack(track)
+        listenTracker.startSession(displayTrack, track.durationMs, SystemClock.elapsedRealtime())
         c.setMediaItem(resolved.item)
         c.prepare()
         c.play()
@@ -675,7 +697,7 @@ class PlaybackCoordinator(
                 isLoading = false,
                 loadingProgress = null,
                 nowPlaying = NowPlaying(
-                    track = offlineAwareTrack(track),
+                    track = displayTrack,
                     sourceLabel = resolved.sourceLabel,
                     isPreview = resolved.isPreview,
                     isOffline = resolved.isOffline,
@@ -871,6 +893,10 @@ class PlaybackCoordinator(
         if (current.repeatMode == Player.REPEAT_MODE_ONE) {
             val c = controller
             if (c != null) {
+                current.nowPlaying?.track?.let { repeatedTrack ->
+                    val dur = current.durationMs.takeIf { it > 0L } ?: repeatedTrack.durationMs
+                    listenTracker.startSession(repeatedTrack, dur, SystemClock.elapsedRealtime())
+                }
                 c.seekTo(0L)
                 c.prepare()
                 c.play()
