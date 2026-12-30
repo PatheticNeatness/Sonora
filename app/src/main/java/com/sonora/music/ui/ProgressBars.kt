@@ -34,16 +34,19 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sonora.music.core.PlayerProgressBarStyle
+import com.sonora.music.core.ProgressBarPassedEffect
 import com.sonora.music.playback.AudioTailKind
 import com.sonora.music.playback.CrossfadeUiState
 import com.sonora.music.playback.TailNoiseOverlay
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 
 private val WAVEFORM_PROFILE = floatArrayOf(
@@ -71,6 +74,121 @@ internal fun progressCrossfadeSecondaryColor(onDarkSurface: Boolean): Color =
 
 internal fun progressCrossfadePrimaryColor(onDarkSurface: Boolean): Color =
     if (onDarkSurface) Color(0xFF5CE1E6) else Color(0xFF00897B)
+
+internal fun liftForPassedAccent(color: Color, onDarkSurface: Boolean): Color {
+    if (!onDarkSurface) return color
+    val r = color.red.coerceIn(0f, 1f)
+    val g = color.green.coerceIn(0f, 1f)
+    val b = color.blue.coerceIn(0f, 1f)
+    val maxC = maxOf(r, g, b)
+    val minC = minOf(r, g, b)
+    val boosted = if (maxC > 0.02f) {
+        val scale = 0.96f / maxC
+        Color(
+            red = (r * scale).coerceIn(0f, 1f),
+            green = (g * scale).coerceIn(0f, 1f),
+            blue = (b * scale).coerceIn(0f, 1f),
+            alpha = 1f,
+        )
+    } else {
+        Color(0xFFA8CEFF)
+    }
+    val sat = if (maxC > 0.001f) (maxC - minC) / maxC else 0f
+    val whiteMix = if (sat > 0.55f) 0.30f else 0.42f
+    return lerp(boosted, Color.White, whiteMix)
+}
+
+internal fun resolvePassedEffectColors(
+    palette: ArtworkColorPalette?,
+    onDarkSurface: Boolean,
+    primary: Color,
+    secondary: Color,
+    tertiary: Color,
+): List<Color> {
+    if (onDarkSurface && palette != null) {
+        val c1 = liftForPassedAccent(palette.accent, onDarkSurface = true)
+        val c2 = liftForPassedAccent(palette.primary, onDarkSurface = true)
+        val c3 = liftForPassedAccent(palette.secondary, onDarkSurface = true)
+        val spread = maxOf(
+            abs(c1.red - c2.red) + abs(c1.green - c2.green) + abs(c1.blue - c2.blue),
+            abs(c2.red - c3.red) + abs(c2.green - c3.green) + abs(c2.blue - c3.blue),
+            abs(c1.red - c3.red) + abs(c1.green - c3.green) + abs(c1.blue - c3.blue),
+        )
+        return if (spread < 0.14f) {
+            listOf(Color.White, Color(0xFFDCEBFF), Color(0xFFF3E2FF), Color(0xFFFFEFE0))
+        } else {
+            listOf(Color.White, c1, c2, c3)
+        }
+    }
+    return listOf(
+        primary,
+        lerp(primary, tertiary, 0.78f),
+        lerp(primary, secondary, 0.68f),
+    )
+}
+
+private fun defaultPassedColors(baseColor: Color, onDarkSurface: Boolean): List<Color> =
+    if (onDarkSurface) {
+        listOf(baseColor, Color(0xFFD7ECFF), Color(0xFFF0DFFF), Color(0xFFFFE7D8))
+    } else {
+        listOf(baseColor, lerp(baseColor, Color(0xFF7E57C2), 0.55f), lerp(baseColor, Color(0xFF00897B), 0.50f))
+    }
+
+internal fun sampleCyclicColor(colors: List<Color>, t: Float): Color {
+    if (colors.isEmpty()) return Color.White
+    if (colors.size == 1) return colors[0]
+    val wrapped = ((t % 1f) + 1f) % 1f
+    val scaled = wrapped * colors.size
+    val idx0 = scaled.toInt() % colors.size
+    val idx1 = (idx0 + 1) % colors.size
+    val frac = (scaled - scaled.toInt()).coerceIn(0f, 1f)
+    val smooth = frac * frac * (3f - 2f * frac)
+    return lerp(colors[idx0], colors[idx1], smooth)
+}
+
+internal fun passedBarHorizontalInset(style: PlayerProgressBarStyle): Dp = when (style) {
+    PlayerProgressBarStyle.SLIDER -> 6.dp
+    PlayerProgressBarStyle.BOLD -> 10.5.dp
+    PlayerProgressBarStyle.HARMONIC -> 8.dp
+    PlayerProgressBarStyle.WAVEFORM -> 4.dp
+    PlayerProgressBarStyle.DOTTED -> 4.4.dp
+    PlayerProgressBarStyle.SPECTRUM -> 3.dp
+    else -> 0.dp
+}
+
+internal fun passedBarTrackHeight(style: PlayerProgressBarStyle): Dp = when (style) {
+    PlayerProgressBarStyle.SLIDER -> 14.dp
+    PlayerProgressBarStyle.CAPSULE -> 11.dp
+    PlayerProgressBarStyle.BOLD -> 9.dp
+    PlayerProgressBarStyle.SEGMENTED -> 6.dp
+    PlayerProgressBarStyle.DOTTED -> 6.dp
+    PlayerProgressBarStyle.WAVEFORM -> 14.dp
+    PlayerProgressBarStyle.SPECTRUM -> 12.dp
+    PlayerProgressBarStyle.HARMONIC -> 8.dp
+    PlayerProgressBarStyle.WAVY -> 6.dp
+    PlayerProgressBarStyle.LINEAR -> 4.dp
+}
+
+private fun buildFlowBrush(
+    baseColor: Color,
+    palette: List<Color>,
+    flowShift: Float,
+    intensity: Float,
+    startX: Float,
+    endX: Float,
+): Brush {
+    val safeEnd = endX.coerceAtLeast(startX + 1f)
+    val stops = Array(5) { idx ->
+        val stop = idx / 4f
+        val sampled = sampleCyclicColor(palette, stop * 0.85f - flowShift)
+        stop to lerp(baseColor, sampled, intensity.coerceIn(0f, 1f) * 0.90f)
+    }
+    return Brush.horizontalGradient(
+        colorStops = stops,
+        startX = startX,
+        endX = safeEnd,
+    )
+}
 
 @Composable
 internal fun rememberTransitionAwareActiveColor(
@@ -104,6 +222,9 @@ fun ProgressBarVisual(
     activeColor: Color,
     trackColor: Color,
     modifier: Modifier = Modifier,
+    passedEffect: ProgressBarPassedEffect = ProgressBarPassedEffect.NONE,
+    passedColors: List<Color> = emptyList(),
+    onDarkSurface: Boolean = true,
 ) {
     ProgressBarVisual(
         style = style,
@@ -112,14 +233,17 @@ fun ProgressBarVisual(
         activeColor = activeColor,
         trackColor = trackColor,
         modifier = modifier,
+        passedEffect = passedEffect,
+        passedColors = passedColors,
+        onDarkSurface = onDarkSurface,
     )
 }
 
 /**
  * Shared visual renderer for every player progress bar style. Reads [progress] and animation
  * phases inside the draw phase so playback progress glides smoothly at 60–120 FPS without
- * per-frame recompositions. Supports trailing silence/white-noise region indicators and
- * animated crossfade color/shimmer transitions.
+ * per-frame recompositions. Supports trailing silence/white-noise region indicators,
+ * animated crossfade color/shimmer transitions, and optional subtle passed-track animations.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -132,6 +256,8 @@ fun ProgressBarVisual(
     modifier: Modifier = Modifier,
     tailNoise: TailNoiseOverlay = TailNoiseOverlay(),
     crossfade: CrossfadeUiState = CrossfadeUiState(),
+    passedEffect: ProgressBarPassedEffect = ProgressBarPassedEffect.NONE,
+    passedColors: List<Color> = emptyList(),
     onDarkSurface: Boolean = true,
 ) {
     val effectiveActiveColor = rememberTransitionAwareActiveColor(
@@ -140,6 +266,17 @@ fun ProgressBarVisual(
         crossfade = crossfade,
         onDarkSurface = onDarkSurface,
     )
+    val transitionBusy = crossfade.active || (tailNoise.activeNow && tailNoise.kind != AudioTailKind.NONE)
+    val useColorFlow = passedEffect == ProgressBarPassedEffect.COLOR_FLOW && !transitionBusy
+    val flowPhase = rememberPhaseState(useColorFlow && isPlaying, durationMillis = 5200, label = "passedColorFlow")
+    val flowIntensity = animateFloatAsState(
+        targetValue = if (!useColorFlow) 0f else if (isPlaying) 1f else 0.35f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "passedColorFlowIntensity",
+    )
+    val resolvedPassedColors = remember(passedColors, effectiveActiveColor, onDarkSurface) {
+        if (passedColors.size >= 2) passedColors else defaultPassedColors(effectiveActiveColor, onDarkSurface)
+    }
     val noiseStart = tailNoise.startFraction?.takeIf { tailNoise.hasHighlight }
     val noiseEnd = tailNoise.endFraction
     val tailAccent = progressTailAccentColor(tailNoise.kind, onDarkSurface)
@@ -152,10 +289,16 @@ fun ProgressBarVisual(
                     animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
                     label = "progressWaveAmplitude",
                 )
+                val wavyColor = if (flowIntensity.value > 0.01f) {
+                    val shift = (flowPhase.value / (2.0 * PI)).toFloat()
+                    lerp(effectiveActiveColor, sampleCyclicColor(resolvedPassedColors, -shift), flowIntensity.value * 0.85f)
+                } else {
+                    effectiveActiveColor
+                }
                 LinearWavyProgressIndicator(
                     progress = { progress().coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth(),
-                    color = effectiveActiveColor,
+                    color = wavyColor,
                     trackColor = trackColor,
                     amplitude = { waveAmplitude.value },
                 )
@@ -170,6 +313,8 @@ fun ProgressBarVisual(
                 modifier = Modifier.fillMaxWidth().height(24.dp),
             ) {
                 val safeFraction = progress().coerceIn(0f, 1f)
+                val flowAmt = flowIntensity.value
+                val flowShift = (flowPhase.value / (2.0 * PI)).toFloat()
                 val stroke = 9.dp.toPx()
                 val thumbRadius = 8.5.dp.toPx()
                 val pad = thumbRadius + 2.dp.toPx()
@@ -197,20 +342,37 @@ fun ProgressBarVisual(
                     )
                 }
                 if (activeX > startX) {
-                    drawLine(
-                        color = effectiveActiveColor,
-                        start = Offset(startX, y),
-                        end = Offset(activeX, y),
-                        strokeWidth = stroke,
-                        cap = StrokeCap.Round,
-                    )
+                    if (flowAmt > 0.01f) {
+                        drawLine(
+                            brush = buildFlowBrush(effectiveActiveColor, resolvedPassedColors, flowShift, flowAmt, startX, activeX),
+                            start = Offset(startX, y),
+                            end = Offset(activeX, y),
+                            strokeWidth = stroke,
+                            cap = StrokeCap.Round,
+                        )
+                    } else {
+                        drawLine(
+                            color = effectiveActiveColor,
+                            start = Offset(startX, y),
+                            end = Offset(activeX, y),
+                            strokeWidth = stroke,
+                            cap = StrokeCap.Round,
+                        )
+                    }
                 }
-                drawCircle(color = effectiveActiveColor, radius = thumbRadius, center = Offset(activeX, y))
+                val thumbColor = if (flowAmt > 0.01f) {
+                    lerp(effectiveActiveColor, sampleCyclicColor(resolvedPassedColors, 0.85f - flowShift), flowAmt * 0.90f)
+                } else {
+                    effectiveActiveColor
+                }
+                drawCircle(color = thumbColor, radius = thumbRadius, center = Offset(activeX, y))
             }
             PlayerProgressBarStyle.SEGMENTED -> Canvas(
                 modifier = Modifier.fillMaxWidth().height(24.dp),
             ) {
                 val safeFraction = progress().coerceIn(0f, 1f)
+                val flowAmt = flowIntensity.value
+                val flowShift = (flowPhase.value / (2.0 * PI)).toFloat()
                 val segments = 20
                 val gap = 2.5.dp.toPx()
                 val segHeight = 6.dp.toPx()
@@ -225,7 +387,15 @@ fun ProgressBarVisual(
                     val baseTrack = if (inNoise) {
                         lerp(trackColor, tailAccent, if (tailNoise.activeNow) 0.58f else 0.42f)
                     } else trackColor
-                    val segActive = if (inNoise && !crossfade.active) tailAccent else effectiveActiveColor
+                    val segActive = when {
+                        inNoise && !crossfade.active -> tailAccent
+                        flowAmt > 0.01f -> lerp(
+                            effectiveActiveColor,
+                            sampleCyclicColor(resolvedPassedColors, segMidFrac * 1.15f - flowShift),
+                            flowAmt * 0.88f,
+                        )
+                        else -> effectiveActiveColor
+                    }
                     val x = index * (segWidth + gap)
                     drawRoundRect(
                         color = lerp(baseTrack, segActive, fill),
@@ -239,6 +409,8 @@ fun ProgressBarVisual(
                 modifier = Modifier.fillMaxWidth().height(24.dp),
             ) {
                 val safeFraction = progress().coerceIn(0f, 1f)
+                val flowAmt = flowIntensity.value
+                val flowShift = (flowPhase.value / (2.0 * PI)).toFloat()
                 val dots = 22
                 val smallRadius = 2.2.dp.toPx()
                 val bigRadius = 3.4.dp.toPx()
@@ -253,7 +425,15 @@ fun ProgressBarVisual(
                     val baseTrack = if (inNoise) {
                         lerp(trackColor, tailAccent, if (tailNoise.activeNow) 0.65f else 0.48f)
                     } else trackColor
-                    val dotActive = if (inNoise && !crossfade.active) tailAccent else effectiveActiveColor
+                    val dotActive = when {
+                        inNoise && !crossfade.active -> tailAccent
+                        flowAmt > 0.01f -> lerp(
+                            effectiveActiveColor,
+                            sampleCyclicColor(resolvedPassedColors, dotFrac * 1.15f - flowShift),
+                            flowAmt * 0.88f,
+                        )
+                        else -> effectiveActiveColor
+                    }
                     drawCircle(
                         color = lerp(baseTrack, dotActive, fill),
                         radius = smallRadius + (bigRadius - smallRadius) * fill,
@@ -270,6 +450,8 @@ fun ProgressBarVisual(
                 val phaseState = rememberPhaseState(isPlaying, durationMillis = 1400, label = "waveformPhase")
                 Canvas(modifier = Modifier.fillMaxWidth().height(28.dp)) {
                     val safeFraction = progress().coerceIn(0f, 1f)
+                    val flowAmt = flowIntensity.value
+                    val flowShift = (flowPhase.value / (2.0 * PI)).toFloat()
                     val phase = phaseState.value
                     val pulse = livePulse.value
                     val count = WAVEFORM_PROFILE.size
@@ -305,7 +487,15 @@ fun ProgressBarVisual(
                         val baseTrack = if (inNoise) {
                             lerp(trackColor, tailAccent, if (tailNoise.activeNow) 0.62f else 0.45f)
                         } else trackColor
-                        val barActive = if (inNoise && !crossfade.active) tailAccent else effectiveActiveColor
+                        val barActive = when {
+                            inNoise && !crossfade.active -> tailAccent
+                            flowAmt > 0.01f -> lerp(
+                                effectiveActiveColor,
+                                sampleCyclicColor(resolvedPassedColors, barFrac * 1.15f - flowShift),
+                                flowAmt * 0.88f,
+                            )
+                            else -> effectiveActiveColor
+                        }
                         drawRoundRect(
                             color = lerp(baseTrack, barActive, barFill),
                             topLeft = Offset(barLeft, centerY - barHeight / 2f),
@@ -315,8 +505,13 @@ fun ProgressBarVisual(
                     }
                     // Crisp playhead needle
                     val needleWidth = 2.4.dp.toPx()
+                    val needleColor = if (flowAmt > 0.01f) {
+                        lerp(effectiveActiveColor, sampleCyclicColor(resolvedPassedColors, safeFraction * 1.15f - flowShift), flowAmt * 0.88f)
+                    } else {
+                        effectiveActiveColor
+                    }
                     drawRoundRect(
-                        color = effectiveActiveColor,
+                        color = needleColor,
                         topLeft = Offset(activeX - needleWidth / 2f, size.height * 0.06f),
                         size = Size(needleWidth, size.height * 0.88f),
                         cornerRadius = CornerRadius(needleWidth / 2f, needleWidth / 2f),
@@ -329,6 +524,8 @@ fun ProgressBarVisual(
                     modifier = Modifier.fillMaxWidth().height(24.dp),
                 ) {
                     val safeFraction = progress().coerceIn(0f, 1f)
+                    val flowAmt = flowIntensity.value
+                    val flowShift = (flowPhase.value / (2.0 * PI)).toFloat()
                     val trackHeight = 11.dp.toPx()
                     val top = (size.height - trackHeight) / 2f
                     val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
@@ -357,12 +554,22 @@ fun ProgressBarVisual(
                         }
                         val fillWidth = size.width * safeFraction
                         if (fillWidth > 0.5f) {
-                            drawRoundRect(
-                                color = effectiveActiveColor,
-                                topLeft = Offset(0f, top),
-                                size = Size(fillWidth.coerceAtLeast(trackHeight * 0.5f), trackHeight),
-                                cornerRadius = corner,
-                            )
+                            val clampedFill = fillWidth.coerceAtLeast(trackHeight * 0.5f)
+                            if (flowAmt > 0.01f) {
+                                drawRoundRect(
+                                    brush = buildFlowBrush(effectiveActiveColor, resolvedPassedColors, flowShift, flowAmt, 0f, clampedFill),
+                                    topLeft = Offset(0f, top),
+                                    size = Size(clampedFill, trackHeight),
+                                    cornerRadius = corner,
+                                )
+                            } else {
+                                drawRoundRect(
+                                    color = effectiveActiveColor,
+                                    topLeft = Offset(0f, top),
+                                    size = Size(clampedFill, trackHeight),
+                                    cornerRadius = corner,
+                                )
+                            }
                             // Subtle glossy sheen along top edge
                             val sheenWidth = (fillWidth - 4.dp.toPx()).coerceAtLeast(0f)
                             if (sheenWidth > 1f) {
@@ -401,6 +608,8 @@ fun ProgressBarVisual(
                 val overtonePath = remember { Path() }
                 Canvas(modifier = Modifier.fillMaxWidth().height(28.dp)) {
                     val safeFraction = progress().coerceIn(0f, 1f)
+                    val flowAmt = flowIntensity.value
+                    val flowShift = (flowPhase.value / (2.0 * PI)).toFloat()
                     val phase = phaseState.value
                     val amp = waveAmp.value
                     val pad = 8.dp.toPx()
@@ -452,25 +661,45 @@ fun ProgressBarVisual(
                                 overtonePath.lineTo(x, y2)
                             }
                         }
-                        drawPath(
-                            path = overtonePath,
-                            color = effectiveActiveColor.copy(alpha = 0.36f),
-                            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
-                        )
-                        drawPath(
-                            path = primaryPath,
-                            color = effectiveActiveColor,
-                            style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round),
-                        )
+                        if (flowAmt > 0.01f) {
+                            val flowBrush = buildFlowBrush(effectiveActiveColor, resolvedPassedColors, flowShift, flowAmt, startX, activeX)
+                            drawPath(
+                                path = overtonePath,
+                                brush = flowBrush,
+                                alpha = 0.36f,
+                                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                            drawPath(
+                                path = primaryPath,
+                                brush = flowBrush,
+                                style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                        } else {
+                            drawPath(
+                                path = overtonePath,
+                                color = effectiveActiveColor.copy(alpha = 0.36f),
+                                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                            drawPath(
+                                path = primaryPath,
+                                color = effectiveActiveColor,
+                                style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                        }
                     }
                     // Glowing playhead orb
+                    val orbColor = if (flowAmt > 0.01f) {
+                        lerp(effectiveActiveColor, sampleCyclicColor(resolvedPassedColors, 0.85f - flowShift), flowAmt * 0.90f)
+                    } else {
+                        effectiveActiveColor
+                    }
                     drawCircle(
-                        color = effectiveActiveColor.copy(alpha = 0.24f),
+                        color = orbColor.copy(alpha = 0.24f),
                         radius = 8.dp.toPx(),
                         center = Offset(activeX, midY),
                     )
                     drawCircle(
-                        color = effectiveActiveColor,
+                        color = orbColor,
                         radius = 4.6.dp.toPx(),
                         center = Offset(activeX, midY),
                     )
@@ -485,6 +714,8 @@ fun ProgressBarVisual(
                 val phaseState = rememberPhaseState(isPlaying, durationMillis = 1200, label = "spectrumPhase")
                 Canvas(modifier = Modifier.fillMaxWidth().height(26.dp)) {
                     val safeFraction = progress().coerceIn(0f, 1f)
+                    val flowAmt = flowIntensity.value
+                    val flowShift = (flowPhase.value / (2.0 * PI)).toFloat()
                     val phase = phaseState.value
                     val motion = activeMotion.value
                     val bars = 26
@@ -511,7 +742,15 @@ fun ProgressBarVisual(
                         val baseTrack = if (inNoise) {
                             lerp(trackColor, tailAccent, if (tailNoise.activeNow) 0.62f else 0.44f)
                         } else trackColor
-                        val barActive = if (inNoise && !crossfade.active) tailAccent else effectiveActiveColor
+                        val barActive = when {
+                            inNoise && !crossfade.active -> tailAccent
+                            flowAmt > 0.01f -> lerp(
+                                effectiveActiveColor,
+                                sampleCyclicColor(resolvedPassedColors, barFrac * 1.15f - flowShift),
+                                flowAmt * 0.88f,
+                            )
+                            else -> effectiveActiveColor
+                        }
                         drawRoundRect(
                             color = lerp(baseTrack, barActive, barFill),
                             topLeft = Offset(x, baseline - h),
@@ -522,6 +761,19 @@ fun ProgressBarVisual(
                 }
             }
             PlayerProgressBarStyle.SLIDER -> Unit
+        }
+
+        if (passedEffect != ProgressBarPassedEffect.NONE && !transitionBusy) {
+            PassedProgressEffectOverlay(
+                effect = passedEffect,
+                style = style,
+                progress = progress,
+                isPlaying = isPlaying,
+                baseColor = effectiveActiveColor,
+                passedColors = resolvedPassedColors,
+                onDarkSurface = onDarkSurface,
+                modifier = Modifier.fillMaxWidth().height(28.dp),
+            )
         }
 
         if (tailNoise.hasHighlight || crossfade.active) {
@@ -542,6 +794,198 @@ fun ProgressBarVisual(
                 horizontalInset = horizontalInset,
                 modifier = Modifier.fillMaxWidth().height(28.dp),
             )
+        }
+    }
+}
+
+/**
+ * Draws subtle optional animations strictly over the already-played portion [startX..activeX]
+ * of any progress bar style (Shimmer sweep, Color Flow ribbon/aura, or drifting Sparkle motes).
+ */
+@Composable
+internal fun PassedProgressEffectOverlay(
+    effect: ProgressBarPassedEffect,
+    style: PlayerProgressBarStyle,
+    progress: () -> Float,
+    isPlaying: Boolean,
+    baseColor: Color,
+    passedColors: List<Color>,
+    onDarkSurface: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (effect == ProgressBarPassedEffect.NONE) return
+    val durationMs = when (effect) {
+        ProgressBarPassedEffect.SHIMMER -> 3200
+        ProgressBarPassedEffect.COLOR_FLOW -> 5200
+        ProgressBarPassedEffect.SPARKLE -> 4200
+        ProgressBarPassedEffect.NONE -> 3200
+    }
+    val phaseState = rememberPhaseState(isPlaying, durationMillis = durationMs, label = "passedEffect_${effect.name}")
+    val effectAlpha by animateFloatAsState(
+        targetValue = when {
+            isPlaying -> 1f
+            effect == ProgressBarPassedEffect.COLOR_FLOW -> 0.35f
+            else -> 0f
+        },
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "passedEffectAlpha",
+    )
+    if (effectAlpha <= 0.01f) return
+
+    val resolvedColors = remember(passedColors, baseColor, onDarkSurface) {
+        if (passedColors.size >= 2) passedColors else defaultPassedColors(baseColor, onDarkSurface)
+    }
+    val horizontalInset = passedBarHorizontalInset(style)
+    val trackHeight = passedBarTrackHeight(style)
+    val drawColorRibbon = effect == ProgressBarPassedEffect.COLOR_FLOW &&
+        (style == PlayerProgressBarStyle.SLIDER || style == PlayerProgressBarStyle.LINEAR)
+    val drawColorHalo = effect == ProgressBarPassedEffect.COLOR_FLOW &&
+        (style == PlayerProgressBarStyle.SLIDER || style == PlayerProgressBarStyle.LINEAR || style == PlayerProgressBarStyle.WAVY)
+
+    Canvas(modifier = modifier) {
+        val safeFraction = progress().coerceIn(0f, 1f)
+        if (safeFraction <= 0.008f) return@Canvas
+        val insetPx = horizontalInset.toPx()
+        val startX = insetPx
+        val endX = (size.width - insetPx).coerceAtLeast(startX + 1f)
+        val span = (endX - startX).coerceAtLeast(1f)
+        val rawActiveX = startX + span * safeFraction
+        val endTrimPx = if (style == PlayerProgressBarStyle.SLIDER) 6.dp.toPx() else 0f
+        val activeX = (rawActiveX - endTrimPx).coerceAtLeast(startX)
+        val activeSpan = activeX - startX
+        if (activeSpan < 4f) return@Canvas
+
+        val midY = size.height / 2f
+        val barH = trackHeight.toPx()
+        val phase = phaseState.value
+        val phaseNorm = (phase / (2.0 * PI)).toFloat().coerceIn(0f, 1f)
+
+        when (effect) {
+            ProgressBarPassedEffect.SHIMMER -> {
+                val bandWidth = (activeSpan * 0.46f).coerceIn(24.dp.toPx(), 92.dp.toPx())
+                // Smooth ease-in-out sweep across the elapsed segment
+                val sweep = phaseNorm * phaseNorm * (3f - 2f * phaseNorm)
+                val bandCenter = startX - bandWidth * 0.45f + (activeSpan + bandWidth * 0.90f) * sweep
+                val gleamColor = if (onDarkSurface) {
+                    lerp(Color.White, resolvedColors.getOrElse(1) { Color.White }, 0.30f)
+                } else {
+                    Color.White
+                }
+                val peakAlpha = (if (onDarkSurface) 0.46f else 0.56f) * effectAlpha
+                val shimmerBrush = Brush.horizontalGradient(
+                    colorStops = arrayOf(
+                        0f to Color.Transparent,
+                        0.32f to gleamColor.copy(alpha = peakAlpha * 0.45f),
+                        0.50f to gleamColor.copy(alpha = peakAlpha),
+                        0.68f to gleamColor.copy(alpha = peakAlpha * 0.45f),
+                        1f to Color.Transparent,
+                    ),
+                    startX = bandCenter - bandWidth / 2f,
+                    endX = bandCenter + bandWidth / 2f,
+                )
+                clipRect(left = startX, top = 0f, right = activeX, bottom = size.height) {
+                    // Subtle soft ambient sheen strictly along the elapsed bar
+                    val glowH = (barH + 5.dp.toPx()).coerceAtMost(size.height)
+                    drawRoundRect(
+                        brush = shimmerBrush,
+                        topLeft = Offset(startX, midY - glowH / 2f),
+                        size = Size(activeSpan, glowH),
+                        cornerRadius = CornerRadius(glowH / 2f, glowH / 2f),
+                        alpha = 0.42f,
+                    )
+                    // Crisp inner shimmer highlight matching the elapsed track
+                    drawRoundRect(
+                        brush = shimmerBrush,
+                        topLeft = Offset(startX, midY - barH / 2f),
+                        size = Size(activeSpan, barH),
+                        cornerRadius = CornerRadius(barH / 2f, barH / 2f),
+                    )
+                }
+                // Gentle breathing aura near the playhead
+                val headPulse = 0.5f + 0.5f * sin(phase * 2.0).toFloat()
+                drawCircle(
+                    color = gleamColor.copy(alpha = (0.10f + 0.12f * headPulse) * effectAlpha),
+                    radius = (5.5.dp.toPx() + 2.dp.toPx() * headPulse),
+                    center = Offset(activeX, midY),
+                )
+            }
+            ProgressBarPassedEffect.COLOR_FLOW -> {
+                if (!drawColorRibbon && !drawColorHalo) return@Canvas
+                val flowBrush = buildFlowBrush(
+                    baseColor = baseColor,
+                    palette = resolvedColors,
+                    flowShift = phaseNorm,
+                    intensity = effectAlpha,
+                    startX = startX,
+                    endX = activeX,
+                )
+                clipRect(left = startX, top = 0f, right = activeX, bottom = size.height) {
+                    if (drawColorHalo) {
+                        val haloH = (barH + 7.dp.toPx()).coerceAtMost(size.height)
+                        drawRoundRect(
+                            brush = flowBrush,
+                            topLeft = Offset(startX, midY - haloH / 2f),
+                            size = Size(activeSpan, haloH),
+                            cornerRadius = CornerRadius(haloH / 2f, haloH / 2f),
+                            alpha = (if (onDarkSurface) 0.22f else 0.18f) * effectAlpha,
+                        )
+                    }
+                    if (drawColorRibbon) {
+                        drawRoundRect(
+                            brush = flowBrush,
+                            topLeft = Offset(startX, midY - barH / 2f),
+                            size = Size(activeSpan, barH),
+                            cornerRadius = CornerRadius(barH / 2f, barH / 2f),
+                            alpha = 0.90f * effectAlpha,
+                        )
+                    }
+                }
+            }
+            ProgressBarPassedEffect.SPARKLE -> {
+                val veilColor = if (onDarkSurface) {
+                    lerp(Color.White, resolvedColors.getOrElse(1) { Color.White }, 0.35f)
+                } else {
+                    resolvedColors.firstOrNull() ?: baseColor
+                }
+                clipRect(left = startX, top = 0f, right = activeX, bottom = size.height) {
+                    // Whisper-soft ambient glow along the elapsed span
+                    val veilH = (barH + 4.dp.toPx()).coerceAtMost(size.height)
+                    drawRoundRect(
+                        color = veilColor.copy(alpha = (if (onDarkSurface) 0.12f else 0.10f) * effectAlpha),
+                        topLeft = Offset(startX, midY - veilH / 2f),
+                        size = Size(activeSpan, veilH),
+                        cornerRadius = CornerRadius(veilH / 2f, veilH / 2f),
+                    )
+                    val moteCount = (activeSpan / 22.dp.toPx()).toInt().coerceIn(1, 14)
+                    val maxBob = ((barH * 0.48f) + 2.5.dp.toPx()).coerceAtMost(size.height * 0.38f)
+                    for (i in 0 until moteCount) {
+                        val speed = 0.45f + (i % 3) * 0.15f
+                        val u = ((i * 0.618034f) + phaseNorm * speed) % 1f
+                        val mx = startX + activeSpan * u
+                        val edgeFade = (minOf(u, 1f - u) / 0.14f).coerceIn(0f, 1f)
+                        val twinkleRaw = 0.5f + 0.5f * sin(phase * (1.3 + (i % 4) * 0.32) + i * 2.17).toFloat()
+                        val twinkle = twinkleRaw.pow(1.65f)
+                        val moteAlpha = edgeFade * twinkle * effectAlpha
+                        if (moteAlpha <= 0.02f) continue
+                        val bob = sin(phase + i * 1.93).toFloat() * maxBob
+                        val my = midY + bob
+                        val coreR = (1.0.dp.toPx() + (i % 3) * 0.35.dp.toPx()) * (0.75f + 0.35f * twinkle)
+                        val tint = sampleCyclicColor(resolvedColors, u - phaseNorm * 0.5f)
+                        val coreColor = if (onDarkSurface) lerp(Color.White, tint, 0.38f) else lerp(Color.White, tint, 0.55f)
+                        drawCircle(
+                            color = tint.copy(alpha = 0.28f * moteAlpha),
+                            radius = coreR * 2.6f,
+                            center = Offset(mx, my),
+                        )
+                        drawCircle(
+                            color = coreColor.copy(alpha = 0.88f * moteAlpha),
+                            radius = coreR,
+                            center = Offset(mx, my),
+                        )
+                    }
+                }
+            }
+            ProgressBarPassedEffect.NONE -> Unit
         }
     }
 }

@@ -157,6 +157,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.Artist
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.PlayerProgressBarStyle
+import com.sonora.music.core.ProgressBarPassedEffect
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
 import com.sonora.music.core.formatDuration
@@ -208,6 +209,7 @@ fun NowPlayingScreen(
     artworkBackground: Boolean = true,
     animateBackground: Boolean = true,
     progressBarStyle: PlayerProgressBarStyle = PlayerProgressBarStyle.SLIDER,
+    progressBarPassedEffect: ProgressBarPassedEffect = ProgressBarPassedEffect.NONE,
     onRequireSignIn: () -> Unit,
     onLocateInOrigin: (PlaybackOrigin, Track) -> Unit,
     onLocateInPlaylist: (Playlist, Track) -> Unit,
@@ -444,6 +446,16 @@ fun NowPlayingScreen(
     }
     val useArtworkBg = artworkBackground && displayTrack != null
     val palette = if (useArtworkBg) rememberArtworkPalette(displayTrack.artworkUrl) else ArtworkColorPalette.Default
+    val colorScheme = MaterialTheme.colorScheme
+    val passedEffectColors = remember(palette, useArtworkBg, colorScheme) {
+        resolvePassedEffectColors(
+            palette = if (useArtworkBg) palette else null,
+            onDarkSurface = useArtworkBg,
+            primary = colorScheme.primary,
+            secondary = colorScheme.secondary,
+            tertiary = colorScheme.tertiary,
+        )
+    }
 
     // Auto-clear transient action feedback banner.
     LaunchedEffect(actionFeedback) {
@@ -1147,6 +1159,8 @@ fun NowPlayingScreen(
                             onToggleLyrics = { showLyrics = false },
                             onOpenQuality = { showQualityDialog = true },
                             progressBarStyle = progressBarStyle,
+                            progressBarPassedEffect = progressBarPassedEffect,
+                            passedEffectColors = passedEffectColors,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -1371,6 +1385,8 @@ fun NowPlayingScreen(
                                     lyricsActive = false,
                                     compact = false,
                                     progressBarStyle = progressBarStyle,
+                                    progressBarPassedEffect = progressBarPassedEffect,
+                                    passedEffectColors = passedEffectColors,
                                     useArtworkBg = useArtworkBg,
                                     fgSecondary = fgSecondary,
                                     fgSubtle = fgSubtle,
@@ -1508,6 +1524,8 @@ private fun SeekProgressBar(
     useArtworkBg: Boolean,
     tailNoise: TailNoiseOverlay = TailNoiseOverlay(),
     crossfade: CrossfadeUiState = CrossfadeUiState(),
+    passedEffect: ProgressBarPassedEffect = ProgressBarPassedEffect.NONE,
+    passedColors: List<Color> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val safeDuration = durationMs.toFloat().coerceAtLeast(1f)
@@ -1575,6 +1593,7 @@ private fun SeekProgressBar(
     }
 
     if (style == PlayerProgressBarStyle.SLIDER) {
+        val transitionBusy = crossfade.active || (tailNoise.activeNow && tailNoise.kind != AudioTailKind.NONE)
         Box(
             modifier = modifier,
             contentAlignment = Alignment.Center,
@@ -1588,6 +1607,18 @@ private fun SeekProgressBar(
                 colors = sliderColors,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (passedEffect != ProgressBarPassedEffect.NONE && !transitionBusy) {
+                PassedProgressEffectOverlay(
+                    effect = passedEffect,
+                    style = PlayerProgressBarStyle.SLIDER,
+                    progress = { smoothFraction.floatValue },
+                    isPlaying = isPlaying && !isBuffering,
+                    baseColor = effectiveSliderActiveColor,
+                    passedColors = passedColors,
+                    onDarkSurface = useArtworkBg,
+                    modifier = Modifier.fillMaxWidth().height(28.dp),
+                )
+            }
             if (tailNoise.hasHighlight || crossfade.active) {
                 ProgressEffectsOverlay(
                     tailNoise = tailNoise,
@@ -1614,6 +1645,8 @@ private fun SeekProgressBar(
             trackColor = trackColor,
             tailNoise = tailNoise,
             crossfade = crossfade,
+            passedEffect = passedEffect,
+            passedColors = passedColors,
             onDarkSurface = useArtworkBg,
             modifier = Modifier.fillMaxWidth().height(48.dp),
         )
@@ -1654,6 +1687,8 @@ private fun PlayerTransportSection(
     lyricsActive: Boolean,
     compact: Boolean,
     progressBarStyle: PlayerProgressBarStyle,
+    progressBarPassedEffect: ProgressBarPassedEffect = ProgressBarPassedEffect.NONE,
+    passedEffectColors: List<Color> = emptyList(),
     useArtworkBg: Boolean,
     fgSecondary: Color,
     fgSubtle: Color,
@@ -1690,6 +1725,8 @@ private fun PlayerTransportSection(
             useArtworkBg = useArtworkBg,
             tailNoise = tailNoise,
             crossfade = crossfade,
+            passedEffect = progressBarPassedEffect,
+            passedColors = passedEffectColors,
             modifier = Modifier.fillMaxWidth(),
         )
         val strings = LocalStrings.current
@@ -1986,6 +2023,8 @@ private fun LyricsPanel(
     onToggleLyrics: () -> Unit,
     onOpenQuality: () -> Unit,
     progressBarStyle: PlayerProgressBarStyle,
+    progressBarPassedEffect: ProgressBarPassedEffect = ProgressBarPassedEffect.NONE,
+    passedEffectColors: List<Color> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val activeIdx = remember(lyrics, positionMs) {
@@ -2249,6 +2288,8 @@ private fun LyricsPanel(
             lyricsActive = true,
             compact = true,
             progressBarStyle = progressBarStyle,
+            progressBarPassedEffect = progressBarPassedEffect,
+            passedEffectColors = passedEffectColors,
             useArtworkBg = useArtworkBg,
             fgSecondary = fgSecondary,
             fgSubtle = fgSubtle,

@@ -1,14 +1,24 @@
 package com.sonora.music
 
+import androidx.compose.ui.graphics.Color
+import com.sonora.music.core.AppLanguage
+import com.sonora.music.core.AppPrefsBackup
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
+import com.sonora.music.core.ProgressBarPassedEffect
 import com.sonora.music.core.SongDownloadFilter
 import com.sonora.music.core.Track
 import com.sonora.music.core.downloadIndex
+import com.sonora.music.ui.ArtworkColorPalette
 import com.sonora.music.ui.filterLibrarySongs
+import com.sonora.music.ui.liftForPassedAccent
 import com.sonora.music.ui.nextNowPlayingDismissOffset
+import com.sonora.music.ui.resolvePassedEffectColors
+import com.sonora.music.ui.sampleCyclicColor
 import com.sonora.music.ui.shouldDismissNowPlaying
 import com.sonora.music.ui.softGlideDurationMs
+import com.sonora.music.ui.stringsFor
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -97,5 +107,62 @@ class UiNavigationAndGestureTest {
         assertTrue(shouldDismissNowPlaying(offsetPx = 80f, velocityY = 2400f, thresholdPx = threshold, flingVelocityPx = fling))
         // Strong upward flick cancels minimize even if offset had crossed threshold.
         assertFalse(shouldDismissNowPlaying(offsetPx = 420f, velocityY = -2200f, thresholdPx = threshold, flingVelocityPx = fling))
+    }
+
+    @Test
+    fun passedProgressColorsLiftDarkArtworkAndWrapSeamlessly() {
+        val darkNavy = Color(0xFF1F3552)
+        val lifted = liftForPassedAccent(darkNavy, onDarkSurface = true)
+        assertTrue(maxOf(lifted.red, lifted.green, lifted.blue) > 0.90f)
+        assertEquals(darkNavy, liftForPassedAccent(darkNavy, onDarkSurface = false))
+
+        val vibrant = resolvePassedEffectColors(
+            palette = ArtworkColorPalette.Default,
+            onDarkSurface = true,
+            primary = Color(0xFF6750A4),
+            secondary = Color(0xFF625B71),
+            tertiary = Color(0xFF7D5260),
+        )
+        assertEquals(4, vibrant.size)
+        assertEquals(Color.White, vibrant.first())
+
+        val monochrome = resolvePassedEffectColors(
+            palette = ArtworkColorPalette(
+                base = Color(0xFF181818),
+                primary = Color(0xFF323232),
+                secondary = Color(0xFF343434),
+                accent = Color(0xFF363636),
+            ),
+            onDarkSurface = true,
+            primary = Color(0xFF6750A4),
+            secondary = Color(0xFF625B71),
+            tertiary = Color(0xFF7D5260),
+        )
+        assertEquals(4, monochrome.size)
+        assertTrue(monochrome[1] != monochrome[2])
+
+        val atZero = sampleCyclicColor(vibrant, 0f)
+        val atOne = sampleCyclicColor(vibrant, 1f)
+        val atNegOne = sampleCyclicColor(vibrant, -1f)
+        assertEquals(atZero.red, atOne.red, 0.001f)
+        assertEquals(atZero.green, atNegOne.green, 0.001f)
+        assertEquals(atZero.blue, atOne.blue, 0.001f)
+    }
+
+    @Test
+    fun passedProgressEffectBackupDefaultsAndLocalizesAcrossAllLanguages() {
+        val json = Json { ignoreUnknownKeys = true }
+        val legacyRestored = json.decodeFromString<AppPrefsBackup>("{}")
+        assertEquals(ProgressBarPassedEffect.NONE.name, legacyRestored.nowPlayingProgressBarPassedEffect)
+
+        val languages = listOf(AppLanguage.ENGLISH, AppLanguage.RUSSIAN, AppLanguage.FRENCH, AppLanguage.KOREAN)
+        for (lang in languages) {
+            val s = stringsFor(lang)
+            assertTrue(s.progressPassedEffectTitle.isNotBlank())
+            assertTrue(s.progressPassedEffectSubtitle.isNotBlank())
+            for (effect in ProgressBarPassedEffect.entries) {
+                assertTrue(s.progressPassedEffectLabel(effect).isNotBlank())
+            }
+        }
     }
 }

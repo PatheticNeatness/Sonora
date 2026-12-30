@@ -152,6 +152,7 @@ import com.sonora.music.core.MAX_CROSSFADE_SECONDS
 import com.sonora.music.core.MAX_MINI_PLAYER_BUTTONS
 import com.sonora.music.core.MiniPlayerButton
 import com.sonora.music.core.PlayerProgressBarStyle
+import com.sonora.music.core.ProgressBarPassedEffect
 import com.sonora.music.core.AdaptiveSound
 import com.sonora.music.core.DEFAULT_ADAPTIVE_SOUND
 import com.sonora.music.core.EnhancementMode
@@ -1428,6 +1429,7 @@ fun SettingsScreen(
                                 chromeBarTintMode = settings.chromeBarTintMode,
                                 chromeDynamicPercent = settings.chromeDynamicColorPercent,
                                 progressBarStyle = settings.nowPlayingProgressBarStyle,
+                                progressBarPassedEffect = settings.nowPlayingProgressBarPassedEffect,
                                 artworkBackground = settings.nowPlayingArtworkBackground,
                                 miniPlayerArtworkIntensityPercent = settings.miniPlayerArtworkIntensityPercent,
                                 miniPlayerAnimateBackground = settings.miniPlayerAnimateBackground,
@@ -1806,11 +1808,95 @@ fun SettingsScreen(
                                                                 )
                                                             }
                                                         }
-                                                        ProgressStylePreview(style = style)
+                                                        ProgressStylePreview(
+                                                            style = style,
+                                                            passedEffect = settings.nowPlayingProgressBarPassedEffect,
+                                                        )
                                                     }
                                                 }
                                             }
                                             if (rowStyles.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                strings.progressPassedEffectTitle,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            Text(
+                                                text = strings.progressPassedEffectLabel(settings.nowPlayingProgressBarPassedEffect),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Text(
+                                            strings.progressPassedEffectSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        val passedEffects = ProgressBarPassedEffect.entries
+                                        passedEffects.chunked(2).forEach { rowEffects ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                rowEffects.forEach { effect ->
+                                                    val selected = settings.nowPlayingProgressBarPassedEffect == effect
+                                                    Surface(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .clickable { prefs.setNowPlayingProgressBarPassedEffect(effect) },
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        color = if (selected) {
+                                                            MaterialTheme.colorScheme.primaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                                        },
+                                                        border = if (selected) {
+                                                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                                        } else null,
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                        ) {
+                                                            Text(
+                                                                text = strings.progressPassedEffectLabel(effect),
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                                color = if (selected) {
+                                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.onSurface
+                                                                },
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f),
+                                                            )
+                                                            if (selected) {
+                                                                Icon(
+                                                                    Icons.Rounded.Check,
+                                                                    contentDescription = strings.selected,
+                                                                    tint = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(16.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if (rowEffects.size == 1) Spacer(Modifier.weight(1f))
+                                            }
                                         }
                                     }
                                 }
@@ -2456,6 +2542,7 @@ private fun AppearanceLivePreviewStrip(
     chromeBarTintMode: ChromeBarTintMode,
     chromeDynamicPercent: Int,
     progressBarStyle: PlayerProgressBarStyle,
+    progressBarPassedEffect: ProgressBarPassedEffect = ProgressBarPassedEffect.NONE,
     artworkBackground: Boolean,
     miniPlayerArtworkIntensityPercent: Int = 75,
     miniPlayerAnimateBackground: Boolean = true,
@@ -2874,14 +2961,40 @@ private fun AppearanceLivePreviewStrip(
                         Box(Modifier.width(68.dp).height(6.dp).clip(CircleShape).background(onSurface.copy(alpha = 0.88f)))
                         Box(Modifier.width(44.dp).height(4.dp).clip(CircleShape).background(onSurfaceVariant.copy(alpha = 0.65f)))
                     }
+                    val previewPassedColors = remember(primary, scheme.secondary, tertiary) {
+                        resolvePassedEffectColors(
+                            palette = null,
+                            onDarkSurface = false,
+                            primary = primary,
+                            secondary = scheme.secondary,
+                            tertiary = tertiary,
+                        )
+                    }
                     if (progressBarStyle == PlayerProgressBarStyle.SLIDER) {
-                        Row(
+                        Box(
                             modifier = Modifier.fillMaxWidth().height(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Box(Modifier.weight(0.45f).height(3.dp).clip(CircleShape).background(primary))
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(primary))
-                            Box(Modifier.weight(0.55f).height(3.dp).clip(CircleShape).background(onSurfaceVariant.copy(alpha = 0.3f)))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.weight(0.45f).height(4.dp).clip(CircleShape).background(primary))
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(primary))
+                                Box(Modifier.weight(0.55f).height(4.dp).clip(CircleShape).background(onSurfaceVariant.copy(alpha = 0.3f)))
+                            }
+                            if (progressBarPassedEffect != ProgressBarPassedEffect.NONE) {
+                                PassedProgressEffectOverlay(
+                                    effect = progressBarPassedEffect,
+                                    style = PlayerProgressBarStyle.LINEAR,
+                                    progress = { 0.45f },
+                                    isPlaying = true,
+                                    baseColor = primary,
+                                    passedColors = previewPassedColors,
+                                    onDarkSurface = false,
+                                    modifier = Modifier.fillMaxWidth().height(16.dp),
+                                )
+                            }
                         }
                     } else {
                         ProgressBarVisual(
@@ -2890,6 +3003,9 @@ private fun AppearanceLivePreviewStrip(
                             isPlaying = true,
                             activeColor = primary,
                             trackColor = onSurfaceVariant.copy(alpha = 0.28f),
+                            passedEffect = progressBarPassedEffect,
+                            passedColors = previewPassedColors,
+                            onDarkSurface = false,
                             modifier = Modifier.fillMaxWidth().height(18.dp),
                         )
                     }
@@ -3982,9 +4098,22 @@ private fun SubscriptionStatusRow(
 }
 
 @Composable
-private fun ProgressStylePreview(style: PlayerProgressBarStyle) {
-    val activeColor = MaterialTheme.colorScheme.primary
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+private fun ProgressStylePreview(
+    style: PlayerProgressBarStyle,
+    passedEffect: ProgressBarPassedEffect = ProgressBarPassedEffect.NONE,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val activeColor = scheme.primary
+    val trackColor = scheme.surfaceVariant
+    val previewPassedColors = remember(scheme) {
+        resolvePassedEffectColors(
+            palette = null,
+            onDarkSurface = false,
+            primary = scheme.primary,
+            secondary = scheme.secondary,
+            tertiary = scheme.tertiary,
+        )
+    }
     if (style == PlayerProgressBarStyle.SLIDER) {
         Box(
             modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
@@ -4004,6 +4133,18 @@ private fun ProgressStylePreview(style: PlayerProgressBarStyle) {
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (passedEffect != ProgressBarPassedEffect.NONE) {
+                PassedProgressEffectOverlay(
+                    effect = passedEffect,
+                    style = PlayerProgressBarStyle.SLIDER,
+                    progress = { 0.42f },
+                    isPlaying = true,
+                    baseColor = activeColor,
+                    passedColors = previewPassedColors,
+                    onDarkSurface = false,
+                    modifier = Modifier.fillMaxWidth().height(28.dp),
+                )
+            }
         }
     } else {
         ProgressBarVisual(
@@ -4012,6 +4153,9 @@ private fun ProgressStylePreview(style: PlayerProgressBarStyle) {
             isPlaying = true,
             activeColor = activeColor,
             trackColor = trackColor,
+            passedEffect = passedEffect,
+            passedColors = previewPassedColors,
+            onDarkSurface = false,
             modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
         )
     }

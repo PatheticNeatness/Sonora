@@ -78,6 +78,13 @@ enum class PlayerProgressBarStyle(val label: String) {
     SPECTRUM("Equalizer"),
 }
 
+enum class ProgressBarPassedEffect {
+    NONE,
+    SHIMMER,
+    COLOR_FLOW,
+    SPARKLE,
+}
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: AppLanguage = AppLanguage.SYSTEM,
@@ -106,6 +113,7 @@ data class AppSettings(
     val downloadsCompactMode: Boolean = false,
     val miniPlayerButtons: List<MiniPlayerButton> = DEFAULT_MINI_PLAYER_BUTTONS,
     val nowPlayingProgressBarStyle: PlayerProgressBarStyle = PlayerProgressBarStyle.SLIDER,
+    val nowPlayingProgressBarPassedEffect: ProgressBarPassedEffect = ProgressBarPassedEffect.NONE,
     val appIcon: AppIconOption = AppIconOption.DEFAULT,
     val checkUpdatesOnStartup: Boolean = true,
     val librarySongSort: SongSortOption = SongSortOption.DEFAULT,
@@ -151,6 +159,7 @@ data class AppPrefsBackup(
     val downloadsCompactMode: Boolean = false,
     val miniPlayerButtons: List<String> = DEFAULT_MINI_PLAYER_BUTTONS.map { it.name },
     val nowPlayingProgressBarStyle: String = PlayerProgressBarStyle.SLIDER.name,
+    val nowPlayingProgressBarPassedEffect: String = ProgressBarPassedEffect.NONE.name,
     val appIcon: String = AppIconOption.DEFAULT.name,
     val checkUpdatesOnStartup: Boolean = true,
     val librarySongSort: String = SongSortOption.DEFAULT.name,
@@ -253,6 +262,10 @@ class AppPrefs(context: Context) {
             nowPlayingProgressBarStyle = readEnum(
                 KEY_NP_PROGRESS_BAR_STYLE,
                 PlayerProgressBarStyle.SLIDER,
+            ),
+            nowPlayingProgressBarPassedEffect = readEnum(
+                KEY_NP_PROGRESS_BAR_PASSED_EFFECT,
+                ProgressBarPassedEffect.NONE,
             ),
             appIcon = prefs.getString(KEY_APP_ICON, null)
                 ?.let { runCatching { AppIconOption.valueOf(it) }.getOrNull() }
@@ -452,6 +465,11 @@ class AppPrefs(context: Context) {
     fun setNowPlayingProgressBarStyle(style: PlayerProgressBarStyle) {
         prefs.edit().putString(KEY_NP_PROGRESS_BAR_STYLE, style.name).apply()
         _settings.value = _settings.value.copy(nowPlayingProgressBarStyle = style)
+    }
+
+    fun setNowPlayingProgressBarPassedEffect(effect: ProgressBarPassedEffect) {
+        prefs.edit().putString(KEY_NP_PROGRESS_BAR_PASSED_EFFECT, effect.name).apply()
+        _settings.value = _settings.value.copy(nowPlayingProgressBarPassedEffect = effect)
     }
 
     fun setAppIcon(option: AppIconOption) {
@@ -673,6 +691,7 @@ class AppPrefs(context: Context) {
             downloadsCompactMode = current.downloadsCompactMode,
             miniPlayerButtons = current.miniPlayerButtons.map { it.name },
             nowPlayingProgressBarStyle = current.nowPlayingProgressBarStyle.name,
+            nowPlayingProgressBarPassedEffect = current.nowPlayingProgressBarPassedEffect.name,
             appIcon = current.appIcon.name,
             checkUpdatesOnStartup = current.checkUpdatesOnStartup,
             librarySongSort = current.librarySongSort.name,
@@ -757,6 +776,7 @@ class AppPrefs(context: Context) {
                 ).joinToString(",") { it.name },
             )
             .putString(KEY_NP_PROGRESS_BAR_STYLE, backup.nowPlayingProgressBarStyle)
+            .putString(KEY_NP_PROGRESS_BAR_PASSED_EFFECT, backup.nowPlayingProgressBarPassedEffect)
             .putString(KEY_APP_ICON, backup.appIcon)
             .putBoolean(KEY_CHECK_UPDATES_STARTUP, backup.checkUpdatesOnStartup)
             .putString(KEY_LIBRARY_SONG_SORT, backup.librarySongSort)
@@ -853,6 +873,7 @@ class AppPrefs(context: Context) {
         const val KEY_DOWNLOADS_COMPACT_MODE = "downloads_compact_mode"
         const val KEY_MINI_PLAYER_BUTTONS = "mini_player_buttons"
         const val KEY_NP_PROGRESS_BAR_STYLE = "np_progress_bar_style"
+        const val KEY_NP_PROGRESS_BAR_PASSED_EFFECT = "np_progress_bar_passed_effect"
         const val KEY_APP_ICON = "app_icon"
         const val KEY_CHECK_UPDATES_STARTUP = "check_updates_on_startup"
         const val KEY_LIBRARY_SONG_SORT = "library_song_sort"

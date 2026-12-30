@@ -9,6 +9,7 @@ import com.sonora.music.core.AudioQuality
 import com.sonora.music.core.DynamicColorStyle
 import com.sonora.music.core.ExpressiveSeedPalette
 import com.sonora.music.core.PlayerProgressBarStyle
+import com.sonora.music.core.ProgressBarPassedEffect
 import com.sonora.music.core.PlaylistSortOption
 import com.sonora.music.core.SongDownloadFilter
 import com.sonora.music.core.SongSortOption
@@ -1139,6 +1140,49 @@ class SonoraStrings(
             "fr" -> "Égaliseur"
             "ko" -> "이퀄라이저"
             else -> "Equalizer"
+        }
+    }
+
+    val progressPassedEffectTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Анимация пройденной части"
+            "fr" -> "Animation de la partie jouée"
+            "ko" -> "재생된 구간 애니메이션"
+            else -> "Elapsed track animation"
+        }
+
+    val progressPassedEffectSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Мягко анимирует уже проигранную часть шкалы во время воспроизведения. Уведомление-плеер рисуется самой системой Android, поэтому эффект работает только в приложении."
+            "fr" -> "Anime discrètement la partie déjà lue de la barre de lecture. Android gère lui-même le lecteur de notification, l’effet ne s’applique donc que dans l’application."
+            "ko" -> "재생 중 지나간 진행 바 구간에 은은한 효과를 적용합니다. 알림 플레이어는 Android 시스템이 직접 그리므로 앱 내 플레이어에만 적용됩니다."
+            else -> "Subtly animate the played portion of the progress bar while listening. Android renders the notification player itself, so custom effects apply only inside the app."
+        }
+
+    fun progressPassedEffectLabel(effect: ProgressBarPassedEffect): String = when (effect) {
+        ProgressBarPassedEffect.NONE -> when (languageCode) {
+            "ru" -> "Выкл."
+            "fr" -> "Désactivé"
+            "ko" -> "끄기"
+            else -> "Off"
+        }
+        ProgressBarPassedEffect.SHIMMER -> when (languageCode) {
+            "ru" -> "Сияние"
+            "fr" -> "Reflet"
+            "ko" -> "은은한 빛"
+            else -> "Shimmer"
+        }
+        ProgressBarPassedEffect.COLOR_FLOW -> when (languageCode) {
+            "ru" -> "Перелив"
+            "fr" -> "Flux couleur"
+            "ko" -> "색상 흐름"
+            else -> "Color flow"
+        }
+        ProgressBarPassedEffect.SPARKLE -> when (languageCode) {
+            "ru" -> "Искры"
+            "fr" -> "Éclats"
+            "ko" -> "반짝임"
+            else -> "Sparkle"
         }
     }
 
