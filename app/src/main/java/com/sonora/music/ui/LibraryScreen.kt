@@ -1903,9 +1903,9 @@ private fun LibraryPlaylistRow(
                             onEdit()
                         },
                     )
-                    DropdownMenuItem(
-                        text = { Text(strings.deletePlaylist) },
-                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                    RemoveDownloadMenuItem(
+                        text = strings.deletePlaylist,
+                        showDividerAbove = true,
                         onClick = {
                             menuOpen = false
                             onDelete()

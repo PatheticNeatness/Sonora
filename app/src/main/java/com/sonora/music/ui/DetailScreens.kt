@@ -1358,9 +1358,9 @@ private fun ReleaseScreen(
                                             )
                                         },
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text(strings.deletePlaylist) },
-                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                                    RemoveDownloadMenuItem(
+                                        text = strings.deletePlaylist,
+                                        showDividerAbove = true,
                                         onClick = {
                                             showMenu = false
                                             showDeleteConfirm = true
@@ -1840,14 +1840,6 @@ private fun ReleaseScreen(
                                                     toggleFavorite(track)
                                                 },
                                             )
-                                            DropdownMenuItem(
-                                                text = { Text(strings.aboutSong) },
-                                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                                                onClick = {
-                                                    trackMenuOpen = false
-                                                    aboutSongTrack = track
-                                                },
-                                            )
                                             if (dlState == TrackDownloadState.NONE ||
                                                 dlState == TrackDownloadState.FAILED ||
                                                 dlState == TrackDownloadState.OFFLINE_PREVIEW
@@ -1896,8 +1888,28 @@ private fun ReleaseScreen(
                                                     },
                                                 )
                                             }
+                                            if (isOffline) {
+                                                ArtworkLookupMenuItem(
+                                                    onClick = {
+                                                        trackMenuOpen = false
+                                                        artworkLookupTrack = track
+                                                    },
+                                                )
+                                            }
+                                            DropdownMenuItem(
+                                                text = { Text(strings.aboutSong) },
+                                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                                onClick = {
+                                                    trackMenuOpen = false
+                                                    aboutSongTrack = track
+                                                },
+                                            )
                                             if (editablePlaylist != null) {
                                                 val removeColor = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                                                HorizontalDivider(
+                                                    modifier = Modifier.padding(vertical = 4.dp),
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                                )
                                                 DropdownMenuItem(
                                                     text = { Text(strings.removeFromPlaylist, color = removeColor) },
                                                     leadingIcon = {
@@ -1931,12 +1943,6 @@ private fun ReleaseScreen(
                                                 )
                                             }
                                             if (isOffline) {
-                                                ArtworkLookupMenuItem(
-                                                    onClick = {
-                                                        trackMenuOpen = false
-                                                        artworkLookupTrack = track
-                                                    },
-                                                )
                                                 RemoveDownloadMenuItem(
                                                     text = strings.removeDownload,
                                                     onClick = {
