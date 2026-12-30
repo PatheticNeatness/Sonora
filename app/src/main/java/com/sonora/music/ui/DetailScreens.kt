@@ -360,6 +360,10 @@ private fun ReleaseScreen(
     var positioned by remember(loadKey) { mutableStateOf(false) }
     var jumpRequest by remember(loadKey) { mutableStateOf<String?>(null) }
     val listState = remember(loadKey) { LazyListState() }
+    val density = LocalDensity.current
+    val topBarVisible = remember(loadKey) { mutableStateOf(true) }
+    var activeJumpCount by remember(loadKey) { mutableIntStateOf(0) }
+    var jumpJob by remember(loadKey) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val focusManager = LocalFocusManager.current
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val playing by playback.currentSong.collectAsStateWithLifecycle()
@@ -530,13 +534,17 @@ private fun ReleaseScreen(
 
     LaunchedEffect(jumpRequest) {
         val key = jumpRequest ?: return@LaunchedEffect
+        jumpJob?.cancel()
+        activeJumpCount++
+        topBarVisible.value = true
         try {
             val index = displayedTracks.indexOfFirst { it.stableKey == key }
             if (index >= 0) {
-                listState.animateScrollToItem(index + headerItemsCount)
+                listState.softGlideToItem(index + headerItemsCount, density)
                 highlightedTrackKey = key
             }
         } finally {
+            activeJumpCount = (activeJumpCount - 1).coerceAtLeast(0)
             jumpRequest = null
         }
     }
@@ -913,16 +921,12 @@ private fun ReleaseScreen(
         )
     }
 
-    val density = LocalDensity.current
     val listBottomPadding = LocalBottomOverlayPadding.current + 16.dp
     val listTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
     var measuredTopBarHeight by remember(loadKey) { mutableStateOf(listTopPadding) }
     val canScroll = remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
     }
-    val topBarVisible = remember(loadKey) { mutableStateOf(true) }
-    var activeJumpCount by remember(loadKey) { mutableIntStateOf(0) }
-    var jumpJob by remember(loadKey) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val reorderHasChanges = remember(reorderDraft, reorderInitialKeys) {
         reorderDraft.map { it.first } != reorderInitialKeys
     }
@@ -1953,6 +1957,7 @@ private fun ReleaseScreen(
             if (!isAlbum && !reorderMode && release != null) {
                 fun runListJump(block: suspend () -> Unit) {
                     focusManager.clearFocus()
+                    jumpRequest = null
                     jumpJob?.cancel()
                     jumpJob = scope.launch {
                         activeJumpCount++
@@ -1972,6 +1977,7 @@ private fun ReleaseScreen(
                     onJumpPlaying = {
                         val target = sortedTracks.getOrNull(playingIndex) ?: return@ListJumpOverlay
                         focusManager.clearFocus()
+                        jumpJob?.cancel()
                         if (displayedTracks.none { it.stableKey == target.stableKey }) {
                             playlistSearchQuery = ""
                             playlistSearchRevealed = false
@@ -2594,6 +2600,7 @@ fun ChartsScreen(
     var refreshTick by remember(type) { mutableIntStateOf(0) }
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     val listState = rememberLazyListState()
+    val density = LocalDensity.current
     val offline by downloads.downloads.collectAsStateWithLifecycle()
     val offlineByKey = remember(offline) { offline.downloadIndex() }
     val active by downloads.active.collectAsStateWithLifecycle()
@@ -2616,7 +2623,7 @@ fun ChartsScreen(
         val key = focusTrackKey ?: return@LaunchedEffect
         val songs = data?.songs ?: return@LaunchedEffect
         val idx = songs.indexOfFirst { it.stableKey == key }
-        if (idx >= 0) listState.animateScrollToItem(idx)
+        if (idx >= 0) listState.softGlideToItem(idx, density)
     }
 
     LaunchedEffect(type, refreshTick) {

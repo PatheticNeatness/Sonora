@@ -19,6 +19,8 @@ import com.sonora.music.ui.filterLibrarySongs
 import com.sonora.music.ui.liftForPassedAccent
 import com.sonora.music.ui.nextNowPlayingDismissOffset
 import com.sonora.music.ui.resolvePassedEffectColors
+import com.sonora.music.ui.resolveSoftGlideDirectDeltaPx
+import com.sonora.music.ui.resolveSoftGlidePreRollPx
 import com.sonora.music.ui.sampleCyclicColor
 import com.sonora.music.ui.shouldDismissNowPlaying
 import com.sonora.music.ui.softGlideDurationMs
@@ -38,6 +40,109 @@ class UiNavigationAndGestureTest {
         assertEquals(210, softGlideDurationMs(remainingPx = 420f, glidePx = 420f))
         assertEquals(230, softGlideDurationMs(remainingPx = 900f, glidePx = 420f))
         assertEquals(130, softGlideDurationMs(remainingPx = 200f, glidePx = 0f))
+    }
+
+    @Test
+    fun softGlideDirectDeltaClampsToListBounds() {
+        assertEquals(
+            240f,
+            resolveSoftGlideDirectDeltaPx(
+                itemOffsetPx = 240,
+                scrollOffsetPx = 0,
+                distanceFromTopPx = 100f,
+                distanceFromBottomPx = 600f,
+                canScrollBackward = true,
+                canScrollForward = true,
+            ),
+            0.01f,
+        )
+        // Near bottom: clamp downward delta to remaining scrollable distance.
+        assertEquals(
+            120f,
+            resolveSoftGlideDirectDeltaPx(
+                itemOffsetPx = 500,
+                scrollOffsetPx = 0,
+                distanceFromTopPx = null,
+                distanceFromBottomPx = 120f,
+                canScrollBackward = true,
+                canScrollForward = true,
+            ),
+            0.01f,
+        )
+        // Already at bottom: no movement needed even if item sits below top edge.
+        assertEquals(
+            0f,
+            resolveSoftGlideDirectDeltaPx(
+                itemOffsetPx = 500,
+                scrollOffsetPx = 0,
+                distanceFromTopPx = null,
+                distanceFromBottomPx = 0f,
+                canScrollBackward = true,
+                canScrollForward = false,
+            ),
+            0.01f,
+        )
+        // Upward glide clamps to distance from top.
+        assertEquals(
+            -80f,
+            resolveSoftGlideDirectDeltaPx(
+                itemOffsetPx = -200,
+                scrollOffsetPx = 0,
+                distanceFromTopPx = 80f,
+                distanceFromBottomPx = null,
+                canScrollBackward = true,
+                canScrollForward = true,
+            ),
+            0.01f,
+        )
+    }
+
+    @Test
+    fun softGlidePreRollCapsToActualScrollDistanceWhenAnchorStaysVisible() {
+        // Far jump (anchor scrolled off-screen): full glide distance.
+        assertEquals(
+            420f,
+            resolveSoftGlidePreRollPx(
+                scrollingForward = true,
+                glidePx = 420f,
+                startItemOffsetBefore = 0,
+                startItemOffsetAfter = null,
+            ),
+            0.01f,
+        )
+        // Short forward jump (list moved 110px down): pre-roll stays within 110px.
+        assertEquals(
+            110f,
+            resolveSoftGlidePreRollPx(
+                scrollingForward = true,
+                glidePx = 420f,
+                startItemOffsetBefore = 0,
+                startItemOffsetAfter = -110,
+            ),
+            0.01f,
+        )
+        // Short backward jump (list moved 95px up): pre-roll stays within 95px.
+        assertEquals(
+            95f,
+            resolveSoftGlidePreRollPx(
+                scrollingForward = false,
+                glidePx = 420f,
+                startItemOffsetBefore = 0,
+                startItemOffsetAfter = 95,
+            ),
+            0.01f,
+        )
+        // No actual movement: zero pre-roll.
+        assertEquals(
+            0f,
+            resolveSoftGlidePreRollPx(
+                scrollingForward = true,
+                glidePx = 420f,
+                startItemOffsetBefore = -20,
+                startItemOffsetAfter = -20,
+            ),
+            0.01f,
+        )
     }
 
     @Test

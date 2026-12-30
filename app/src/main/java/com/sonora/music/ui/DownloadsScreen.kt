@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,6 +149,7 @@ fun DownloadsScreen(
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
     val listState = rememberLazyListState()
+    val density = LocalDensity.current
     val active = remember(activeMap) { activeMap.values.toList() }
     val savedTracks = remember(saved) { saved.map { it.track } }
     val totalBytes = remember(saved) { saved.sumOf { it.bytes } }
@@ -192,7 +194,7 @@ fun DownloadsScreen(
         val idx = saved.indexOfFirst { it.track.stableKey == key }
         if (idx >= 0) {
             val offset = (if (session == null) 1 else 0) + (if (active.isNotEmpty()) active.size + 1 else 0) + 1
-            listState.animateScrollToItem((offset + idx).coerceAtLeast(0))
+            listState.softGlideToItem((offset + idx).coerceAtLeast(0), density)
             onFocusHandled()
         }
     }

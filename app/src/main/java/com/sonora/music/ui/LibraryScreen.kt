@@ -325,14 +325,15 @@ fun LibraryScreen(
         val idx = displayed.indexOfFirst { it.stableKey == key }
         if (idx >= 0) {
             val headers = (if (syncError != null) 1 else 0) + (if (songs.isNotEmpty()) 1 else 0)
+            jumpJob?.cancel()
             activeJumpCount++
             topBarVisible.value = true
             try {
-                listState.animateScrollToItem(idx + headers)
+                listState.softGlideToItem(idx + headers, density)
             } finally {
                 activeJumpCount = (activeJumpCount - 1).coerceAtLeast(0)
+                pendingFocusTrackKey = null
             }
-            pendingFocusTrackKey = null
         }
     }
 
@@ -1126,6 +1127,7 @@ fun LibraryScreen(
                 }
                 fun runLibraryJump(block: suspend () -> Unit) {
                     focusManager.clearFocus()
+                    pendingFocusTrackKey = null
                     jumpJob?.cancel()
                     jumpJob = scope.launch {
                         activeJumpCount++
@@ -1145,6 +1147,7 @@ fun LibraryScreen(
                     onJumpPlaying = {
                         val target = playingLibrarySong ?: return@ListJumpOverlay
                         focusManager.clearFocus()
+                        jumpJob?.cancel()
                         val visibleNow = filterLibrarySongs(
                             songs = sortedLibrary.songs,
                             query = songsSearchQuery,

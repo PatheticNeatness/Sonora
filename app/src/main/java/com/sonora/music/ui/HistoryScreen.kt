@@ -241,13 +241,13 @@ fun HistoryScreen(
                 itemOffset += group.entries.size
             }
             if (foundIndex >= 0) {
-                listState.animateScrollToItem(foundIndex)
+                listState.softGlideToItem(foundIndex, density)
                 onFocusHandled()
             }
         } else {
             val idx = mostPlayed.indexOfFirst { it.trackKey == key || it.track.stableKey == key }
             if (idx >= 0) {
-                listState.animateScrollToItem(idx)
+                listState.softGlideToItem(idx, density)
                 onFocusHandled()
             }
         }

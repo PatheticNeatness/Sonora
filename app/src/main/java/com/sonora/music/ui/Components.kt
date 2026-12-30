@@ -2264,6 +2264,149 @@ internal suspend fun LazyListState.softGlideToBottom(density: Density) {
     }
 }
 
+internal fun resolveSoftGlideDirectDeltaPx(
+    itemOffsetPx: Int,
+    scrollOffsetPx: Int,
+    distanceFromTopPx: Float?,
+    distanceFromBottomPx: Float?,
+    canScrollBackward: Boolean,
+    canScrollForward: Boolean,
+): Float {
+    // scrollBy(+d) moves down the list (decreasing item.offset); scrollBy(-d) moves up.
+    val rawDelta = (itemOffsetPx + scrollOffsetPx).toFloat()
+    return when {
+        rawDelta > 0f -> {
+            if (!canScrollForward) 0f
+            else if (distanceFromBottomPx != null) minOf(rawDelta, distanceFromBottomPx.coerceAtLeast(0f))
+            else rawDelta
+        }
+        rawDelta < 0f -> {
+            if (!canScrollBackward) 0f
+            else if (distanceFromTopPx != null) -minOf(-rawDelta, distanceFromTopPx.coerceAtLeast(0f))
+            else rawDelta
+        }
+        else -> 0f
+    }
+}
+
+internal fun resolveSoftGlidePreRollPx(
+    scrollingForward: Boolean,
+    glidePx: Float,
+    startItemOffsetBefore: Int?,
+    startItemOffsetAfter: Int?,
+): Float {
+    if (glidePx <= 0f) return 0f
+    if (startItemOffsetBefore == null || startItemOffsetAfter == null) return glidePx
+    val movedInDirectionPx = if (scrollingForward) {
+        (startItemOffsetBefore - startItemOffsetAfter).toFloat()
+    } else {
+        (startItemOffsetAfter - startItemOffsetBefore).toFloat()
+    }
+    return movedInDirectionPx.coerceIn(0f, glidePx)
+}
+
+/**
+ * Jumps near [index] in a [LazyListState] and finishes with the same short, smooth
+ * decelerating glide used by [softGlideToTop] and [softGlideToBottom].
+ */
+internal suspend fun LazyListState.softGlideToItem(
+    index: Int,
+    density: Density,
+    scrollOffset: Int = 0,
+) {
+    if (index < 0) return
+    var waitFrames = 0
+    while (layoutInfo.totalItemsCount <= index && waitFrames < 3) {
+        withFrameNanos { }
+        waitFrames++
+    }
+    val total = layoutInfo.totalItemsCount
+    if (total == 0) return
+    val targetIndex = index.coerceIn(0, total - 1)
+    val glidePx = with(density) { 140.dp.toPx() }
+
+    val visibleTarget = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+    val item0 = layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+    val distanceFromTopPx: Float? = when {
+        firstVisibleItemIndex == 0 -> firstVisibleItemScrollOffset.toFloat()
+        item0 != null -> (-item0.offset).toFloat().coerceAtLeast(0f)
+        else -> null
+    }
+    val lastIndex = total - 1
+    val contentViewportEnd = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+    val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull { it.index == lastIndex }
+    val distanceFromBottomPx: Float? = lastVisible?.let {
+        ((it.offset + it.size) - contentViewportEnd).toFloat().coerceAtLeast(0f)
+    }
+
+    if (visibleTarget != null) {
+        val directDelta = resolveSoftGlideDirectDeltaPx(
+            itemOffsetPx = visibleTarget.offset,
+            scrollOffsetPx = scrollOffset,
+            distanceFromTopPx = distanceFromTopPx,
+            distanceFromBottomPx = distanceFromBottomPx,
+            canScrollBackward = canScrollBackward,
+            canScrollForward = canScrollForward,
+        )
+        if (kotlin.math.abs(directDelta) <= 1f) return
+        if (kotlin.math.abs(directDelta) <= glidePx) {
+            animateScrollBy(
+                value = directDelta,
+                animationSpec = tween(
+                    durationMillis = softGlideDurationMs(kotlin.math.abs(directDelta), glidePx),
+                    easing = SoftGlideEasing,
+                ),
+            )
+            return
+        }
+    }
+
+    val scrollingForward = when {
+        visibleTarget != null -> (visibleTarget.offset + scrollOffset) > 0
+        targetIndex != firstVisibleItemIndex -> targetIndex > firstVisibleItemIndex
+        else -> firstVisibleItemScrollOffset < scrollOffset
+    }
+    if (scrollingForward && !canScrollForward) return
+    if (!scrollingForward && !canScrollBackward) return
+
+    val anchorItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstVisibleItemIndex }
+        ?: layoutInfo.visibleItemsInfo.firstOrNull()
+    val anchorIndex = anchorItem?.index
+    val anchorOffsetBefore = anchorItem?.offset
+
+    scrollToItem(targetIndex, scrollOffset)
+    val landedIndex = firstVisibleItemIndex
+    val landedOffset = firstVisibleItemScrollOffset
+    val anchorOffsetAfter = anchorIndex?.let { idx ->
+        layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }?.offset
+    }
+    val preRollPx = resolveSoftGlidePreRollPx(
+        scrollingForward = scrollingForward,
+        glidePx = glidePx,
+        startItemOffsetBefore = anchorOffsetBefore,
+        startItemOffsetAfter = anchorOffsetAfter,
+    )
+    if (preRollPx <= 1f) return
+
+    val preScrollDelta = if (scrollingForward) -preRollPx else preRollPx
+    var actualPreScroll = 0f
+    scroll { actualPreScroll = scrollBy(preScrollDelta) }
+    val glideDelta = -actualPreScroll
+    if (kotlin.math.abs(glideDelta) <= 1f) return
+
+    withFrameNanos { }
+    animateScrollBy(
+        value = glideDelta,
+        animationSpec = tween(
+            durationMillis = softGlideDurationMs(kotlin.math.abs(glideDelta), glidePx),
+            easing = SoftGlideEasing,
+        ),
+    )
+    if (firstVisibleItemIndex != landedIndex || kotlin.math.abs(firstVisibleItemScrollOffset - landedOffset) > 1) {
+        scrollToItem(landedIndex, landedOffset)
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ListJumpOverlay(
