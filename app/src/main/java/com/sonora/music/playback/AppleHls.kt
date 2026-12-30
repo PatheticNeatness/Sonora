@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import com.sonora.music.api.AppleApiException
 import com.sonora.music.api.AppleMusicApi
 import com.sonora.music.api.ApplePlaybackMedia
 import com.sonora.music.api.AppleResource
@@ -131,6 +132,9 @@ class FairPlayOnlyHlsAsset(
 
 /** Thrown when Apple's Web API refuses to issue a Widevine license for ALAC lossless audio. */
 class LosslessLicenseUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** No catalog edition of the track exists in the signed-in account's native FairPlay storefront. */
+class NativeCatalogUnavailable : Exception("Track is unavailable in the account storefront")
 
 /**
  * Resolves Apple Music's Widevine HLS stream for a catalog song and rewrites the playlist into
@@ -704,6 +708,8 @@ class AppleHlsResolver(
                 )
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (error: NativeCatalogUnavailable) {
+                throw error
             } catch (error: Throwable) {
                 if (nativeReady) throw nativeLosslessFailure(error)
                 Log.w(
@@ -730,6 +736,8 @@ class AppleHlsResolver(
                     return@withContext fallback
                 } catch (cancel: CancellationException) {
                     throw cancel
+                } catch (downloadError: NativeCatalogUnavailable) {
+                    throw downloadError
                 } catch (downloadError: Throwable) {
                     val streamReason = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
                     val downloadReason = downloadError.message?.takeIf { it.isNotBlank() }
@@ -1028,6 +1036,9 @@ class AppleHlsResolver(
      * search for that edition and retry before reporting the native error.
      */
     private suspend fun <T> withNativeCatalogFallback(track: Track, block: suspend (String) -> T): T {
+        val accountStorefront = sessionStore.current?.storefront
+            ?.lowercase()
+            ?.takeIf { it.matches(Regex("^[a-z]{2}$")) }
         val primary = track.playableCatalogId
         val cached = nativePreferredAdamIds[track.stableKey]
         var lastError: Throwable? = null
@@ -1043,7 +1054,14 @@ class AppleHlsResolver(
                 tried += cached
             }
         }
-        if (primary != null && primary !in tried) {
+        // Native FairPlay resolves through the signed-in account's storefront, so only catalog
+        // IDs from that storefront can be played by the helper.
+        val primaryAvailable = when {
+            primary == null || accountStorefront == null -> false
+            track.storefront.equals(accountStorefront, ignoreCase = true) -> true
+            else -> catalogSongAvailable(accountStorefront, primary)
+        }
+        if (primary != null && primaryAvailable && primary !in tried) {
             try {
                 return block(primary)
             } catch (cancel: CancellationException) {
@@ -1053,9 +1071,13 @@ class AppleHlsResolver(
                 tried += primary
             }
         }
-        val alternates = runCatching { findNativeAlternateCatalogIds(track, primary.orEmpty()) }
-            .getOrDefault(emptyList())
-            .filter { it !in tried }
+        val alternates = if (lastError == null && primaryAvailable) {
+            emptyList()
+        } else {
+            runCatching { findNativeAlternateCatalogIds(track, primary.orEmpty()) }
+                .getOrDefault(emptyList())
+                .filter { it !in tried }
+        }
         for (id in alternates.take(4)) {
             try {
                 val result = block(id)
@@ -1073,52 +1095,46 @@ class AppleHlsResolver(
                 lastError = error
             }
         }
-        throw lastError ?: IOException("Native FairPlay failed")
+        val failure = lastError
+        if (failure == null) {
+            Log.i(TAG, "Skipping native FairPlay; no catalog edition in ${accountStorefront ?: "account"} for ${track.stableKey}")
+            throw NativeCatalogUnavailable()
+        }
+        throw failure
+    }
+
+    private suspend fun catalogSongAvailable(storefront: String, id: String): Boolean = try {
+        api.catalogSong(storefront, id) != null
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (error: AppleApiException) {
+        error.statusCode != 404
+    } catch (_: Throwable) {
+        true
     }
 
     private suspend fun findNativeAlternateCatalogIds(track: Track, primaryId: String): List<String> =
         withContext(Dispatchers.IO) {
-            if (sessionStore.current == null) return@withContext emptyList()
-            val storefronts = buildList {
-                add(track.storefront.lowercase())
-                add(prefs.settings.value.preferredStorefront.lowercase())
-                add(sessionStore.current?.storefront.orEmpty().lowercase())
-                add("us")
-            }.filter { it.matches(Regex("^[a-z]{2}$")) }.distinct()
+            val storefront = sessionStore.current?.storefront
+                ?.lowercase()
+                ?.takeIf { it.matches(Regex("^[a-z]{2}$")) }
+                ?: return@withContext emptyList()
             val direct = if (primaryId.isBlank()) {
                 emptyList()
             } else {
-                coroutineScope {
-                    storefronts.map { sf ->
-                        async(Dispatchers.IO) {
-                            runCatching { api.catalogSong(sf, primaryId) }.getOrNull()
-                        }
-                    }.awaitAll()
-                }
+                listOfNotNull(runCatching { api.catalogSong(storefront, primaryId) }.getOrNull())
             }
-            val isrc = direct.firstOrNull { !it?.attributes?.isrc.isNullOrBlank() }?.attributes?.isrc
+            val isrc = direct.firstOrNull { !it.attributes.isrc.isNullOrBlank() }?.attributes?.isrc
             var found: List<AppleResource> = if (isrc != null) {
-                coroutineScope {
-                    storefronts.map { sf ->
-                        async(Dispatchers.IO) {
-                            runCatching { api.catalogSongsByIsrc(sf, isrc) }.getOrDefault(emptyList())
-                        }
-                    }.awaitAll().flatten()
-                }
+                runCatching { api.catalogSongsByIsrc(storefront, isrc) }.getOrDefault(emptyList())
             } else {
                 emptyList()
             }
             if (found.isEmpty()) {
-                val searchedAll = coroutineScope {
-                    storefronts.map { sf ->
-                        async(Dispatchers.IO) {
-                            runCatching {
-                                api.search(sf, "${track.title} ${track.artist}".trim(), limit = 25)
-                            }.getOrNull()?.songs?.data.orEmpty()
-                        }
-                    }.awaitAll().flatten()
-                }
-                found = searchedAll.filter { resource ->
+                val searched = runCatching {
+                    api.search(storefront, "${track.title} ${track.artist}".trim(), limit = 25)
+                }.getOrNull()?.songs?.data.orEmpty()
+                found = searched.filter { resource ->
                     val attr = resource.attributes
                     val isrcMatch = isrc != null && attr.isrc.equals(isrc, ignoreCase = true)
                     val titleMatch = normalizedSongTitle(attr.name) == normalizedSongTitle(track.title) &&
