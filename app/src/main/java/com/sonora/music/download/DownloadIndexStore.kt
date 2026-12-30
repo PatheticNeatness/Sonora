@@ -1,6 +1,7 @@
 package com.sonora.music.download
 
 import com.sonora.music.core.OfflineTrack
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -61,4 +62,16 @@ internal class DownloadIndexStore(private val file: File) {
             temp.delete()
         }
     }
+}
+
+/** Called under the repository lock. Only return obsolete directories after a durable save. */
+internal fun DownloadIndexStore.commitRestore(
+    updated: List<OfflineTrack>,
+    visible: MutableStateFlow<List<OfflineTrack>>,
+): Set<String> {
+    val retired = visible.value.mapTo(mutableSetOf()) { it.dirName }
+    retired.removeAll(updated.map { it.dirName }.toSet())
+    save(updated)
+    visible.value = updated
+    return retired
 }

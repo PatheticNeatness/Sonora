@@ -71,11 +71,11 @@ internal suspend fun scanLocalAudioTail(
 
         var stride = (sampleRate / 44_100).coerceAtLeast(1)
         var effectiveRate = (sampleRate / stride).coerceAtLeast(1)
-        var windowSamples = FloatArray((effectiveRate / 20).coerceIn(256, 4_096))
+        if (channels !in 1..2) return null
+        var window = TailWindow((effectiveRate / 20).coerceIn(256, 4_096), channels)
         var windowFill = 0
         var strideCounter = 0
         var windowStartMs = -1L
-        var lastRmsDb: Float? = null
         val windows = ArrayList<ClassifiedTailWindow>(1_024)
 
         val bufferInfo = MediaCodec.BufferInfo()
@@ -113,7 +113,8 @@ internal suspend fun scanLocalAudioTail(
                         sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
                     }
                     if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                        channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                        channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        if (channels !in 1..2) return null
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
                         outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)
@@ -122,7 +123,7 @@ internal suspend fun scanLocalAudioTail(
                     }
                     stride = (sampleRate / 44_100).coerceAtLeast(1)
                     effectiveRate = (sampleRate / stride).coerceAtLeast(1)
-                    windowSamples = FloatArray((effectiveRate / 20).coerceIn(256, 4_096))
+                    window = TailWindow((effectiveRate / 20).coerceIn(256, 4_096), channels)
                     windowFill = 0
                     strideCounter = 0
                 }
@@ -143,28 +144,26 @@ internal suspend fun scanLocalAudioTail(
                         val frameBytes = bytesPerSample * channels
                         val frames = slice.remaining() / frameBytes.coerceAtLeast(1)
                         val bufStartMs = (bufferInfo.presentationTimeUs / 1_000L).coerceAtLeast(0L)
-                        val windowDurationMs = ((windowSamples.size * 1000L) / effectiveRate).coerceAtLeast(20L)
+                        val windowDurationMs = ((window.size * 1000L) / effectiveRate).coerceAtLeast(20L)
 
                         for (frame in 0 until frames) {
-                            var mono = 0f
                             for (ch in 0 until channels) {
-                                mono += when (pcmEncoding) {
+                                val sample = when (pcmEncoding) {
                                     AudioFormat.ENCODING_PCM_FLOAT -> slice.float.let { if (it.isFinite()) it.coerceIn(-4f, 4f) else 0f }
                                     AudioFormat.ENCODING_PCM_24BIT_PACKED -> ((slice.get().toInt() and 255) or (slice.short.toInt() shl 8)) / 8388608f
                                     AudioFormat.ENCODING_PCM_32BIT -> slice.int / 2147483648f
                                     else -> slice.short / 32768f
                                 }
+                                if (strideCounter == 0) window.samples[ch][windowFill] = sample
                             }
-                            if (channels > 1) mono /= channels
 
                             if (strideCounter == 0) {
                                 if (windowFill == 0) {
                                     windowStartMs = bufStartMs + (frame * 1000L) / sampleRate
                                 }
-                                windowSamples[windowFill++] = mono
-                                if (windowFill >= windowSamples.size) {
-                                    val metrics = classifyPcmWindow(windowSamples, windowSamples.size, lastRmsDb)
-                                    lastRmsDb = metrics.rmsDb
+                                windowFill++
+                                if (windowFill >= window.size) {
+                                    val metrics = window.classify()
                                     windows += ClassifiedTailWindow(
                                         startMs = windowStartMs.coerceAtLeast(0L),
                                         durationMs = windowDurationMs,
@@ -185,8 +184,9 @@ internal suspend fun scanLocalAudioTail(
             }
         }
 
+        if (!outputDone) return null
         if (windowFill >= 64) {
-            val metrics = classifyPcmWindow(windowSamples, windowFill, lastRmsDb)
+            val metrics = window.classify(windowFill)
             val tailMs = ((windowFill * 1000L) / effectiveRate).coerceAtLeast(10L)
             windows += ClassifiedTailWindow(
                 startMs = windowStartMs.coerceAtLeast(0L),

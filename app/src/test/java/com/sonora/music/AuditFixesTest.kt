@@ -506,6 +506,17 @@ class AuditFixesTest {
                 createdAt = 1798450000000L,
             )
 
+            val defaultZip = ByteArrayOutputStream()
+            writeBackupArchive(defaultZip, source, BackupOptions())
+            val bytes = defaultZip.toByteArray()
+            assertFalse(inspectBackupStream(ByteArrayInputStream(bytes)).includesSession)
+            java.util.zip.ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    assertFalse(entry.name == "session.json")
+                }
+            }
+
             val zipBuffer = ByteArrayOutputStream()
             val exportResult = writeBackupArchive(
                 output = zipBuffer,

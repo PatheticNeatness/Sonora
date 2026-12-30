@@ -1,5 +1,6 @@
 package com.sonora.music.playback
 
+import androidx.media3.common.Player
 import com.sonora.music.core.MAX_CROSSFADE_SECONDS
 import kotlin.math.PI
 import kotlin.math.cos
@@ -58,7 +59,7 @@ internal fun shouldTriggerLiveTailCutoff(
     if (!skipEnabled || !hasNext || !isPlaying) return false
     if (durationMs < AudioTailAnalyzer.MIN_TRACK_DURATION_FOR_TAIL_MS) return false
     if (elapsedSinceManualSeekMs < MANUAL_SEEK_GRACE_MS) return false
-    val outroStartMs = maxOf(10_000L, (durationMs * 0.60).toLong())
+    val outroStartMs = maxOf(10_000L, durationMs - LIVE_OUTRO_MS)
     if (positionMs < outroStartMs) return false
     return liveTail.kind != AudioTailKind.NONE && liveTail.consecutiveMs >= holdMs
 }
@@ -87,7 +88,7 @@ internal fun computeTailNoiseOverlay(
             preScanned = true,
         )
     }
-    val outroZoneStart = maxOf(10_000L, (durationMs * 0.55).toLong())
+    val outroZoneStart = maxOf(10_000L, durationMs - LIVE_OUTRO_MS)
     if (liveTail.kind != AudioTailKind.NONE &&
         liveTail.consecutiveMs >= LIVE_HIGHLIGHT_MIN_MS &&
         positionMs >= outroZoneStart
@@ -105,6 +106,11 @@ internal fun computeTailNoiseOverlay(
     return TailNoiseOverlay()
 }
 
+// A natural end completes the handoff. Pauses, focus loss and buffering cancel it.
+internal fun canContinueFade(isPlaying: Boolean, playWhenReady: Boolean, state: Int): Boolean =
+    playWhenReady && (isPlaying || state == Player.STATE_ENDED)
+
+private const val LIVE_OUTRO_MS = 5_000L
 internal const val LIVE_TAIL_CUTOFF_HOLD_MS = 2_200L
 internal const val LIVE_HIGHLIGHT_MIN_MS = 450L
 internal const val MANUAL_SEEK_GRACE_MS = 2_000L

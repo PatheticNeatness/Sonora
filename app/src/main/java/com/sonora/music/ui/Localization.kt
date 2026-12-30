@@ -1997,10 +1997,10 @@ class SonoraStrings(
 
     val backupSessionPrivacyWarning: String
         get() = when (languageCode) {
-            "ru" -> "Храните архив в надёжном месте — он содержит токен веб-сессии Apple Music. Вход Native FairPlay привязан к устройству и после переноса потребует повторного входа."
-            "fr" -> "Gardez cette archive privée : elle contient votre session web Apple Music. La connexion Native FairPlay est liée à l’appareil et devra être refaite."
-            "ko" -> "내보낸 파일에는 Apple Music 웹 세션 토큰이 포함되므로 안전하게 보관하세요. Native FairPlay 로그인은 기기에 종속되어 새 설치에서 다시 로그인해야 합니다."
-            else -> "Keep the exported archive private — it contains your signed-in Apple Music web session. Native FairPlay sign-in is device-bound and must be signed in again after moving."
+            "ru" -> "Архив содержит незашифрованный токен веб-сессии Apple Music. Не передавайте архив другим людям. Вход Native FairPlay привязан к устройству и после переноса потребует повторного входа."
+            "fr" -> "Cette archive contient votre session web Apple Music en clair. Ne la partagez pas. La connexion Native FairPlay est liée à l’appareil et devra être refaite."
+            "ko" -> "내보낸 파일에는 암호화되지 않은 Apple Music 웹 세션 토큰이 포함됩니다. 공유하지 마세요. Native FairPlay 로그인은 기기에 종속되어 새 설치에서 다시 로그인해야 합니다."
+            else -> "This archive contains your unencrypted Apple Music web session. Do not share it. Native FairPlay sign-in is device-bound and must be signed in again after moving."
         }
 
     val backupOptionOfflineTitle: String

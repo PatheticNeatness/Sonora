@@ -645,10 +645,10 @@ private fun atomicCopyFile(src: File, dest: File) {
 
 private fun moveDirectoryOrCopy(srcDir: File, destDir: File): Boolean {
     destDir.parentFile?.mkdirs()
-    if (destDir.exists()) destDir.deleteRecursively()
+    // The caller reserved a fresh empty directory for this restore.
     if (srcDir.renameTo(destDir)) return true
     return runCatching {
-        srcDir.copyRecursively(destDir, overwrite = true)
+        check(srcDir.copyRecursively(destDir))
         srcDir.deleteRecursively()
         true
     }.getOrDefault(false)
@@ -692,7 +692,7 @@ class BackupManager(
     private val _restoreVersion = MutableStateFlow(0)
     val restoreVersion: StateFlow<Int> = _restoreVersion.asStateFlow()
 
-    fun startExport(destUri: Uri, options: BackupOptions) {
+    fun startExport(destUri: Uri, options: BackupOptions, approvedSession: AppleSession?) {
         synchronized(jobLock) {
             if (_jobState.value.isBusy) return
             _jobState.update {
@@ -706,7 +706,7 @@ class BackupManager(
         }
         scope.launch {
             try {
-                val result = exportBackup(destUri, options) { fraction ->
+                val result = exportBackup(destUri, options, approvedSession) { fraction ->
                     _jobState.update { it.copy(progress = fraction) }
                 }
                 _jobState.update {
@@ -843,9 +843,10 @@ class BackupManager(
         )
     }
 
-    suspend fun exportBackup(
+    private suspend fun exportBackup(
         destUri: Uri,
         options: BackupOptions,
+        approvedSession: AppleSession?,
         onProgress: (Float) -> Unit = {},
     ): ExportResult = withContext(Dispatchers.IO) {
         requireBackupIndex(options.includeOfflineTracks, downloads.initialScanComplete, downloads.indexReady)
@@ -854,7 +855,7 @@ class BackupManager(
             appVersionName = BuildConfig.VERSION_NAME,
             appVersionCode = BuildConfig.VERSION_CODE,
             settings = prefs.exportBackup(),
-            session = sessionStore.current,
+            session = approvedSession,
             playlistOverrides = playlistOverrides.current,
             playlistCoversDir = playlistOverrides.coversDirectory(),
             musicCacheDir = musicDiskCache.rootDirectory(),
@@ -962,7 +963,8 @@ class BackupManager(
                 val portableToImport = mutableListOf<OfflineTrack>()
                 val needsRedownload = mutableListOf<Track>()
                 val now = System.currentTimeMillis()
-                var restoredAudioCount = 0
+                val restoredAudioCount: Int
+                val newDirectories = mutableListOf<File>()
 
                 try {
                     for ((idx, backupEntry) in staged.offlineEntries.withIndex()) {
@@ -988,14 +990,9 @@ class BackupManager(
                         }
 
                         if (hasStagedAudio) {
-                            var targetDirName = safeDirSegment(backupEntry.archiveDirName, "restored_$idx")
-                            var targetDir = File(offlineRoot, targetDirName)
-                            if (targetDir.exists()) {
-                                var suffix = 2
-                                while (File(offlineRoot, "${targetDirName}_r$suffix").exists()) suffix++
-                                targetDirName = "${targetDirName}_r$suffix"
-                                targetDir = File(offlineRoot, targetDirName)
-                            }
+                            val targetDir = java.nio.file.Files.createTempDirectory(offlineRoot.toPath(), "restored_").toFile()
+                            newDirectories += targetDir
+                            val targetDirName = targetDir.name
                             if (moveDirectoryOrCopy(stagedTrackDir, targetDir)) {
                                 val restoredCover = backupEntry.artworkFileName
                                     ?.takeIf { '/' !in it && '\\' !in it }
@@ -1033,9 +1030,12 @@ class BackupManager(
                             needsRedownload += normalizedTrack
                         }
                     }
+                    restoredAudioCount = downloads.importOfflineEntries(portableToImport)
                 } finally {
-                    if (portableToImport.isNotEmpty()) {
-                        restoredAudioCount = downloads.importOfflineEntries(portableToImport)
+                    // Only remove this operation's uncommitted copies, including skipped duplicates.
+                    val retained = downloads.downloads.value.mapTo(hashSetOf()) { it.dirName }
+                    for (dir in newDirectories) {
+                        if (dir.name !in retained) runCatching { dir.deleteRecursively() }
                     }
                 }
 

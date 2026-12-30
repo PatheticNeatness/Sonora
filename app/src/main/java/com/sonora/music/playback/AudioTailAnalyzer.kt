@@ -56,6 +56,25 @@ internal data class ClassifiedTailWindow(
     val kind: AudioTailKind,
 )
 
+/** Require agreement across channels. A mono downmix can cancel audible stereo material. */
+internal class TailWindow(val size: Int, channels: Int) {
+    val samples = Array(channels) { FloatArray(size) }
+    private val previous = arrayOfNulls<Float>(channels)
+
+    fun reset() = previous.fill(null)
+
+    fun classify(count: Int = size): TailWindowMetrics {
+        fun channel(i: Int): TailWindowMetrics =
+            classifyPcmWindow(samples[i], count, previous[i]).also { previous[i] = it.rmsDb }
+
+        val left = channel(0)
+        if (samples.size == 1) return left
+        val right = channel(1)
+        val louder = if (left.rmsDb >= right.rmsDb) left else right
+        return if (left.kind == right.kind) louder else louder.copy(kind = AudioTailKind.NONE)
+    }
+}
+
 /**
  * Classifies a ~50 ms mono sample window (already subsampled to ~44.1–48 kHz) as musical signal,
  * digital silence, or steady broadband white noise / tape hiss.
@@ -217,10 +236,9 @@ internal class AudioTailAnalyzer(
     private var encoding = C.ENCODING_PCM_16BIT
     private var bytesPerFrame = 4
     private var stride = 1
-    private var windowSamples = FloatArray(2_400)
+    private var window = TailWindow(2_400, 2)
     private var windowFill = 0
     private var strideCounter = 0
-    private var lastRmsDb: Float? = null
 
     private var consecutiveMs = 0L
     private var consecutiveWhiteNoiseMs = 0L
@@ -239,16 +257,14 @@ internal class AudioTailAnalyzer(
         stride = (sampleRate / 44_100).coerceAtLeast(1)
         val effectiveRate = sampleRate / stride
         val targetSize = (effectiveRate / 20).coerceIn(256, 4_096) // ~50 ms window
-        if (windowSamples.size != targetSize) {
-            windowSamples = FloatArray(targetSize)
-        }
+        window = TailWindow(targetSize, channels)
         reset()
     }
 
     fun reset() {
         windowFill = 0
         strideCounter = 0
-        lastRmsDb = null
+        window.reset()
         consecutiveMs = 0L
         consecutiveWhiteNoiseMs = 0L
         consecutiveSilenceMs = 0L
@@ -264,18 +280,16 @@ internal class AudioTailAnalyzer(
         if (frames <= 0) return
 
         val effectiveRate = (sampleRate / stride).coerceAtLeast(1)
-        val windowDurationMs = ((windowSamples.size * 1000L) / effectiveRate).coerceAtLeast(20L)
+        val windowDurationMs = ((window.size * 1000L) / effectiveRate).coerceAtLeast(20L)
 
         for (frame in 0 until frames) {
-            var mono = 0f
             for (ch in 0 until channels) {
-                mono += readSample(input, encoding)
+                val sample = readSample(input, encoding)
+                if (strideCounter == 0) window.samples[ch][windowFill] = sample
             }
-            if (channels > 1) mono /= channels
-
             if (strideCounter == 0) {
-                windowSamples[windowFill++] = mono
-                if (windowFill >= windowSamples.size) {
+                windowFill++
+                if (windowFill >= window.size) {
                     processWindow(windowDurationMs)
                     windowFill = 0
                 }
@@ -286,8 +300,7 @@ internal class AudioTailAnalyzer(
     }
 
     private fun processWindow(windowDurationMs: Long) {
-        val metrics = classifyPcmWindow(windowSamples, windowSamples.size, lastRmsDb)
-        lastRmsDb = metrics.rmsDb
+        val metrics = window.classify()
 
         if (metrics.kind != AudioTailKind.NONE) {
             briefGlitchCount = 0

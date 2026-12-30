@@ -1,5 +1,6 @@
 package com.sonora.music
 
+import androidx.media3.common.Player
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import com.sonora.music.core.AppLanguage
@@ -10,6 +11,7 @@ import com.sonora.music.playback.AudioTailKind
 import com.sonora.music.playback.ClassifiedTailWindow
 import com.sonora.music.playback.LiveTailSnapshot
 import com.sonora.music.playback.ScannedAudioTail
+import com.sonora.music.playback.canContinueFade
 import com.sonora.music.playback.classifyPcmWindow
 import com.sonora.music.playback.computeTailNoiseOverlay
 import com.sonora.music.playback.effectiveCrossfadeDurationMs
@@ -65,6 +67,36 @@ class PlaybackTransitionsTest {
         }
         buf.flip()
         return buf
+    }
+
+    @Test
+    fun onlyPlaybackOrNaturalEndCanContinueFade() {
+        assertTrue(canContinueFade(true, true, Player.STATE_READY))
+        assertTrue(canContinueFade(false, true, Player.STATE_ENDED))
+        assertFalse(canContinueFade(false, false, Player.STATE_READY))
+        assertFalse(canContinueFade(false, true, Player.STATE_READY))
+        assertFalse(canContinueFade(false, true, Player.STATE_BUFFERING))
+        assertFalse(canContinueFade(false, false, Player.STATE_ENDED))
+    }
+
+    @Test
+    fun oppositePolarityAndMidSongPausesDoNotSkipMusic() {
+        val snapshots = mutableListOf<LiveTailSnapshot>()
+        val analyzer = AudioTailAnalyzer { snapshots += it }
+        analyzer.configure(AudioProcessor.AudioFormat(44100, 2, C.ENCODING_PCM_16BIT))
+        analyzer.enabled = true
+        val samples = FloatArray(44100 * 3) { (0.3 * sin(2 * PI * 440 * it / 44100)).toFloat() }
+        val stereo = toStereoPcm16(samples)
+        for (i in samples.indices) {
+            val offset = i * 4 + 2
+            stereo.putShort(offset, (-stereo.getShort(offset)).toShort())
+        }
+        analyzer.analyze(stereo)
+        assertTrue(snapshots.none { it.kind != AudioTailKind.NONE })
+        analyzer.analyze(toStereoPcm16(FloatArray(samples.size)))
+        assertEquals(AudioTailKind.SILENCE, snapshots.last().kind)
+        assertFalse(shouldTriggerLiveTailCutoff(true, true, true, 300000, 183000, 180000, snapshots.last()))
+        assertTrue(shouldTriggerLiveTailCutoff(true, true, true, 300000, 297000, 180000, snapshots.last()))
     }
 
     @Test
@@ -181,7 +213,7 @@ class PlaybackTransitionsTest {
                 hasNext = true,
                 isPlaying = true,
                 durationMs = 200_000L,
-                positionMs = 185_000L,
+                positionMs = 197_000L,
                 elapsedSinceManualSeekMs = 500L,
                 liveTail = activeNoise,
             ),
@@ -193,7 +225,7 @@ class PlaybackTransitionsTest {
                 hasNext = true,
                 isPlaying = true,
                 durationMs = 200_000L,
-                positionMs = 185_000L,
+                positionMs = 197_000L,
                 elapsedSinceManualSeekMs = 5_000L,
                 liveTail = activeNoise,
             ),

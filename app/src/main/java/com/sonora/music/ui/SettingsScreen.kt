@@ -265,12 +265,9 @@ fun SettingsScreen(
     }
     var exportSettings by rememberSaveable { mutableStateOf(true) }
     var exportPlaylists by rememberSaveable { mutableStateOf(true) }
-    var exportSession by rememberSaveable { mutableStateOf(session != null) }
+    var exportSession by remember(session) { mutableStateOf(false) }
     var exportOffline by rememberSaveable { mutableStateOf(true) }
     var exportOfflineAudio by rememberSaveable { mutableStateOf(true) }
-    LaunchedEffect(session != null) {
-        if (session == null) exportSession = false
-    }
     val backupJob by backup.jobState.collectAsStateWithLifecycle()
     val backupBusy = backupJob.isBusy
     val backupProgress = backupJob.progress
@@ -303,8 +300,11 @@ fun SettingsScreen(
     val exportDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
     ) { destUri ->
+        // Consent is for one export only, including a cancelled document picker.
+        val approvedSession = session.takeIf { exportSession }
+        exportSession = false
         if (destUri == null) return@rememberLauncherForActivityResult
-        backup.startExport(destUri, exportOptions)
+        backup.startExport(destUri, exportOptions, approvedSession)
     }
 
     val importDocumentLauncher = rememberLauncherForActivityResult(

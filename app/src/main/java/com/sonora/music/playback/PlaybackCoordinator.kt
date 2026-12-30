@@ -863,6 +863,10 @@ class PlaybackCoordinator(
         }
     }
 
+    internal fun onPlaybackInterrupted() {
+        if (transitionInProgress) cancelTransitions()
+    }
+
     private fun cancelTransitions() {
         transitionInProgress = false
         standbyResolveJob?.cancel()
@@ -905,7 +909,8 @@ class PlaybackCoordinator(
                 null
             }
             if (genAtStart != generation || transitionInProgress) return@launch
-            if (resolved == null) {
+            // Standby resolution skips some full-track paths. Defer any preview to normal loading.
+            if (resolved == null || resolved.isPreview) {
                 standbyFailedKey = nextKey
                 return@launch
             }
@@ -942,7 +947,7 @@ class PlaybackCoordinator(
         if (crossfadeMs <= 0L && !skipNoise) return
 
         val activeScan = if (skipNoise && scannedTailTrackKey == currentTrack.stableKey) scannedTail else null
-        val effectiveEndMs = activeScan?.tailStartMs?.coerceIn(10_000L, durationMs) ?: durationMs
+        val effectiveEndMs = activeScan?.tailStartMs?.coerceAtMost(durationMs) ?: durationMs
 
         val shouldPrepare = positionMs >= (effectiveEndMs - crossfadeMs - STANDBY_PREPARE_LEAD_MS) ||
             (skipNoise && activeScan == null && positionMs >= maxOf(durationMs - 30_000L, (durationMs * 0.65).toLong()))
@@ -988,7 +993,7 @@ class PlaybackCoordinator(
         }
 
         // 3) Live real-time PCM silence/white-noise cutoff (covers online & DRM streams too).
-        if (shouldTriggerLiveTailCutoff(
+        if (activeScan == null && shouldTriggerLiveTailCutoff(
                 skipEnabled = skipNoise,
                 hasNext = true,
                 isPlaying = current.isPlaying,
@@ -1085,6 +1090,10 @@ class PlaybackCoordinator(
                 preparedNext = null
                 standbyFailedKey = prep.track.stableKey
                 _state.update { it.copy(crossfade = CrossfadeUiState()) }
+                // The normal end callback is ignored while an overlap owns the transition.
+                if (genAtStart == generation && controller?.playbackState == Player.STATE_ENDED) {
+                    scope.launch { handleEnded() }
+                }
             },
         )
         if (!started) {

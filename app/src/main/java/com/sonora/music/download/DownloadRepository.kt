@@ -589,7 +589,6 @@ class DownloadRepository(
         val (imported, trashDirs) = synchronized(lock) {
             var count = 0
             val current = _downloads.value.toMutableList()
-            val trashed = mutableListOf<File>()
             for (candidate in restoredEntries) {
                 val main = candidate.mainFile?.takeIf { it.isNotBlank() } ?: continue
                 val mainFile = File(File(offlineRoot, candidate.dirName), main)
@@ -598,19 +597,16 @@ class DownloadRepository(
                 if (existingIdx >= 0) {
                     val existing = current[existingIdx]
                     if (existing.kind == OfflineKind.FULL && !existing.requiresOnlineLicense) continue
-                    if (existing.dirName != candidate.dirName) {
-                        moveToTrashLocked(existing.dirName)?.let { trashed += it }
-                    }
                     current[existingIdx] = candidate
                 } else {
                     current += candidate
                 }
                 count++
             }
-            if (count > 0) {
-                _downloads.value = current.sortedByDescending { it.downloadedAt }
-                persistLocked()
-            }
+            if (count == 0) return 0
+            val updated = current.sortedByDescending { it.downloadedAt }
+            val replaced = indexStore.commitRestore(updated, _downloads)
+            val trashed = replaced.mapNotNull { runCatching { moveToTrashLocked(it) }.getOrNull() }
             count to trashed
         }
         if (trashDirs.isNotEmpty()) {

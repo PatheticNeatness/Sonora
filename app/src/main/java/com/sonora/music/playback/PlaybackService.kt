@@ -291,6 +291,15 @@ class PlaybackService : MediaSessionService() {
             tailAnalyzer = tailAnalyzer,
             sessionPlayer = SessionForwardingPlayer(exoPlayer),
         )
+        // MediaSession commands and audio focus changes can bypass the in-app controls.
+        exoPlayer.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (activeDeck !== deck || (crossfadeJob == null && fadeOutJob == null)) return
+                if (!canContinueFade(player.isPlaying, player.playWhenReady, player.playbackState)) {
+                    container.playback.onPlaybackInterrupted()
+                }
+            }
+        })
         return deck
     }
 
@@ -424,7 +433,9 @@ class PlaybackService : MediaSessionService() {
             val outgoing = activeDeck ?: return false
             val incoming = standbyDeck ?: return false
             if (standbyTrackKey != trackKey || !standbyReady) return false
-            if (incoming.player.playerError != null) return false
+            if (!outgoing.player.isPlaying || incoming.player.playerError != null ||
+                incoming.player.playbackState != Player.STATE_READY
+            ) return false
 
             crossfadeJob?.cancel()
             fadeOutJob?.cancel()
@@ -436,16 +447,21 @@ class PlaybackService : MediaSessionService() {
             incoming.player.play()
 
             crossfadeJob = serviceScope.launch {
-                val startElapsed = SystemClock.elapsedRealtime()
+                val startPosition = incoming.player.currentPosition
                 while (isActive) {
-                    val elapsed = SystemClock.elapsedRealtime() - startElapsed
+                    // Advance with decoded playback. Abandon a stalled overlap so the
+                    // outgoing track stays audible and normal queue loading can retry.
+                    val elapsed = incoming.player.currentPosition - startPosition
                     val p = (elapsed.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
                     val (outGain, inGain) = equalPowerCrossfadeGains(p)
                     outgoing.player.volume = outGain
                     incoming.player.volume = inGain
                     onProgress(p)
 
-                    if (incoming.player.playerError != null) {
+                    if (incoming.player.playerError != null || !incoming.player.playWhenReady ||
+                        incoming.player.playbackState != Player.STATE_READY ||
+                        incoming.player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                    ) {
                         stopStandbyInternal()
                         outgoing.player.volume = 1f
                         activeCrossfadeSwap = null
@@ -475,6 +491,10 @@ class PlaybackService : MediaSessionService() {
                 onCompleted()
                 return
             }
+            if (!outgoing.player.isPlaying) {
+                container.playback.onPlaybackInterrupted()
+                return
+            }
             fadeOutJob?.cancel()
             crossfadeJob?.cancel()
             crossfadeJob = null
@@ -499,6 +519,7 @@ class PlaybackService : MediaSessionService() {
             val job = crossfadeJob ?: return false
             val outgoing = activeDeck ?: return false
             val incoming = standbyDeck ?: return false
+            if (!incoming.player.isPlaying) return false
             val swap = activeCrossfadeSwap ?: return false
             val done = activeCrossfadeDone ?: return false
             job.cancel()
