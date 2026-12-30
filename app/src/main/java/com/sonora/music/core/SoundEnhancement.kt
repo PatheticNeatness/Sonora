@@ -47,6 +47,10 @@ val DEFAULT_ADAPTIVE_SOUND = AdaptiveSound(
     reduceNoise = true,
 )
 
+internal fun initialAdaptiveSound(emptyPreferences: Boolean, firstInstall: Long, lastUpdate: Long) =
+    if (emptyPreferences && firstInstall > 0 && firstInstall == lastUpdate) DEFAULT_ADAPTIVE_SOUND
+    else AdaptiveSound()
+
 enum class SoundEnhancementPreset {
     CLARITY,
     VOCALS,

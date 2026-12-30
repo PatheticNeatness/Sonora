@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -56,13 +57,20 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
     @Volatile
-    private var lastSampleRateHz: Int = 0
+    private var lastPcm: AudioProcessor.AudioFormat? = null
     private val drmLock = Any()
     private val drmManagers = LinkedHashMap<String, DrmSessionManager>(8, 0.75f, true)
 
     override fun onCreate() {
         super.onCreate()
         val container = (application as SonoraApp).container
+        fun refreshMixer() {
+            configurePreferredOutputMixer(
+                this@PlaybackService,
+                lastPcm,
+                bitPerfectAllowed = !container.prefs.settings.value.soundEnhancement.hasActiveProcessing,
+            )
+        }
         val enhancementProcessor = SoundEnhancementProcessor(container.prefs.settings.value.soundEnhancement)
         serviceScope.launch {
             container.prefs.settings
@@ -70,28 +78,18 @@ class PlaybackService : MediaSessionService() {
                 .distinctUntilChanged()
                 .collect { sound ->
                     enhancementProcessor.updateSettings(sound)
-                    val rate = lastSampleRateHz
-                    if (rate > 0) {
-                        configurePreferredOutputMixer(
-                            context = this@PlaybackService,
-                            desiredSampleRate = rate,
-                            bitPerfectAllowed = !sound.hasActiveProcessing,
-                        )
-                    }
+                    refreshMixer()
                 }
         }
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         if (audioManager != null) {
             val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                    refreshMixer()
+                }
+
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-                    val rate = lastSampleRateHz
-                    if (rate > 0) {
-                        configurePreferredOutputMixer(
-                            context = this@PlaybackService,
-                            desiredSampleRate = rate,
-                            bitPerfectAllowed = !container.prefs.settings.value.soundEnhancement.hasActiveProcessing,
-                        )
-                    }
+                    refreshMixer()
                 }
             }
             audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
@@ -166,13 +164,9 @@ class PlaybackService : MediaSessionService() {
                 return EnhancementAudioSink(
                     sink = sink,
                     processor = enhancementProcessor,
-                    onFormatConfigured = { sampleRateHz ->
-                        lastSampleRateHz = sampleRateHz
-                        configurePreferredOutputMixer(
-                            context = this@PlaybackService,
-                            desiredSampleRate = sampleRateHz,
-                            bitPerfectAllowed = !container.prefs.settings.value.soundEnhancement.hasActiveProcessing,
-                        )
+                    onFormatConfigured = { pcm ->
+                        lastPcm = pcm
+                        refreshMixer()
                     },
                     onSupportChanged = { supported ->
                         container.playback.supportsEffects.value = supported

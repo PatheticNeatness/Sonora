@@ -7,6 +7,9 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioMixerAttributes
 import android.os.Build
+import android.util.Log
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
 import androidx.annotation.RequiresApi
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.ui.SonoraStrings
@@ -16,7 +19,7 @@ internal data class ActiveOutputRouteInfo(
     val routeFormatSummary: String?,
     val supportedCodecsSummary: String? = null,
     val hardwareCapabilitiesSummary: String? = null,
-    val isBitPerfect: Boolean = false,
+    val bitPerfectPreferred: Boolean = false,
     val isBluetoothA2dp: Boolean = false,
 )
 
@@ -63,23 +66,21 @@ internal fun selectPreferredMixerCandidate(
         val preservesRate = if (c.sampleRate >= desiredSampleRate) 1 else 0
         val integerMultiple = if (c.sampleRate >= desiredSampleRate && c.sampleRate % desiredSampleRate == 0) 1 else 0
         val bitPerfectBonus = if (bitPerfectAllowed && c.bitPerfect) 1 else 0
-        val nonBitPerfectWhenEffectsOn = if (!bitPerfectAllowed && !c.bitPerfect) 1 else 0
         val encRank = pcmEncodingRank(c.encoding)
         val rateCloseness = if (c.sampleRate >= desiredSampleRate) {
             (500_000 - (c.sampleRate - desiredSampleRate)).coerceAtLeast(0)
         } else {
             c.sampleRate
         }
-        return (nonBitPerfectWhenEffectsOn.toLong() shl 46) or
-            (bitPerfectBonus.toLong() shl 44) or
-            (exactRate.toLong() shl 42) or
+        return (exactRate.toLong() shl 44) or
+            (bitPerfectBonus.toLong() shl 42) or
             (preservesRate.toLong() shl 40) or
             (integerMultiple.toLong() shl 38) or
             (encRank.toLong() shl 32) or
             rateCloseness.toLong()
     }
 
-    val eligible = if (bitPerfectAllowed) usable else usable.filter { !it.bitPerfect }.ifEmpty { usable }
+    val eligible = usable.filter { !it.bitPerfect || (bitPerfectAllowed && it.sampleRate == desiredSampleRate) }
     return eligible.maxByOrNull(::score)
 }
 
@@ -239,56 +240,72 @@ private fun isHighResMixerEligibleDevice(device: AudioDeviceInfo): Boolean = whe
     else -> false
 }
 
-/**
- * On Android 14+ (API 34+), requests native Hi-Res or Bit-Perfect USB/digital output mixer
- * attributes matching the playing track's sample rate so AudioFlinger does not downsample
- * 96/192 kHz tracks to 48 kHz on external DACs.
- */
+/** Media3's float sink converts high-resolution integer PCM to float before AudioTrack. */
+internal fun matchesMixerPcm(pcm: AudioProcessor.AudioFormat, encoding: Int, channels: Int): Boolean {
+    val outputEncoding = when (pcm.encoding) {
+        C.ENCODING_PCM_16BIT -> AudioFormat.ENCODING_PCM_16BIT
+        C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> AudioFormat.ENCODING_PCM_FLOAT
+        else -> return false
+    }
+    return pcm.channelCount == channels && outputEncoding == encoding
+}
+
+@Synchronized
 internal fun configurePreferredOutputMixer(
     context: Context,
-    desiredSampleRate: Int,
+    pcm: AudioProcessor.AudioFormat?,
     bitPerfectAllowed: Boolean,
 ) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || desiredSampleRate <= 0) return
-    configurePreferredOutputMixerApi34(context, desiredSampleRate, bitPerfectAllowed)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+    try {
+        configurePreferredOutputMixerApi34(context, pcm, bitPerfectAllowed)
+    } catch (error: RuntimeException) {
+        Log.w("AudioOutputRoute", "Unable to request preferred mixer", error)
+        clearPreferredOutputMixer(context)
+    }
 }
 
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 private fun configurePreferredOutputMixerApi34(
     context: Context,
-    desiredSampleRate: Int,
+    pcm: AudioProcessor.AudioFormat?,
     bitPerfectAllowed: Boolean,
 ) {
     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
     val attrs = mediaAndroidAudioAttributes()
-    val device = runCatching { audioManager.getAudioDevicesForAttributes(attrs).firstOrNull() }.getOrNull()
-        ?: return
-    if (!isHighResMixerEligibleDevice(device)) return
-    val supported = runCatching { audioManager.getSupportedMixerAttributes(device) }.getOrNull().orEmpty()
-    if (supported.isEmpty()) return
-
+    val device = audioManager.getAudioDevicesForAttributes(attrs).firstOrNull()
+    if (device == null || !isHighResMixerEligibleDevice(device) || pcm == null) {
+        clearPreferredOutputMixer(context)
+        return
+    }
+    val supported = audioManager.getSupportedMixerAttributes(device)
     val candidates = supported.mapNotNull { mixer ->
         val fmt = mixer.format
         val sr = fmt.sampleRate
         val enc = fmt.encoding
         if (sr <= 0 || pcmEncodingRank(enc) == 0) return@mapNotNull null
+        val bitPerfect = mixer.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT
+        if (bitPerfect && !matchesMixerPcm(pcm, enc, fmt.channelCount)) return@mapNotNull null
         MixerCandidate(
             encoding = enc,
             sampleRate = sr,
-            bitPerfect = mixer.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT,
+            bitPerfect = bitPerfect,
         ) to mixer
     }
     val chosen = selectPreferredMixerCandidate(
         candidates = candidates.map { it.first },
-        desiredSampleRate = desiredSampleRate,
+        desiredSampleRate = pcm.sampleRate,
         bitPerfectAllowed = bitPerfectAllowed,
-    ) ?: return
-    val targetMixer = candidates.firstOrNull { it.first == chosen }?.second ?: return
-    val current = runCatching { audioManager.getPreferredMixerAttributes(attrs, device) }.getOrNull()
-    if (current == targetMixer) return
-    try {
-        audioManager.setPreferredMixerAttributes(attrs, device, targetMixer)
-    } catch (_: Throwable) {
+    )
+    val target = candidates.firstOrNull { it.first == chosen }?.second
+    val current = audioManager.getPreferredMixerAttributes(attrs, device)
+    if (current == target) return
+    if (target != null) {
+        if (audioManager.setPreferredMixerAttributes(attrs, device, target)) return
+        Log.w("AudioOutputRoute", "Preferred mixer rejected, falling back to system routing")
+    }
+    if (current != null && !audioManager.clearPreferredMixerAttributes(attrs, device)) {
+        Log.w("AudioOutputRoute", "Could not clear previous mixer preference")
     }
 }
 
@@ -306,8 +323,11 @@ private fun clearPreferredOutputMixerApi34(context: Context) {
     for (device in devices) {
         if (isHighResMixerEligibleDevice(device)) {
             try {
-                audioManager.clearPreferredMixerAttributes(attrs, device)
-            } catch (_: Throwable) {
+                if (audioManager.getPreferredMixerAttributes(attrs, device) != null &&
+                    !audioManager.clearPreferredMixerAttributes(attrs, device)
+                ) Log.w("AudioOutputRoute", "Could not clear mixer preference")
+            } catch (error: RuntimeException) {
+                Log.w("AudioOutputRoute", "Could not clear mixer preference", error)
             }
         }
     }
@@ -380,15 +400,15 @@ internal fun detectActiveAudioOutputRoute(
         else -> typeLabel
     }
 
-    var isBitPerfect = false
+    var bitPerfectPreferred = false
     var bitPerfectCapable = false
-    val activeMixerSummary: String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+    val preferredMixerSummary: String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         val mixer = runCatching { audioManager.getPreferredMixerAttributes(attrs, device) }.getOrNull()
         if (mixer != null) {
-            isBitPerfect = mixer.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT
+            bitPerfectPreferred = mixer.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT
             val enc = formatAndroidPcmEncoding(mixer.format.encoding)
             val rate = mixer.format.sampleRate.takeIf { it > 0 }?.let { AudioQualityInfo.formatSampleRate(it) }
-            val parts = listOfNotNull(enc, rate, if (isBitPerfect) "Bit-Perfect" else null)
+            val parts = listOfNotNull(strings.outputPreferredMixer, enc, rate, if (bitPerfectPreferred) "Bit-Perfect" else null)
             parts.joinToString(" · ").takeIf { it.isNotBlank() }
         } else null
     } else null
@@ -436,10 +456,10 @@ internal fun detectActiveAudioOutputRoute(
     val rateArr = allRates.toIntArray()
     val channelArr = allChannelCounts.toIntArray()
 
-    val isA2dpStub = isBluetoothA2dp && activeMixerSummary == null &&
+    val isA2dpStub = isBluetoothA2dp && preferredMixerSummary == null &&
         isBluetoothA2dpPlaceholder(encodingArr, rateArr)
 
-    val profileSummary = activeMixerSummary ?: formatOutputRouteCapabilities(encodingArr, rateArr)
+    val profileSummary = preferredMixerSummary ?: formatOutputRouteCapabilities(encodingArr, rateArr)
     val routeFormatSummary = when {
         isA2dpStub -> strings.outputBluetoothManagedBySystem
         isBluetooth && !profileSummary.isNullOrBlank() ->
@@ -468,7 +488,7 @@ internal fun detectActiveAudioOutputRoute(
         sampleRates = if (isA2dpStub) intArrayOf() else rateArr,
         channelCounts = channelArr,
         strings = strings,
-        bitPerfectCapable = bitPerfectCapable && !isBitPerfect,
+        bitPerfectCapable = bitPerfectCapable && !bitPerfectPreferred,
         spatialAudioActive = spatialAudioActive,
     )
 
@@ -477,7 +497,7 @@ internal fun detectActiveAudioOutputRoute(
         routeFormatSummary = routeFormatSummary,
         supportedCodecsSummary = supportedCodecsSummary,
         hardwareCapabilitiesSummary = hardwareCapabilitiesSummary,
-        isBitPerfect = isBitPerfect,
+        bitPerfectPreferred = bitPerfectPreferred,
         isBluetoothA2dp = isBluetoothA2dp,
     )
 }

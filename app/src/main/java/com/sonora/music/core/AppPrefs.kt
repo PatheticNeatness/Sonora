@@ -173,6 +173,18 @@ class AppPrefs(context: Context) {
     private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences = appContext.getSharedPreferences("sonora_prefs", Context.MODE_PRIVATE)
 
+    init {
+        // Persist the choice once. Older versions only saved audio keys after a user edit.
+        if (!prefs.contains(KEY_ADAPTIVE_MODE)) {
+            val defaults = runCatching {
+                @Suppress("DEPRECATION")
+                val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+                initialAdaptiveSound(prefs.all.isEmpty(), info.firstInstallTime, info.lastUpdateTime)
+            }.getOrDefault(AdaptiveSound())
+            prefs.edit().putAdaptiveSound(readAdaptiveSound(defaults)).apply()
+        }
+    }
+
     private val _settings = MutableStateFlow(readSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
@@ -433,8 +445,7 @@ class AppPrefs(context: Context) {
         _settings.value = _settings.value.copy(showPlaylistNumbers = show)
     }
 
-    private fun readAdaptiveSound(): AdaptiveSound {
-        val defaults = DEFAULT_ADAPTIVE_SOUND
+    private fun readAdaptiveSound(defaults: AdaptiveSound = AdaptiveSound()): AdaptiveSound {
         val legacyFallback = if (prefs.contains(KEY_SOUND_DETAIL_RESTORATION)) {
             EnhancementMode.fromLegacy(prefs.getBoolean(KEY_SOUND_DETAIL_RESTORATION, false))
         } else {

@@ -123,6 +123,17 @@ class AdaptiveAudioTest {
         assertTrue(render(clean, FloatArray(48000)).all { it == 0f })
     }
 
+    @Test fun fullSoundTrebleSliderRaisesUpperBandProgressively() {
+        val x = tone(1000.0, 0.18)
+        val high = tone(14000.0, 0.03)
+        for (i in x.indices) x[i] += high[i]
+        val ratios = listOf(0, 50, 100).map {
+            val y = render(full.copy(detail = it), x)
+            dftAmplitudeMono(y, 14000.0) / dftAmplitudeMono(y, 1000.0)
+        }
+        assertTrue("Treble ratios $ratios", ratios.zipWithNext().all { (a, b) -> b > a * 1.005 })
+    }
+
     @Test fun limiterCatchesInterSamplePeaksAndDoesNotLoseLastFrame() {
         // At a quarter sample rate, the sampled peaks are only 0.78 but
         // the continuous sine peaks at 1.10. Reconstruct the quarter-cycle peak.

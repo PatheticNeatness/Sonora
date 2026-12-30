@@ -2872,6 +2872,14 @@ class SonoraStrings(
             else -> "Line out (AUX)"
         }
 
+    val outputPreferredMixer: String
+        get() = when (languageCode) {
+            "ru" -> "Запрошенный микшер"
+            "fr" -> "Mixeur demandé"
+            "ko" -> "요청한 믹서"
+            else -> "Requested mixer"
+        }
+
     val outputSpatialAudioBadge: String
         get() = when (languageCode) {
             "ru" -> "Spatial Audio"

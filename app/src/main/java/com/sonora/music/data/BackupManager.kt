@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -653,6 +654,19 @@ private fun moveDirectoryOrCopy(srcDir: File, destDir: File): Boolean {
     }.getOrDefault(false)
 }
 
+internal suspend fun requireBackupIndex(
+    needed: Boolean,
+    scanComplete: StateFlow<Boolean>,
+    ready: StateFlow<Boolean>,
+    timeoutMs: Long = 30_000L,
+) {
+    if (!needed) return
+    if (withTimeoutOrNull(timeoutMs) { scanComplete.first { it } } == null) {
+        throw IOException("Downloads are still loading. Retry later or export without offline tracks.")
+    }
+    if (!ready.value) throw IOException("Open Downloads and retry index recovery before transferring offline tracks.")
+}
+
 /**
  * Exports and restores portable Sonora backup archives (.zip) via Android Storage Access Framework.
  *
@@ -834,7 +848,7 @@ class BackupManager(
         options: BackupOptions,
         onProgress: (Float) -> Unit = {},
     ): ExportResult = withContext(Dispatchers.IO) {
-        downloads.indexReady.first { it }
+        requireBackupIndex(options.includeOfflineTracks, downloads.initialScanComplete, downloads.indexReady)
         val coroutineCtx = currentCoroutineContext()
         val source = BackupExportSource(
             appVersionName = BuildConfig.VERSION_NAME,
@@ -872,7 +886,6 @@ class BackupManager(
         sourceUri: Uri,
         onProgress: (Float) -> Unit = {},
     ): ImportResult = withContext(Dispatchers.IO) {
-        downloads.indexReady.first { it }
         val coroutineCtx = currentCoroutineContext()
         val totalBytes = queryUriSize(sourceUri)
         val stagingDir = File(appContext.cacheDir, "backup_import_${System.currentTimeMillis()}")
@@ -887,6 +900,8 @@ class BackupManager(
                     onProgress = onProgress,
                 )
             }
+
+            requireBackupIndex(staged.offlineEntries.isNotEmpty(), downloads.initialScanComplete, downloads.indexReady)
 
             // Commit staged data non-cancellably so navigating away never leaves half-restored state
             // or orphaned audio directories in offline/.

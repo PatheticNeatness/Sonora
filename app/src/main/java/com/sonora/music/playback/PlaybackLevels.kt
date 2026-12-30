@@ -51,7 +51,8 @@ internal class LoudnessControl(rate: Int, channels: Int) {
  * Stereo-linked peak guard. Estimate intersample peaks at 4x with a windowed
  * sinc, ramp down before peaks and hold through bass cycles. Look-ahead is
  * bounded by the current decoder buffer, keeping timestamps and frame counts
- * unchanged. The hold and release continue across buffer boundaries.
+ * unchanged. Recheck the join against emitted PCM before releasing each
+ * buffer, including buffers shorter than the interpolation kernel.
  */
 internal class LinkedLimiter(rate: Int, private val channels: Int) {
     private val lookAhead = (rate * 4 / 1000).coerceAtLeast(1)
@@ -61,7 +62,53 @@ internal class LinkedLimiter(rate: Int, private val channels: Int) {
     private var hold = 0
     private var limits = FloatArray(0)
 
+    private val history = FloatArray((TAPS - 1) * channels)
+    private var historyFrames = 0
+
     fun apply(audio: FloatArray, frames: Int) {
+        if (frames == 0) return
+        limitBlock(audio, frames)
+        if (historyFrames > 0) guardJoin(audio, frames)
+        val count = minOf(history.size, frames * channels)
+        history.copyInto(history, startIndex = count)
+        audio.copyInto(history, history.size - count, frames * channels - count, frames * channels)
+        historyFrames = minOf(TAPS - 1, historyFrames + frames)
+    }
+
+    // A previous buffer is already at the sink. Split each FIR window into
+    // fixed and adjustable contributions and solve |past + scale * next| <= ceiling.
+    // Use one gain for both channels and carry any reduction into the release.
+    private fun guardJoin(audio: FloatArray, frames: Int) {
+        var scale = 1f
+        for (frame in -minOf(historyFrames, TAPS / 2)..minOf(frames - 2, TAPS / 2 - 2)) {
+            for (ch in 0 until channels) {
+                for (kernel in phases) {
+                    var past = 0f
+                    var next = 0f
+                    for (i in kernel.indices) {
+                        val tap = frame + i - (TAPS / 2 - 1)
+                        if (tap < 0) {
+                            past += kernel[i] * history[history.size + tap * channels + ch]
+                        } else if (tap < frames) {
+                            next += kernel[i] * audio[tap * channels + ch]
+                        }
+                    }
+                    val peak = past + next * scale
+                    if (abs(peak) <= CEILING + 0.0001f) continue
+                    // A tiny outer tap cannot repair a peak already in the past.
+                    val room = if (next > 0f) CEILING - past else CEILING + past
+                    if (room > 0f && next != 0f) scale = minOf(scale, room / abs(next))
+                }
+            }
+        }
+        if (scale < 1f) {
+            for (i in 0 until frames * channels) audio[i] *= scale
+            gain *= scale
+            hold = holdTime
+        }
+    }
+
+    private fun limitBlock(audio: FloatArray, frames: Int) {
         val end = frames * channels
         // A sample bound times the largest absolute tap sum bounds *every*
         // interpolated peak. Avoid all FIR work on safely quiet buffers.

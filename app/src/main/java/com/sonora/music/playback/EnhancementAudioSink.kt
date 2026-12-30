@@ -13,7 +13,7 @@ import java.nio.ByteBuffer
 internal class EnhancementAudioSink(
     sink: AudioSink,
     private val processor: SoundEnhancementProcessor,
-    private val onFormatConfigured: (sampleRateHz: Int) -> Unit = {},
+    private val onFormatConfigured: (AudioProcessor.AudioFormat?) -> Unit = {},
     private val onSupportChanged: (Boolean) -> Unit,
 ) : ForwardingAudioSink(sink) {
     private var supported = false
@@ -21,12 +21,10 @@ internal class EnhancementAudioSink(
 
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         val format = audioSinkConfig.format
-        if (format.sampleRate > 0) {
-            onFormatConfigured(format.sampleRate)
-        }
-        super.configure(audioSinkConfig)
         val pcm = AudioProcessor.AudioFormat(format.sampleRate, format.channelCount, format.pcmEncoding)
         supported = format.sampleMimeType == MimeTypes.AUDIO_RAW && SoundEnhancementProcessor.supports(pcm)
+        onFormatConfigured(pcm.takeIf { supported })
+        super.configure(audioSinkConfig)
         pending = null
         if (supported) {
             processor.configure(pcm)

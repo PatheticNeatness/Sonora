@@ -109,6 +109,7 @@ internal class AdaptiveEnhancer(settings: AdaptiveSound, rate: Int, channels: In
 
     private class FullSound(rate: Int, channels: Int, settings: AdaptiveSound) {
         private val amount = settings.intensity / 55f
+        private val detail = settings.detail / 50f
         private val body = amount * settings.fullness / 50f
         private val vocal = amount * settings.presence / 50f
         private val width = amount * settings.width / 50f
@@ -160,7 +161,7 @@ internal class AdaptiveEnhancer(settings: AdaptiveSound, rate: Int, channels: In
             presence += (vocal.coerceAtMost(1.5f) * (0.78f - 0.55f * bright) - presence) * smooth
             // In standalone Full Sound mode, add a delicate noise-gated silky air polish;
             // in Combined mode, Detail Restoration already owns upper-air extension cleanly.
-            val airTarget = if (restoreActive) 0f else amount.coerceAtMost(1.2f) * (0.45f - 0.40f * bright) * cleanAirGate
+            val airTarget = if (restoreActive) 0f else detail * amount.coerceAtMost(1.2f) * (0.45f - 0.40f * bright) * cleanAirGate
             air += (airTarget.coerceAtLeast(0f) - air) * smooth
 
             for (ch in samples.indices) {
