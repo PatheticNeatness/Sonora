@@ -82,6 +82,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -208,6 +209,11 @@ fun LibraryScreen(
     var removedSongs by remember(cacheKey) { mutableStateOf<List<Track>>(emptyList()) }
     val listState = remember(currentTab) { LazyListState() }
     val topBarVisible = remember(currentTab) { mutableStateOf(true) }
+    val canScroll = remember(listState) {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
+    var activeJumpCount by remember(currentTab) { mutableIntStateOf(0) }
+    var jumpJob by remember(currentTab) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val defaultHeaderTopPadding = statusBarTop + 124.dp
@@ -302,14 +308,30 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(pendingFocusTrackKey, currentTab, data?.songs?.size, settings.librarySongSort, syncError, songDownloadFilter) {
+    LaunchedEffect(
+        pendingFocusTrackKey,
+        currentTab,
+        data?.songs?.size,
+        settings.librarySongSort,
+        syncError,
+        songDownloadFilter,
+        songsSearchQuery,
+        offlineByKey,
+    ) {
         val key = pendingFocusTrackKey ?: return@LaunchedEffect
         val songs = data?.songs?.sortedByOption(settings.librarySongSort) ?: return@LaunchedEffect
         if (currentTab != 1) return@LaunchedEffect
-        val idx = songs.indexOfFirst { it.stableKey == key }
+        val displayed = filterLibrarySongs(songs, songsSearchQuery, songDownloadFilter, offlineByKey)
+        val idx = displayed.indexOfFirst { it.stableKey == key }
         if (idx >= 0) {
             val headers = (if (syncError != null) 1 else 0) + (if (songs.isNotEmpty()) 1 else 0)
-            listState.animateScrollToItem(idx + headers)
+            activeJumpCount++
+            topBarVisible.value = true
+            try {
+                listState.animateScrollToItem(idx + headers)
+            } finally {
+                activeJumpCount = (activeJumpCount - 1).coerceAtLeast(0)
+            }
             pendingFocusTrackKey = null
         }
     }
@@ -320,7 +342,7 @@ fun LibraryScreen(
             Triple(
                 listState.isScrollInProgress,
                 listState.canScrollBackward,
-                showSortMenu || showSongsMenu || songsSearchQuery.isNotBlank() || albumsSearchQuery.isNotBlank(),
+                showSortMenu || showSongsMenu || songsSearchQuery.isNotBlank() || albumsSearchQuery.isNotBlank() || activeJumpCount > 0,
             )
         }
             .distinctUntilChanged()
@@ -1097,6 +1119,55 @@ fun LibraryScreen(
                     onSync = { if (!isSyncing) sync.syncLibrary() },
                 )
             }
+            if (sortedLibrary != null && (currentTab == 1 || currentTab == 2)) {
+                val playingLibrarySong = remember(sortedLibrary.songs, currentPlayingSong?.track) {
+                    val playing = currentPlayingSong?.track ?: return@remember null
+                    sortedLibrary.songs.firstOrNull { it.matches(playing) }
+                }
+                fun runLibraryJump(block: suspend () -> Unit) {
+                    focusManager.clearFocus()
+                    jumpJob?.cancel()
+                    jumpJob = scope.launch {
+                        activeJumpCount++
+                        topBarVisible.value = true
+                        try {
+                            block()
+                        } finally {
+                            activeJumpCount = (activeJumpCount - 1).coerceAtLeast(0)
+                        }
+                    }
+                }
+                ListJumpOverlay(
+                    canScroll = canScroll,
+                    topBarVisible = topBarVisible,
+                    showJumpPlaying = currentTab == 1,
+                    canJumpToPlaying = currentTab == 1 && playingLibrarySong != null,
+                    onJumpPlaying = {
+                        val target = playingLibrarySong ?: return@ListJumpOverlay
+                        focusManager.clearFocus()
+                        val visibleNow = filterLibrarySongs(
+                            songs = sortedLibrary.songs,
+                            query = songsSearchQuery,
+                            downloadFilter = songDownloadFilter,
+                            offlineByKey = offlineByKey,
+                        )
+                        if (visibleNow.none { it.stableKey == target.stableKey }) {
+                            songsSearchQuery = ""
+                            songsSearchRevealed = false
+                            val isOffline = offlineByKey.downloadFor(target) != null
+                            val hiddenByFilter = (songDownloadFilter == SongDownloadFilter.DOWNLOADED && !isOffline) ||
+                                (songDownloadFilter == SongDownloadFilter.NOT_DOWNLOADED && isOffline)
+                            if (hiddenByFilter) songDownloadFilter = SongDownloadFilter.ALL
+                        }
+                        pendingFocusTrackKey = target.stableKey
+                    },
+                    onJumpTop = { runLibraryJump { listState.softGlideToTop(density) } },
+                    onJumpBottom = { runLibraryJump { listState.softGlideToBottom(density) } },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = LocalBottomOverlayPadding.current),
+                )
+            }
         }
     }
 }
@@ -1190,24 +1261,7 @@ private fun KeyedLibraryContent(
         byId to byNameArtist
     }
     val displayedSongs = remember(data.songs, songsSearchQuery, songDownloadFilter, offlineByKey) {
-        val byFilter = when (songDownloadFilter) {
-            SongDownloadFilter.ALL -> data.songs
-            SongDownloadFilter.DOWNLOADED -> data.songs.filter { offlineByKey.downloadFor(it) != null }
-            SongDownloadFilter.NOT_DOWNLOADED -> data.songs.filter { offlineByKey.downloadFor(it) == null }
-        }
-        if (songsSearchQuery.isBlank()) {
-            byFilter
-        } else {
-            val terms = songsSearchQuery.trim().lowercase()
-                .split(Regex("\\s+"))
-                .filter { it.isNotBlank() }
-            byFilter.filter { track ->
-                val haystack = listOf(track.title, track.album, track.artist)
-                    .joinToString(" ")
-                    .lowercase()
-                terms.all { haystack.contains(it) }
-            }
-        }
+        filterLibrarySongs(data.songs, songsSearchQuery, songDownloadFilter, offlineByKey)
     }
     val playlistKeys = remember(data.playlists) { stableOccurrenceKeys(data.playlists) { it.id } }
     val displayedSongKeys = remember(displayedSongs) { stableOccurrenceKeys(displayedSongs) { it.stableKey } }
@@ -2055,5 +2109,28 @@ private fun SimpleLibraryRow(
             }
         }
         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+internal fun filterLibrarySongs(
+    songs: List<Track>,
+    query: String,
+    downloadFilter: SongDownloadFilter,
+    offlineByKey: Map<String, com.sonora.music.core.OfflineTrack>,
+): List<Track> {
+    val byFilter = when (downloadFilter) {
+        SongDownloadFilter.ALL -> songs
+        SongDownloadFilter.DOWNLOADED -> songs.filter { offlineByKey.downloadFor(it) != null }
+        SongDownloadFilter.NOT_DOWNLOADED -> songs.filter { offlineByKey.downloadFor(it) == null }
+    }
+    if (query.isBlank()) return byFilter
+    val terms = query.trim().lowercase()
+        .split(Regex("\\s+"))
+        .filter { it.isNotBlank() }
+    return byFilter.filter { track ->
+        val haystack = listOf(track.title, track.album, track.artist)
+            .joinToString(" ")
+            .lowercase()
+        terms.all { haystack.contains(it) }
     }
 }

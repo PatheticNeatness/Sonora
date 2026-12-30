@@ -1,7 +1,9 @@
 package com.sonora.music.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -14,11 +16,16 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -51,7 +58,10 @@ import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Explicit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -87,6 +97,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
@@ -98,6 +109,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -122,6 +134,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1864,6 +1877,172 @@ fun BackgroundCacheVerifier(
                 runCatching { callback() }
                 delay(intervalMs)
             }
+        }
+    }
+}
+
+internal val SoftGlideEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+
+internal fun softGlideDurationMs(remainingPx: Float, glidePx: Float): Int {
+    if (glidePx <= 0f || remainingPx <= 0f) return 130
+    return ((remainingPx / glidePx) * 210f).toInt().coerceIn(130, 230)
+}
+
+/**
+ * Jumps near the top of a [LazyListState] and finishes with a short, smooth decelerating glide
+ * so long lists land cleanly at item 0 without height-misestimation stalls or rapid blur scrolling.
+ */
+internal suspend fun LazyListState.softGlideToTop(density: Density) {
+    if (layoutInfo.totalItemsCount == 0 || !canScrollBackward) return
+    val glidePx = with(density) { 140.dp.toPx() }
+    val item0 = layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+    val distanceFromTopPx: Float? = when {
+        firstVisibleItemIndex == 0 -> firstVisibleItemScrollOffset.toFloat()
+        item0 != null -> (-item0.offset).toFloat().coerceAtLeast(0f)
+        else -> null
+    }
+    val remainingPx = if (distanceFromTopPx != null && distanceFromTopPx <= glidePx) {
+        distanceFromTopPx
+    } else {
+        scrollToItem(0)
+        var moved = 0f
+        scroll { moved = scrollBy(glidePx) }
+        withFrameNanos { }
+        moved.coerceAtLeast(0f)
+    }
+    if (remainingPx > 1f) {
+        animateScrollBy(
+            value = -remainingPx,
+            animationSpec = tween(
+                durationMillis = softGlideDurationMs(remainingPx, glidePx),
+                easing = SoftGlideEasing,
+            ),
+        )
+    }
+    if (firstVisibleItemIndex != 0 || firstVisibleItemScrollOffset != 0) {
+        scrollToItem(0)
+    }
+}
+
+/**
+ * Jumps near the bottom of a [LazyListState] and finishes with the same short, smooth
+ * decelerating glide used by [softGlideToTop].
+ */
+internal suspend fun LazyListState.softGlideToBottom(density: Density) {
+    val total = layoutInfo.totalItemsCount
+    if (total <= 1 || !canScrollForward) return
+    val lastIndex = total - 1
+    val glidePx = with(density) { 140.dp.toPx() }
+    val contentViewportEnd = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+    val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull { it.index == lastIndex }
+    val distanceFromBottomPx: Float? = lastVisible?.let {
+        ((it.offset + it.size) - contentViewportEnd).toFloat().coerceAtLeast(0f)
+    }
+    val remainingPx = if (distanceFromBottomPx != null && distanceFromBottomPx <= glidePx) {
+        distanceFromBottomPx
+    } else {
+        scrollToItem(lastIndex)
+        var guard = 0
+        while (canScrollForward && guard < 8) {
+            var stepped = 0f
+            val stepPx = layoutInfo.viewportSize.height.coerceAtLeast(1000).toFloat()
+            scroll { stepped = scrollBy(stepPx) }
+            if (stepped <= 0.5f) break
+            guard++
+        }
+        var backed = 0f
+        scroll { backed = scrollBy(-glidePx) }
+        withFrameNanos { }
+        (-backed).coerceAtLeast(0f)
+    }
+    if (remainingPx > 1f) {
+        animateScrollBy(
+            value = remainingPx,
+            animationSpec = tween(
+                durationMillis = softGlideDurationMs(remainingPx, glidePx),
+                easing = SoftGlideEasing,
+            ),
+        )
+    }
+    var settleGuard = 0
+    while (canScrollForward && settleGuard < 4) {
+        var stepped = 0f
+        val stepPx = layoutInfo.viewportSize.height.coerceAtLeast(1000).toFloat()
+        scroll { stepped = scrollBy(stepPx) }
+        if (stepped <= 0.5f) break
+        settleGuard++
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ListJumpOverlay(
+    canScroll: State<Boolean>,
+    topBarVisible: State<Boolean>,
+    onJumpTop: () -> Unit,
+    onJumpBottom: () -> Unit,
+    showJumpPlaying: Boolean = true,
+    canJumpToPlaying: Boolean = false,
+    onJumpPlaying: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = canScroll.value && topBarVisible.value,
+        modifier = modifier,
+        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+            scaleIn(MaterialTheme.motionScheme.fastSpatialSpec(), initialScale = 0.85f),
+        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+            scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.85f),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (showJumpPlaying) {
+                ListJumpButton(
+                    icon = Icons.Rounded.GraphicEq,
+                    contentDescription = LocalStrings.current.jumpToPlaying,
+                    enabled = canJumpToPlaying,
+                    onClick = onJumpPlaying,
+                )
+            }
+            ListJumpButton(
+                icon = Icons.Rounded.KeyboardArrowUp,
+                contentDescription = "Jump to top",
+                onClick = onJumpTop,
+            )
+            ListJumpButton(
+                icon = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Jump to bottom",
+                onClick = onJumpBottom,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ListJumpButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(44.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }

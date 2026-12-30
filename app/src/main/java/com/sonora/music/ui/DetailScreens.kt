@@ -896,13 +896,14 @@ private fun ReleaseScreen(
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
     }
     val topBarVisible = remember(loadKey) { mutableStateOf(true) }
-    var jumpingToTop by remember(loadKey) { mutableStateOf(false) }
+    var activeJumpCount by remember(loadKey) { mutableIntStateOf(0) }
+    var jumpJob by remember(loadKey) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     LaunchedEffect(listState, loadKey) {
         topBarVisible.value = true
-        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollBackward, jumpingToTop) }
+        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollBackward, activeJumpCount > 0) }
             .distinctUntilChanged()
-            .collect { (scrolling, canScrollBack, isJumpingTop) ->
-                if (isJumpingTop) {
+            .collect { (scrolling, canScrollBack, isJumping) ->
+                if (isJumping) {
                     topBarVisible.value = true
                 } else if (scrolling) {
                     if (showPlaylistSearch) focusManager.clearFocus()
@@ -1665,56 +1666,26 @@ private fun ReleaseScreen(
                 }
             }
             if (!isAlbum && release != null) {
-                PlaylistJumpOverlay(
+                fun runListJump(block: suspend () -> Unit) {
+                    focusManager.clearFocus()
+                    jumpJob?.cancel()
+                    jumpJob = scope.launch {
+                        activeJumpCount++
+                        topBarVisible.value = true
+                        try {
+                            block()
+                        } finally {
+                            activeJumpCount = (activeJumpCount - 1).coerceAtLeast(0)
+                        }
+                    }
+                }
+                ListJumpOverlay(
                     canScroll = canScroll,
                     topBarVisible = topBarVisible,
-                    onJumpTop = {
-                        scope.launch {
-                            jumpingToTop = true
-                            topBarVisible.value = true
-                            try {
-                                val headerIdx = (if (syncError != null) 1 else 0) + (if (!isAlbum) 1 else 0)
-                                val glidePx = with(density) { 140.dp.toPx() }
-                                val alreadyNearTop = listState.firstVisibleItemIndex < headerIdx ||
-                                    (listState.firstVisibleItemIndex == headerIdx &&
-                                        listState.firstVisibleItemScrollOffset <= glidePx.toInt())
-                                if (!alreadyNearTop) {
-                                    // Place ReleaseHeader in the viewport first so Compose measures its real
-                                    // height before animating (avoids animateScrollToItem's height-misestimation stall).
-                                    listState.scrollToItem(index = headerIdx, scrollOffset = glidePx.toInt())
-                                    withFrameNanos { }
-                                }
-                                val remainingPx = when {
-                                    listState.firstVisibleItemIndex == 0 ->
-                                        listState.firstVisibleItemScrollOffset.toFloat()
-                                    listState.firstVisibleItemIndex == headerIdx -> {
-                                        val abovePx = (if (showPlaylistSearch) with(density) { 52.dp.toPx() } else 0f) +
-                                            (if (syncError != null) with(density) { 56.dp.toPx() } else 0f)
-                                        listState.firstVisibleItemScrollOffset.toFloat() + abovePx
-                                    }
-                                    else -> glidePx
-                                }
-                                if (remainingPx > 1f) {
-                                    val durationMs = ((remainingPx / glidePx) * 210f).toInt().coerceIn(130, 230)
-                                    listState.animateScrollBy(
-                                        value = -remainingPx,
-                                        animationSpec = tween(
-                                            durationMillis = durationMs,
-                                            easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f),
-                                        ),
-                                    )
-                                }
-                                if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
-                                    listState.scrollToItem(0)
-                                }
-                            } finally {
-                                jumpingToTop = false
-                            }
-                        }
-                    },
+                    onJumpTop = { runListJump { listState.softGlideToTop(density) } },
                     canJumpToPlaying = playingIndex >= 0,
                     onJumpPlaying = {
-                        val target = sortedTracks.getOrNull(playingIndex) ?: return@PlaylistJumpOverlay
+                        val target = sortedTracks.getOrNull(playingIndex) ?: return@ListJumpOverlay
                         focusManager.clearFocus()
                         if (displayedTracks.none { it.stableKey == target.stableKey }) {
                             playlistSearchQuery = ""
@@ -1722,87 +1693,12 @@ private fun ReleaseScreen(
                         }
                         jumpRequest = target.stableKey
                     },
-                    onJumpBottom = {
-                        scope.launch {
-                            val last = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                            if (last > 0) listState.animateScrollToItem(last)
-                        }
-                    },
+                    onJumpBottom = { runListJump { listState.softGlideToBottom(density) } },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 16.dp, bottom = LocalBottomOverlayPadding.current),
                 )
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun PlaylistJumpOverlay(
-    canScroll: State<Boolean>,
-    topBarVisible: State<Boolean>,
-    onJumpTop: () -> Unit,
-    canJumpToPlaying: Boolean,
-    onJumpPlaying: () -> Unit,
-    onJumpBottom: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    AnimatedVisibility(
-        visible = canScroll.value && topBarVisible.value,
-        modifier = modifier,
-        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
-            scaleIn(MaterialTheme.motionScheme.fastSpatialSpec(), initialScale = 0.85f),
-        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
-            scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 0.85f),
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlaylistJumpButton(
-                icon = Icons.Rounded.GraphicEq,
-                contentDescription = LocalStrings.current.jumpToPlaying,
-                enabled = canJumpToPlaying,
-                onClick = onJumpPlaying,
-            )
-            PlaylistJumpButton(
-                icon = Icons.Rounded.KeyboardArrowUp,
-                contentDescription = "Jump to top of playlist",
-                onClick = onJumpTop,
-            )
-            PlaylistJumpButton(
-                icon = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = "Jump to bottom of playlist",
-                onClick = onJumpBottom,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlaylistJumpButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.size(44.dp),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
-    ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                modifier = Modifier.size(24.dp),
-            )
         }
     }
 }

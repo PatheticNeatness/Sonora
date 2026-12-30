@@ -176,6 +176,27 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+internal fun shouldDismissNowPlaying(
+    offsetPx: Float,
+    velocityY: Float,
+    thresholdPx: Float,
+    flingVelocityPx: Float,
+): Boolean {
+    if (velocityY <= -flingVelocityPx) return false
+    return offsetPx >= thresholdPx || velocityY >= flingVelocityPx
+}
+
+internal fun nextNowPlayingDismissOffset(
+    currentOffsetPx: Float,
+    deltaY: Float,
+    maxOffsetPx: Float,
+    isUserInput: Boolean,
+): Float {
+    if (!isUserInput) return currentOffsetPx
+    val safeMax = maxOffsetPx.coerceAtLeast(1f)
+    return (currentOffsetPx + deltaY).coerceIn(0f, safeMax)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingScreen(
@@ -205,6 +226,9 @@ fun NowPlayingScreen(
     val minimumVisiblePx = with(density) { 96.dp.toPx() }
     var dismissDragOffset by remember { mutableFloatStateOf(0f) }
     var playerHeightPx by remember { mutableFloatStateOf(1f) }
+    var isPointerDown by remember { mutableStateOf(false) }
+    var isHeaderDragging by remember { mutableStateOf(false) }
+    var settleRevision by remember { mutableIntStateOf(0) }
     val dragShape = remember { RoundedCornerShape(28.dp) }
     val currentOnBack by rememberUpdatedState(onBack)
     val dismissState = remember {
@@ -220,21 +244,27 @@ fun NowPlayingScreen(
     fun triggerDismissSettle(velocityY: Float = 0f) {
         if (dismissState.dismissed) return
         cancelDismissSettle()
-        if (dismissDragOffset >= dismissThresholdPx || velocityY >= dismissFlingVelocityPx) {
+        if (shouldDismissNowPlaying(dismissDragOffset, velocityY, dismissThresholdPx, dismissFlingVelocityPx)) {
             dismissState.dismissed = true
             currentOnBack()
             return
         }
+        if (dismissDragOffset <= 0f) return
         dismissState.settleJob = scope.launch {
-            animate(
-                initialValue = dismissDragOffset,
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            ) { value, _ ->
-                dismissDragOffset = value
+            try {
+                animate(
+                    initialValue = dismissDragOffset,
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                ) { value, _ ->
+                    dismissDragOffset = value
+                }
+            } finally {
+                dismissState.settleJob = null
+                settleRevision++
             }
         }
     }
@@ -330,15 +360,21 @@ fun NowPlayingScreen(
     val dismissNestedScroll = remember(showLyrics) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (showLyrics || dismissDragOffset <= 0f) return Offset.Zero
-                if (available.y < 0f) {
-                    cancelDismissSettle()
-                    val next = (dismissDragOffset + available.y).coerceAtLeast(0f)
-                    val consumed = next - dismissDragOffset
-                    dismissDragOffset = next
-                    return Offset(0f, consumed)
+                if (showLyrics || dismissState.dismissed || dismissDragOffset <= 0f) return Offset.Zero
+                if (source != NestedScrollSource.UserInput) {
+                    // Swallow fling/overscroll SideEffect frames while minimizing or settling so
+                    // stray decay never drifts the player downward or cancels the settle spring.
+                    return Offset(0f, available.y)
                 }
-                return Offset.Zero
+                cancelDismissSettle()
+                val previous = dismissDragOffset
+                val maxOffset = (playerHeightPx - minimumVisiblePx).coerceAtLeast(1f)
+                val next = nextNowPlayingDismissOffset(previous, available.y, maxOffset, isUserInput = true)
+                dismissDragOffset = next
+                // Consume the full downward drag while already minimizing so the inner LazyColumn
+                // never accumulates stretch overscroll underneath the sheet.
+                val consumedY = if (available.y > 0f) available.y else next - previous
+                return Offset(0f, consumedY)
             }
 
             override fun onPostScroll(
@@ -346,19 +382,33 @@ fun NowPlayingScreen(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                if (showLyrics || available.y <= 0f) return Offset.Zero
+                if (showLyrics || dismissState.dismissed ||
+                    source != NestedScrollSource.UserInput || available.y <= 0f
+                ) {
+                    return Offset.Zero
+                }
                 cancelDismissSettle()
+                val previous = dismissDragOffset
                 val maxOffset = (playerHeightPx - minimumVisiblePx).coerceAtLeast(1f)
-                val next = (dismissDragOffset + available.y).coerceAtMost(maxOffset)
-                val consumedDy = next - dismissDragOffset
+                val next = nextNowPlayingDismissOffset(previous, available.y, maxOffset, isUserInput = true)
                 dismissDragOffset = next
-                return Offset(0f, consumedDy)
+                return Offset(0f, next - previous)
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (showLyrics || dismissDragOffset <= 0f) return Velocity.Zero
+                if (showLyrics || dismissState.dismissed || dismissDragOffset <= 0f) return Velocity.Zero
                 triggerDismissSettle(available.y)
                 return available
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (!showLyrics && !dismissState.dismissed &&
+                    dismissDragOffset > 0f && dismissState.settleJob?.isActive != true
+                ) {
+                    triggerDismissSettle(available.y)
+                    return available
+                }
+                return Velocity.Zero
             }
         }
     }
@@ -367,6 +417,23 @@ fun NowPlayingScreen(
         if (showLyrics) {
             cancelDismissSettle()
             dismissDragOffset = 0f
+        }
+    }
+
+    // Reactive safety net: if no pointer/header drag is active and the player is still partially
+    // offset (e.g. canceled touch, multi-touch interruption, or zero-velocity release without fling),
+    // always settle it cleanly so it can never float or remain stuck mid-screen.
+    LaunchedEffect(isPointerDown, isHeaderDragging, dismissDragOffset > 0f, showLyrics, settleRevision) {
+        if (!isPointerDown && !isHeaderDragging && !showLyrics &&
+            dismissDragOffset > 0f && !dismissState.dismissed
+        ) {
+            delay(64L)
+            if (!isPointerDown && !isHeaderDragging && !showLyrics &&
+                dismissDragOffset > 0f && !dismissState.dismissed &&
+                dismissState.settleJob?.isActive != true
+            ) {
+                triggerDismissSettle(0f)
+            }
         }
     }
 
@@ -702,43 +769,32 @@ fun NowPlayingScreen(
             .onSizeChanged { playerHeightPx = it.height.coerceAtLeast(1).toFloat() }
             .nestedScroll(dismissNestedScroll)
             .pointerInput(Unit) {
-                var wasPressed = false
-                var safetyJob: Job? = null
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val pressed = event.changes.any { it.pressed }
-                        if (pressed) {
-                            safetyJob?.cancel()
-                            safetyJob = null
-                        } else if (wasPressed && dismissDragOffset > 0f &&
-                            dismissState.settleJob?.isActive != true && !dismissState.dismissed
-                        ) {
-                            // Safety net if a drag was canceled before onPreFling fired.
-                            safetyJob = scope.launch {
-                                delay(140)
-                                if (dismissDragOffset > 0f &&
-                                    dismissState.settleJob?.isActive != true && !dismissState.dismissed
-                                ) {
-                                    triggerDismissSettle(0f)
-                                }
-                            }
+                try {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            isPointerDown = event.changes.any { it.pressed }
                         }
-                        wasPressed = pressed
                     }
+                } finally {
+                    isPointerDown = false
                 }
-            }
-            .graphicsLayer {
-                val dragProgress = (dismissDragOffset / playerHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                translationY = dismissDragOffset
-                val scale = 1f - 0.04f * dragProgress
-                scaleX = scale
-                scaleY = scale
-                alpha = 1f - 0.12f * dragProgress
-                clip = dismissDragOffset > 0f
-                shape = dragShape
             },
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val dragProgress = (dismissDragOffset / playerHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    translationY = dismissDragOffset
+                    val scale = 1f - 0.04f * dragProgress
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 1f - 0.12f * dragProgress
+                    clip = dismissDragOffset > 0f
+                    shape = dragShape
+                },
+        ) {
         if (useArtworkBg) {
             ArtworkMeshBackground(
                 palette = palette,
@@ -755,14 +811,16 @@ fun NowPlayingScreen(
                         if (showLyrics || dismissState.dismissed) return@rememberDraggableState
                         cancelDismissSettle()
                         val maxOffset = (playerHeightPx - minimumVisiblePx).coerceAtLeast(1f)
-                        dismissDragOffset = (dismissDragOffset + delta).coerceIn(0f, maxOffset)
+                        dismissDragOffset = nextNowPlayingDismissOffset(dismissDragOffset, delta, maxOffset, isUserInput = true)
                     }
                     TopAppBar(
                         modifier = Modifier.draggable(
                             state = headerDragState,
                             orientation = Orientation.Vertical,
                             enabled = !showLyrics && !dismissState.dismissed,
+                            onDragStarted = { isHeaderDragging = true },
                             onDragStopped = { velocity ->
+                                isHeaderDragging = false
                                 if (dismissDragOffset > 0f || velocity >= dismissFlingVelocityPx) {
                                     triggerDismissSettle(velocity)
                                 }
@@ -1431,6 +1489,7 @@ fun NowPlayingScreen(
                 }
                 }
             }
+        }
         }
     }
 }
