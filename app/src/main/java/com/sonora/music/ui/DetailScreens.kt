@@ -147,10 +147,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.Album
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.Artist
+import com.sonora.music.core.MergedAlbumTrack
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.ReleaseDetail
 import com.sonora.music.core.SongSortOption
 import com.sonora.music.core.Track
+import com.sonora.music.core.mergeLibraryAndCatalogAlbumTracks
 import com.sonora.music.core.sortedByOption
 import com.sonora.music.data.ArtistDetail
 import com.sonora.music.data.ChartsData
@@ -198,6 +200,7 @@ fun PlaylistDetailScreen(
     onPlaylistMutated: () -> Unit = {},
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
+    onOpenArtist: (Artist) -> Unit = {},
 ) {
     val loadKey = repo.playlistPositionKey(playlist)
     ReleaseScreen(
@@ -221,6 +224,7 @@ fun PlaylistDetailScreen(
         onPlaylistMutated = onPlaylistMutated,
         onBack = onBack,
         onOpenNowPlaying = onOpenNowPlaying,
+        onOpenArtist = onOpenArtist,
     )
 }
 
@@ -236,6 +240,7 @@ fun AlbumDetailScreen(
     signedIn: Boolean = false,
     focusTrackKey: String? = null,
     onRequireSignIn: () -> Unit = {},
+    onLibraryMutated: () -> Unit = {},
     onBack: () -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenAlbum: (Album) -> Unit = {},
@@ -260,7 +265,7 @@ fun AlbumDetailScreen(
         signedIn = signedIn,
         focusTrackKey = focusTrackKey,
         onRequireSignIn = onRequireSignIn,
-        onPlaylistMutated = {},
+        onPlaylistMutated = onLibraryMutated,
         onBack = onBack,
         onOpenNowPlaying = onOpenNowPlaying,
         onOpenAlbum = onOpenAlbum,
@@ -324,6 +329,10 @@ private fun ReleaseScreen(
     var artworkLookupTrack by remember { mutableStateOf<Track?>(null) }
     var showAboutAlbum by remember(loadKey) { mutableStateOf(false) }
     var resolvingAppleMusic by remember(loadKey) { mutableStateOf(false) }
+    var catalogAlbumDetail by remember(loadKey) { mutableStateOf<ReleaseDetail?>(null) }
+    var addedToLibraryKeys by remember(loadKey) { mutableStateOf<Set<String>>(emptySet()) }
+    var addingLibraryTrackKeys by remember(loadKey) { mutableStateOf<Set<String>>(emptySet()) }
+    var addingAllToLibrary by remember(loadKey) { mutableStateOf(false) }
     var resolvingArtist by remember(loadKey) { mutableStateOf(false) }
     var artistChoices by remember(loadKey) { mutableStateOf<List<Artist>>(emptyList()) }
     var highlightedTrackKey by remember(loadKey, focusTrackKey) { mutableStateOf(focusTrackKey) }
@@ -345,10 +354,13 @@ private fun ReleaseScreen(
         onSignIn = onRequireSignIn,
     )
 
-    LaunchedEffect(detail?.tracks, signedIn) {
-        val tracks = detail?.tracks.orEmpty()
+    LaunchedEffect(detail?.tracks, catalogAlbumDetail?.tracks, signedIn) {
+        val tracks = (detail?.tracks.orEmpty() + catalogAlbumDetail?.tracks.orEmpty()).distinctBy { it.stableKey }
         if (signedIn && tracks.isNotEmpty()) {
             repo.refreshSongFavorites(tracks.take(100))
+            tracks.drop(100).chunked(150).forEach { batch ->
+                repo.refreshSongFavorites(batch)
+            }
         }
     }
 
@@ -360,8 +372,24 @@ private fun ReleaseScreen(
     val sortedTracks = remember(detail?.tracks, sortOption) {
         detail?.tracks.orEmpty().sortedByOption(sortOption)
     }
-    val displayedTracks = remember(sortedTracks, playlistSearchQuery, isAlbum) {
-        if (isAlbum || playlistSearchQuery.isBlank()) {
+    val mergedAlbumTracks = remember(isAlbum, sortedTracks, catalogAlbumDetail, addedToLibraryKeys) {
+        val catalog = catalogAlbumDetail
+        if (!isAlbum || catalog == null) {
+            null
+        } else {
+            mergeLibraryAndCatalogAlbumTracks(sortedTracks, catalog.tracks).map { item ->
+                if (!item.inLibrary && item.track.stableKey in addedToLibraryKeys) {
+                    item.copy(inLibrary = true)
+                } else {
+                    item
+                }
+            }
+        }
+    }
+    val displayedTracks = remember(sortedTracks, mergedAlbumTracks, playlistSearchQuery, isAlbum) {
+        if (isAlbum) {
+            mergedAlbumTracks?.map { it.track } ?: sortedTracks
+        } else if (playlistSearchQuery.isBlank()) {
             sortedTracks
         } else {
             val terms = playlistSearchQuery.trim().lowercase()
@@ -375,7 +403,19 @@ private fun ReleaseScreen(
             }
         }
     }
-    val uniqueTracks = remember(sortedTracks) { sortedTracks.distinctBy { it.stableKey } }
+    val missingAlbumLibraryTracks = remember(mergedAlbumTracks) {
+        mergedAlbumTracks
+            ?.filter { !it.inLibrary && it.track.playableCatalogId != null }
+            ?.map { it.track }
+            .orEmpty()
+    }
+    val catalogUnaddedTracks = remember(isAlbum, detail?.isLibrary, sortedTracks, addedToLibraryKeys) {
+        if (!isAlbum || detail?.isLibrary != false) emptyList()
+        else sortedTracks.filter { it.playableCatalogId != null && it.stableKey !in addedToLibraryKeys }
+    }
+    val uniqueTracks = remember(sortedTracks, mergedAlbumTracks) {
+        (mergedAlbumTracks?.map { it.track } ?: sortedTracks).distinctBy { it.stableKey }
+    }
     val downloadCounts = remember(uniqueTracks, offlineByKey, active) {
         collectionDownloads(uniqueTracks, offlineByKey, active)
     }
@@ -402,7 +442,8 @@ private fun ReleaseScreen(
     }
 
     val headerItemsCount = (if (isAlbum) 1 else 2) +
-        (if (syncError != null) 1 else 0)
+        (if (syncError != null) 1 else 0) +
+        (if (mergedAlbumTracks != null) 1 else 0)
 
     val playingTrack = playing?.track
     val playingIndex = remember(sortedTracks, playingTrack) {
@@ -532,7 +573,7 @@ private fun ReleaseScreen(
         }
     }
 
-    val openAlbumInAppleMusic: (ReleaseDetail) -> Unit = { target ->
+    val loadFullAlbumFromAppleMusic: (ReleaseDetail) -> Unit = { target ->
         if (!resolvingAppleMusic) {
             if (!target.isLibrary) {
                 val url = repo.albumAppleMusicUrl(target)
@@ -548,14 +589,70 @@ private fun ReleaseScreen(
             } else {
                 resolvingAppleMusic = true
                 scope.launch {
-                    val catalogAlbum = runUiCatching { repo.resolveCatalogAlbum(target) }.getOrNull()
+                    val fullCatalog = runUiCatching {
+                        val catalogAlbum = repo.resolveCatalogAlbum(target) ?: return@runUiCatching null
+                        repo.loadAlbum(catalogAlbum.id, library = false, force = false)
+                    }.getOrNull()
                     resolvingAppleMusic = false
-                    if (catalogAlbum != null) {
-                        onOpenAlbum(catalogAlbum.copy(isLibrary = false))
+                    if (fullCatalog != null && fullCatalog.tracks.isNotEmpty()) {
+                        catalogAlbumDetail = fullCatalog
+                        val merged = mergeLibraryAndCatalogAlbumTracks(sortedTracks, fullCatalog.tracks)
+                        val missingCount = merged.count { !it.inLibrary && it.track.stableKey !in addedToLibraryKeys }
+                        if (missingCount == 0) {
+                            AppNoticeBus.show(strings.allAlbumTracksAlreadyInLibrary)
+                        }
                     } else {
                         AppNoticeBus.show(strings.albumNotFoundInAppleMusic)
                     }
                 }
+            }
+        }
+    }
+
+    val addSingleTrackToLibrary: (Track) -> Unit = { track ->
+        if (!signedIn) {
+            onRequireSignIn()
+        } else {
+            val key = track.stableKey
+            if (key !in addingLibraryTrackKeys && key !in addedToLibraryKeys) {
+                addingLibraryTrackKeys = addingLibraryTrackKeys + key
+                scope.launch {
+                    runUiCatching { repo.addSongToLibrary(track) }
+                        .onSuccess {
+                            addingLibraryTrackKeys = addingLibraryTrackKeys - key
+                            addedToLibraryKeys = addedToLibraryKeys + key
+                            onPlaylistMutated()
+                            AppNoticeBus.show("${strings.addToLibrary}: \"${track.title}\"")
+                        }
+                        .onFailure { err ->
+                            addingLibraryTrackKeys = addingLibraryTrackKeys - key
+                            AppNoticeBus.show(err.message ?: strings.somethingWentWrong, long = true)
+                        }
+                }
+            }
+        }
+    }
+
+    val addAllTracksToLibrary: (List<Track>) -> Unit = { tracksToAdd ->
+        if (!signedIn) {
+            onRequireSignIn()
+        } else if (!addingAllToLibrary && tracksToAdd.isNotEmpty()) {
+            addingAllToLibrary = true
+            scope.launch {
+                runUiCatching { repo.addSongsToLibrary(tracksToAdd) }
+                    .onSuccess { addedCount ->
+                        addingAllToLibrary = false
+                        addedToLibraryKeys = addedToLibraryKeys + tracksToAdd.map { it.stableKey }
+                        onPlaylistMutated()
+                        AppNoticeBus.show(strings.addedSongsToLibraryNotice(addedCount))
+                        if (detail?.isLibrary == true && !isSyncing) {
+                            onBackgroundSync()
+                        }
+                    }
+                    .onFailure { err ->
+                        addingAllToLibrary = false
+                        AppNoticeBus.show(err.message ?: strings.somethingWentWrong, long = true)
+                    }
             }
         }
     }
@@ -584,8 +681,8 @@ private fun ReleaseScreen(
             onOpenArtist = if (releaseForAbout.artist.isNotBlank()) {
                 { openAlbumArtist(releaseForAbout) }
             } else null,
-            onShowInAppleMusic = if (releaseForAbout.isLibrary) {
-                { openAlbumInAppleMusic(releaseForAbout) }
+            onLoadFullTracklist = if (releaseForAbout.isLibrary && catalogAlbumDetail == null) {
+                { loadFullAlbumFromAppleMusic(releaseForAbout) }
             } else null,
             onDismiss = { showAboutAlbum = false },
         )
@@ -656,6 +753,7 @@ private fun ReleaseScreen(
             repo = repo,
             downloads = downloads,
             activePlaybackQuality = activeQuality,
+            onOpenArtist = onOpenArtist,
             onDismiss = { aboutSongTrack = null },
         )
     }
@@ -923,22 +1021,70 @@ private fun ReleaseScreen(
                                             showAboutAlbum = true
                                         },
                                     )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (albumRelease.isLibrary) strings.showInAppleMusic
-                                                else strings.openOnAppleMusicWeb,
+                                    if (albumRelease.isLibrary) {
+                                        if (catalogAlbumDetail == null) {
+                                            DropdownMenuItem(
+                                                text = { Text(strings.loadAlbumFromAppleMusic) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.LibraryMusic, contentDescription = null)
+                                                },
+                                                enabled = !resolvingAppleMusic,
+                                                onClick = {
+                                                    showMenu = false
+                                                    loadFullAlbumFromAppleMusic(albumRelease)
+                                                },
                                             )
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
-                                        },
-                                        enabled = !resolvingAppleMusic,
-                                        onClick = {
-                                            showMenu = false
-                                            openAlbumInAppleMusic(albumRelease)
-                                        },
-                                    )
+                                        } else {
+                                            if (missingAlbumLibraryTracks.isNotEmpty()) {
+                                                DropdownMenuItem(
+                                                    text = { Text(strings.addAllToLibraryWithCount(missingAlbumLibraryTracks.size)) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Rounded.LibraryAdd, contentDescription = null)
+                                                    },
+                                                    enabled = !addingAllToLibrary,
+                                                    onClick = {
+                                                        showMenu = false
+                                                        addAllTracksToLibrary(missingAlbumLibraryTracks)
+                                                    },
+                                                )
+                                            }
+                                            DropdownMenuItem(
+                                                text = { Text(strings.showLibraryTracksOnly) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.Close, contentDescription = null)
+                                                },
+                                                onClick = {
+                                                    showMenu = false
+                                                    catalogAlbumDetail = null
+                                                },
+                                            )
+                                        }
+                                    } else {
+                                        if (catalogUnaddedTracks.isNotEmpty()) {
+                                            DropdownMenuItem(
+                                                text = { Text(strings.addAllToLibraryWithCount(catalogUnaddedTracks.size)) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.LibraryAdd, contentDescription = null)
+                                                },
+                                                enabled = !addingAllToLibrary,
+                                                onClick = {
+                                                    showMenu = false
+                                                    addAllTracksToLibrary(catalogUnaddedTracks)
+                                                },
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text(strings.openOnAppleMusicWeb) },
+                                            leadingIcon = {
+                                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
+                                            },
+                                            enabled = !resolvingAppleMusic,
+                                            onClick = {
+                                                showMenu = false
+                                                loadFullAlbumFromAppleMusic(albumRelease)
+                                            },
+                                        )
+                                    }
                                 }
                                 if (!isAlbum && pendingLicenseFixCount > 0) {
                                     DropdownMenuItem(
@@ -955,10 +1101,10 @@ private fun ReleaseScreen(
                                     DropdownMenuItem(
                                         text = { Text(if (isAlbum) strings.downloadAlbum else strings.downloadPlaylist) },
                                         leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                                        enabled = sortedTracks.isNotEmpty(),
+                                        enabled = uniqueTracks.isNotEmpty(),
                                         onClick = {
                                             showMenu = false
-                                            val queued = downloads.enqueueAll(sortedTracks)
+                                            val queued = downloads.enqueueAll(uniqueTracks)
                                             AppNoticeBus.show(
                                                 if (queued > 0) {
                                                     strings.queuedSongsNotice(queued)
@@ -1114,15 +1260,31 @@ private fun ReleaseScreen(
                                     { openAlbumArtist(release) }
                                 } else null,
                                 resolvingArtist = resolvingArtist,
-                                onShowInAppleMusic = if (isAlbum) {
-                                    { openAlbumInAppleMusic(release) }
-                                } else null,
-                                showInAppleMusicLabel = if (release.isLibrary) {
-                                    strings.showInAppleMusic
-                                } else {
-                                    strings.openOnAppleMusicWeb
+                                onShowInAppleMusic = when {
+                                    !isAlbum -> null
+                                    release.isLibrary && catalogAlbumDetail == null -> {
+                                        { loadFullAlbumFromAppleMusic(release) }
+                                    }
+                                    !release.isLibrary && catalogUnaddedTracks.isNotEmpty() -> {
+                                        { addAllTracksToLibrary(catalogUnaddedTracks) }
+                                    }
+                                    !release.isLibrary -> {
+                                        { loadFullAlbumFromAppleMusic(release) }
+                                    }
+                                    else -> null
                                 },
-                                resolvingAppleMusic = resolvingAppleMusic,
+                                showInAppleMusicLabel = when {
+                                    !isAlbum -> ""
+                                    release.isLibrary -> strings.loadAlbumFromAppleMusic
+                                    catalogUnaddedTracks.isNotEmpty() -> strings.addAllToLibraryWithCount(catalogUnaddedTracks.size)
+                                    else -> strings.openOnAppleMusicWeb
+                                },
+                                showInAppleMusicIcon = when {
+                                    release.isLibrary -> Icons.Rounded.LibraryMusic
+                                    catalogUnaddedTracks.isNotEmpty() -> Icons.Rounded.LibraryAdd
+                                    else -> Icons.AutoMirrored.Rounded.OpenInNew
+                                },
+                                resolvingAppleMusic = resolvingAppleMusic || addingAllToLibrary,
                                 onPlay = {
                                     focusManager.clearFocus()
                                     if (displayedTracks.isNotEmpty()) playback.playQueue(displayedTracks, 0, origin = origin)
@@ -1136,7 +1298,7 @@ private fun ReleaseScreen(
                                     if (allDownloaded) {
                                         showRemoveDownloadsConfirm = true
                                     } else {
-                                        val queued = downloads.enqueueAll(sortedTracks)
+                                        val queued = downloads.enqueueAll(uniqueTracks)
                                         AppNoticeBus.show(
                                             if (queued > 0) {
                                                 strings.queuedSongsNotice(queued)
@@ -1147,6 +1309,86 @@ private fun ReleaseScreen(
                                     }
                                 },
                             )
+                        }
+                        if (mergedAlbumTracks != null) {
+                            item(key = "album-apple-music-banner") {
+                                val onDeviceCount = remember(mergedAlbumTracks, offlineByKey, active) {
+                                    mergedAlbumTracks.count { computeDownloadState(it.track, offlineByKey, active).isSaved }
+                                }
+                                val notOnDeviceCount = (mergedAlbumTracks.size - onDeviceCount).coerceAtLeast(0)
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.LibraryMusic,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = strings.fullAppleMusicTracklistTitle,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            TextButton(
+                                                onClick = { catalogAlbumDetail = null },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(strings.hide, style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                        Text(
+                                            text = strings.albumDeviceComparisonSummary(
+                                                onDevice = onDeviceCount,
+                                                notOnDevice = notOnDeviceCount,
+                                                notInLibrary = missingAlbumLibraryTracks.size,
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (missingAlbumLibraryTracks.isNotEmpty()) {
+                                            FilledTonalButton(
+                                                onClick = { addAllTracksToLibrary(missingAlbumLibraryTracks) },
+                                                enabled = !addingAllToLibrary,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                if (addingAllToLibrary) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(16.dp),
+                                                        strokeWidth = 2.dp,
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.LibraryAdd,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                                Spacer(Modifier.size(8.dp))
+                                                Text(strings.addAllToLibraryWithCount(missingAlbumLibraryTracks.size))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if (displayedTracks.isEmpty()) {
                             item {
@@ -1170,29 +1412,48 @@ private fun ReleaseScreen(
                             key = { index, track -> "${track.stableKey}-$index" },
                             contentType = { _, _ -> "track" },
                         ) { index, track ->
+                            val mergedItem: MergedAlbumTrack? = mergedAlbumTracks?.getOrNull(index)
                             val isCurrent = playingTrack?.matches(track) == true
                             val isHighlighted = highlightedTrackKey == track.stableKey
                             val removalKey = track.libraryId?.takeIf { it.isNotBlank() } ?: track.stableKey
                             val isRemoving = pendingRemovalKeys.contains(removalKey)
                             val dlState = computeDownloadState(track, offlineByKey, active)
                             val isOffline = dlState.isSaved
+                            val isInLibrary = mergedItem?.inLibrary ?: (detail?.isLibrary == true || track.stableKey in addedToLibraryKeys)
+                            val isAddingToLibrary = track.stableKey in addingLibraryTrackKeys
+                            val showNotOnDeviceComparison = mergedItem != null && !isOffline
+                            val trackStatusBadge = when {
+                                !showNotOnDeviceComparison -> null
+                                !isInLibrary -> "${strings.notOnDeviceTag} · ${strings.notInLibraryTag}"
+                                else -> strings.notOnDeviceTag
+                            }
                             var trackMenuOpen by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(
-                                        if (isHighlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                        else Color.Transparent,
+                                        when {
+                                            isHighlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                            mergedItem != null && !isInLibrary && !isOffline ->
+                                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f)
+                                            else -> Color.Transparent
+                                        },
                                     ),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TrackRow(
                                     track = offlineDisplayTrack(track, offlineByKey),
-                                    trailingNumber = if (isAlbum || settings.showPlaylistNumbers) index + 1 else null,
+                                    trailingNumber = if (isAlbum || settings.showPlaylistNumbers) {
+                                        track.trackNumber.takeIf { isAlbum && it > 0 } ?: (index + 1)
+                                    } else null,
                                     showArtwork = true,
                                     isCurrent = isCurrent,
                                     isPlaying = isCurrent && isTrackPlaying,
                                     isRemoving = isRemoving,
+                                    isFavorited = track.stableKey in favoriteKeys,
+                                    showFavoriteIndicator = true,
+                                    statusBadge = trackStatusBadge,
+                                    muted = mergedItem != null && !isInLibrary && !isOffline,
                                     onClick = { playback.playQueue(displayedTracks, index, origin = origin) },
                                     downloadState = dlState,
                                     downloadProgress = computeDownloadProgress(track, active),
@@ -1204,6 +1465,30 @@ private fun ReleaseScreen(
                                     },
                                     modifier = Modifier.weight(1f).padding(start = 4.dp),
                                 )
+                                if (!isRemoving && mergedItem != null && !isInLibrary && track.playableCatalogId != null) {
+                                    IconButton(
+                                        onClick = {
+                                            view.performSoftHaptic()
+                                            addSingleTrackToLibrary(track)
+                                        },
+                                        enabled = !isAddingToLibrary,
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        if (isAddingToLibrary) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.LibraryAdd,
+                                                contentDescription = strings.addToLibrary,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                        }
+                                    }
+                                }
                                 if (!isRemoving) Box {
                                     IconButton(
                                         onClick = {
@@ -1278,22 +1563,16 @@ private fun ReleaseScreen(
                                                     if (!signedIn) onRequireSignIn() else addToPlaylistTrack = track
                                                 },
                                             )
-                                            DropdownMenuItem(
-                                                text = { Text(strings.addToLibrary) },
-                                                leadingIcon = { Icon(Icons.Rounded.LibraryAdd, contentDescription = null) },
-                                                onClick = {
-                                                    trackMenuOpen = false
-                                                    if (!signedIn) {
-                                                        onRequireSignIn()
-                                                        return@DropdownMenuItem
-                                                    }
-                                                    scope.launch {
-                                                        runUiCatching { repo.addSongToLibrary(track) }
-                                                            .onSuccess { AppNoticeBus.show("${strings.addToLibrary}: \"${track.title}\"") }
-                                                            .onFailure { AppNoticeBus.show(it.message ?: strings.somethingWentWrong, long = true) }
-                                                    }
-                                                },
-                                            )
+                                            if (!isInLibrary || !isAlbum) {
+                                                DropdownMenuItem(
+                                                    text = { Text(strings.addToLibrary) },
+                                                    leadingIcon = { Icon(Icons.Rounded.LibraryAdd, contentDescription = null) },
+                                                    onClick = {
+                                                        trackMenuOpen = false
+                                                        addSingleTrackToLibrary(track)
+                                                    },
+                                                )
+                                            }
                                             if (editablePlaylist != null) {
                                                 val removeColor = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
                                                 DropdownMenuItem(
@@ -1515,6 +1794,7 @@ private fun ReleaseHeader(
     resolvingArtist: Boolean = false,
     onShowInAppleMusic: (() -> Unit)? = null,
     showInAppleMusicLabel: String = "",
+    showInAppleMusicIcon: ImageVector = Icons.AutoMirrored.Rounded.OpenInNew,
     resolvingAppleMusic: Boolean = false,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
@@ -1753,7 +2033,7 @@ private fun ReleaseHeader(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        imageVector = showInAppleMusicIcon,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )

@@ -427,6 +427,7 @@ fun NowPlayingScreen(
             repo = repo,
             downloads = downloads,
             activePlaybackQuality = now.quality,
+            onOpenArtist = onOpenArtist,
             onDismiss = { showAboutSong = false },
         )
     }

@@ -298,6 +298,76 @@ fun filterLibraryAlbums(albums: List<Album>, query: String): List<Album> {
     }
 }
 
+data class MergedAlbumTrack(
+    val track: Track,
+    val inLibrary: Boolean,
+)
+
+/**
+ * Merges a user's partial library album tracklist with the complete Apple Music catalog tracklist.
+ * Tracks present in [libraryTracks] keep their library identity/metadata (while filling missing
+ * catalog metadata), catalog-only tracks are flagged with `inLibrary = false`, and any unmatched
+ * local/uploaded library tracks are preserved at the end.
+ */
+fun mergeLibraryAndCatalogAlbumTracks(
+    libraryTracks: List<Track>,
+    catalogTracks: List<Track>,
+): List<MergedAlbumTrack> {
+    if (catalogTracks.isEmpty()) {
+        return libraryTracks.map { MergedAlbumTrack(track = it, inLibrary = true) }
+    }
+    val remainingLibrary = libraryTracks.toMutableList()
+
+    fun normalizeTitle(raw: String): String =
+        raw.trim().lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
+
+    fun popMatchingLibraryTrack(catalogTrack: Track): Track? {
+        val catId = catalogTrack.playableCatalogId
+        val byIdIdx = remainingLibrary.indexOfFirst { lib ->
+            (catId != null && lib.playableCatalogId == catId) ||
+                lib.stableKey == catalogTrack.stableKey
+        }
+        if (byIdIdx >= 0) return remainingLibrary.removeAt(byIdIdx)
+
+        val normTitle = normalizeTitle(catalogTrack.title)
+        if (normTitle.isBlank()) return null
+        val byTitleIdx = remainingLibrary.indexOfFirst { lib ->
+            normalizeTitle(lib.title) == normTitle &&
+                (catalogTrack.discNumber <= 0 || lib.discNumber <= 0 || catalogTrack.discNumber == lib.discNumber) &&
+                (catalogTrack.trackNumber <= 0 || lib.trackNumber <= 0 || catalogTrack.trackNumber == lib.trackNumber)
+        }
+        if (byTitleIdx >= 0) return remainingLibrary.removeAt(byTitleIdx)
+
+        val looseTitleIdx = remainingLibrary.indexOfFirst { lib ->
+            normalizeTitle(lib.title) == normTitle
+        }
+        return if (looseTitleIdx >= 0) remainingLibrary.removeAt(looseTitleIdx) else null
+    }
+
+    val merged = ArrayList<MergedAlbumTrack>(maxOf(catalogTracks.size, libraryTracks.size))
+    for (cat in catalogTracks) {
+        val matched = popMatchingLibraryTrack(cat)
+        if (matched != null) {
+            val enriched = matched.copy(
+                catalogId = matched.catalogId ?: cat.playableCatalogId,
+                artworkUrl = matched.artworkUrl ?: cat.artworkUrl,
+                durationMs = matched.durationMs.takeIf { it > 0L } ?: cat.durationMs,
+                trackNumber = matched.trackNumber.takeIf { it > 0 } ?: cat.trackNumber,
+                discNumber = matched.discNumber.takeIf { it > 0 } ?: cat.discNumber,
+                artistId = matched.artistId ?: cat.artistId,
+                albumId = matched.albumId ?: cat.albumId,
+            )
+            merged += MergedAlbumTrack(track = enriched, inLibrary = true)
+        } else {
+            merged += MergedAlbumTrack(track = cat, inLibrary = false)
+        }
+    }
+    for (leftover in remainingLibrary) {
+        merged += MergedAlbumTrack(track = leftover, inLibrary = true)
+    }
+    return merged
+}
+
 enum class AlbumQualityTier { HI_RES_LOSSLESS, LOSSLESS, DOLBY_ATMOS, SPATIAL, LOSSY }
 
 data class AlbumQualityBadge(

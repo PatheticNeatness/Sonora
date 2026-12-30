@@ -792,6 +792,7 @@ fun TrackRow(
     onArtworkLookup: (() -> Unit)? = null,
     onFixLicense: (() -> Unit)? = null,
     isFavorited: Boolean = false,
+    showFavoriteIndicator: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
     onMenuOpened: (() -> Unit)? = null,
     isCurrent: Boolean = false,
@@ -800,6 +801,8 @@ fun TrackRow(
     showArtwork: Boolean = true,
     trailingNumber: Int? = null,
     showDownload: Boolean = true,
+    statusBadge: String? = null,
+    muted: Boolean = false,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
@@ -827,7 +830,11 @@ fun TrackRow(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .alpha(if (isRemoving) 0.45f else 1f)
+            .alpha(when {
+                isRemoving -> 0.45f
+                muted -> 0.78f
+                else -> 1f
+            })
             .clip(RoundedCornerShape(14.dp))
             .clickable(enabled = !isRemoving) {
                 focusManager.clearFocus()
@@ -979,7 +986,30 @@ fun TrackRow(
                             )
                         }
                     }
+                } else if (!statusBadge.isNullOrBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+                    ) {
+                        Text(
+                            text = statusBadge,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
                 }
+            }
+            if (showFavoriteIndicator && isFavorited && !isRemoving) {
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = strings.favoriteSong,
+                    tint = FavoriteHeartColor.copy(alpha = 0.82f),
+                    modifier = Modifier.size(13.dp),
+                )
             }
             if (isRemoving) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

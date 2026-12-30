@@ -2942,6 +2942,99 @@ class SonoraStrings(
         else -> "No albums in your library match \"$term\"."
     }
 
+    val loadAlbumFromAppleMusic: String
+        get() = when (languageCode) {
+            "ru" -> "Загрузить все треки из Apple Music"
+            "fr" -> "Charger tous les titres depuis Apple Music"
+            "ko" -> "Apple Music에서 전체 트랙 불러오기"
+            else -> "Load full tracklist from Apple Music"
+        }
+
+    val showLibraryTracksOnly: String
+        get() = when (languageCode) {
+            "ru" -> "Только треки из медиатеки"
+            "fr" -> "Titres de la bibliothèque uniquement"
+            "ko" -> "보관함 트랙만 보기"
+            else -> "Show library tracks only"
+        }
+
+    val fullAppleMusicTracklistTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Полный список Apple Music"
+            "fr" -> "Liste complète Apple Music"
+            "ko" -> "Apple Music 전체 트랙"
+            else -> "Full Apple Music tracklist"
+        }
+
+    val notOnDeviceTag: String
+        get() = when (languageCode) {
+            "ru" -> "Не на устройстве"
+            "fr" -> "Pas sur l’appareil"
+            "ko" -> "기기에 없음"
+            else -> "Not on device"
+        }
+
+    val notInLibraryTag: String
+        get() = when (languageCode) {
+            "ru" -> "Нет в медиатеке"
+            "fr" -> "Hors bibliothèque"
+            "ko" -> "보관함에 없음"
+            else -> "Not in library"
+        }
+
+    val inLibraryTag: String
+        get() = when (languageCode) {
+            "ru" -> "В медиатеке"
+            "fr" -> "Dans la bibliothèque"
+            "ko" -> "보관함에 있음"
+            else -> "In library"
+        }
+
+    fun albumDeviceComparisonSummary(onDevice: Int, notOnDevice: Int, notInLibrary: Int): String = when (languageCode) {
+        "ru" -> buildList {
+            add("На устройстве: $onDevice")
+            add("Не на устройстве: $notOnDevice")
+            if (notInLibrary > 0) add("Нет в медиатеке: $notInLibrary")
+        }.joinToString(" · ")
+        "fr" -> buildList {
+            add("Sur l’appareil : $onDevice")
+            add("Absents : $notOnDevice")
+            if (notInLibrary > 0) add("Hors bibliothèque : $notInLibrary")
+        }.joinToString(" · ")
+        "ko" -> buildList {
+            add("기기에 저장됨: ${onDevice}곡")
+            add("기기에 없음: ${notOnDevice}곡")
+            if (notInLibrary > 0) add("보관함에 없음: ${notInLibrary}곡")
+        }.joinToString(" · ")
+        else -> buildList {
+            add("$onDevice on device")
+            add("$notOnDevice not on device")
+            if (notInLibrary > 0) add("$notInLibrary not in library")
+        }.joinToString(" · ")
+    }
+
+    fun addAllToLibraryWithCount(count: Int): String = when (languageCode) {
+        "ru" -> "Добавить все в медиатеку ($count)"
+        "fr" -> "Tout ajouter à la bibliothèque ($count)"
+        "ko" -> "모두 보관함에 추가 ($count)"
+        else -> "Add all to library ($count)"
+    }
+
+    fun addedSongsToLibraryNotice(count: Int): String = when (languageCode) {
+        "ru" -> "Добавлено в медиатеку: $count"
+        "fr" -> "$count titre(s) ajouté(s) à la bibliothèque"
+        "ko" -> "보관함에 ${count}곡 추가됨"
+        else -> if (count == 1) "Added 1 song to library" else "Added $count songs to library"
+    }
+
+    val allAlbumTracksAlreadyInLibrary: String
+        get() = when (languageCode) {
+            "ru" -> "Все треки этого альбома уже есть в медиатеке."
+            "fr" -> "Tous les titres de cet album sont déjà dans votre bibliothèque."
+            "ko" -> "이 앨범의 모든 트랙이 이미 보관함에 있습니다."
+            else -> "All tracks from this album are already in your library."
+        }
+
     val outputBluetoothHalSuffix: String
         get() = when (languageCode) {
             "ru" -> "Bluetooth HAL; кодек LDAC/aptX/AAC управляется системой"

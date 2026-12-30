@@ -813,6 +813,49 @@ class AppleMusicApi(
     }
 
     /**
+     * Adds multiple catalog songs to the signed-in user's Apple Music library in chunks of 25.
+     * Falls back to per-song requests if Apple rejects a batch (e.g. one unavailable ID).
+     * Returns the number of catalog IDs successfully added.
+     */
+    suspend fun addSongsToLibrary(catalogIds: List<String>): Int {
+        val clean = catalogIds.map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("i.") }
+            .distinct()
+        if (clean.isEmpty()) return 0
+        var added = 0
+        var firstError: Throwable? = null
+        for (chunk in clean.chunked(25)) {
+            val batchOk = try {
+                request(
+                    method = "POST",
+                    path = "/v1/me/library",
+                    params = listOf("ids[songs]" to chunk.joinToString(",")),
+                    jsonBody = "",
+                    requiresSession = true,
+                )
+                true
+            } catch (err: AppleApiException) {
+                if (err.statusCode != 400 || chunk.size == 1) throw err
+                false
+            }
+            if (batchOk) {
+                added += chunk.size
+            } else {
+                for (id in chunk) {
+                    try {
+                        addSongToLibrary(id)
+                        added++
+                    } catch (err: Throwable) {
+                        if (firstError == null) firstError = err
+                    }
+                }
+            }
+        }
+        if (added == 0 && firstError != null) throw firstError
+        return added
+    }
+
+    /**
      * Reads Apple Music song ratings (`1` = favorited/loved, `-1` = disliked) in batches of up to 50.
      * Apple returns HTTP 404 when none of the requested IDs have a rating yet; those are treated as unrated.
      */

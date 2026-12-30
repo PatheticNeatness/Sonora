@@ -830,8 +830,27 @@ class MusicRepository(
         val catalogId = track.playableCatalogId
             ?: throw IllegalStateException("Only catalog songs can be added to your library.")
         api.addSongToLibrary(catalogId)
-        synchronized(cacheLock) { libraryCache.clear() }
+        invalidateLibraryAfterAdditions()
+    }
+
+    /** Adds multiple catalog songs to the user's Apple Music library and invalidates library caches. */
+    suspend fun addSongsToLibrary(tracks: List<Track>): Int = withContext(Dispatchers.IO) {
+        val catalogIds = tracks.mapNotNull { it.playableCatalogId }.distinct()
+        if (catalogIds.isEmpty()) {
+            throw IllegalStateException("Only catalog songs can be added to your library.")
+        }
+        val added = api.addSongsToLibrary(catalogIds)
+        if (added > 0) invalidateLibraryAfterAdditions()
+        added
+    }
+
+    private fun invalidateLibraryAfterAdditions() {
+        synchronized(cacheLock) {
+            libraryCache.clear()
+            releaseCache.keys.filter { it.contains(":album:true:") }.toList().forEach { releaseCache.remove(it) }
+        }
         diskCache?.deleteByPrefix("library_")
+        diskCache?.deleteContaining(":album:true:")
     }
 
     private fun ensureFavoritesLoadedLocked(hash: Int) {

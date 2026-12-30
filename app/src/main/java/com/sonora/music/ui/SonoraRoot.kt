@@ -677,6 +677,7 @@ fun SonoraRoot() {
                                         onSignIn = { showLogin = true },
                                         onOpenPlaylist = { route = Route.PlaylistRoute(it) },
                                         onOpenAlbum = { route = Route.AlbumRoute(it) },
+                                        onOpenArtist = { route = Route.ArtistRoute(it.id, it.name) },
                                     )
                                     BottomTab.DOWNLOADS -> DownloadsScreen(
                                         repo = container.repo,
@@ -700,6 +701,7 @@ fun SonoraRoot() {
                                         focusTrackKey = historyFocusTrackKey,
                                         onFocusHandled = { historyFocusTrackKey = null },
                                         onSignIn = { showLogin = true },
+                                        onOpenArtist = { route = Route.ArtistRoute(it.id, it.name) },
                                         onLibraryMutated = { libraryRevision++ },
                                     )
                                 }
@@ -743,6 +745,7 @@ fun SonoraRoot() {
                             onPlaylistMutated = { libraryRevision++ },
                             onBack = { route = Route.Tabs },
                             onOpenNowPlaying = openNowPlaying,
+                            onOpenArtist = { route = Route.ArtistRoute(it.id, it.name, previousRoute = current) },
                         )
                     }
                 }
@@ -759,6 +762,7 @@ fun SonoraRoot() {
                             signedIn = session != null,
                             focusTrackKey = current.focusTrackKey,
                             onRequireSignIn = { showLogin = true },
+                            onLibraryMutated = { libraryRevision++ },
                             onBack = closeRoute,
                             onOpenNowPlaying = openNowPlaying,
                             onOpenAlbum = { route = Route.AlbumRoute(it, previousRoute = current) },
@@ -829,6 +833,7 @@ fun SonoraRoot() {
                             },
                             onBack = closeRoute,
                             onSignIn = { showLogin = true },
+                            onOpenArtist = { route = Route.ArtistRoute(it.id, it.name, previousRoute = current) },
                             onLibraryMutated = { libraryRevision++ },
                         )
                     }

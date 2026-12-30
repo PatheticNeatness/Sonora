@@ -724,76 +724,130 @@ internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -
     }
 
     HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.4f))
-    Text(
-        s.audioText("Headphone correction", "Коррекция наушников", "Correction du casque", "헤드폰 보정"),
-        style = MaterialTheme.typography.titleMedium,
-    )
-    Hint(
-        s.audioText(
+    val hasCustomEq = t.balance != 0 ||
+        if (t.parametric) t.bands.any { it.db != 0 } else t.graphic.any { it != 0 }
+    var correctionExpanded by rememberSaveable(t.isV2) {
+        mutableStateOf(correction != HeadphoneSignature.NEUTRAL)
+    }
+    LaunchedEffect(correction) {
+        if (correction != HeadphoneSignature.NEUTRAL) {
+            correctionExpanded = true
+        }
+    }
+    val headphoneProfileLabel: (HeadphoneSignature) -> String = { h ->
+        when (h) {
+            HeadphoneSignature.NEUTRAL -> s.audioText("Off", "Выкл.", "Désactivée", "끄기")
+            HeadphoneSignature.BASS_HEAVY -> s.audioText("Too much bass", "Избыток баса", "Trop de graves", "저음 과다")
+            HeadphoneSignature.BASS_LIGHT -> s.audioText("Weak bass", "Слабый бас", "Graves faibles", "저음 부족")
+            HeadphoneSignature.BRIGHT -> s.audioText("Too bright", "Резкие ВЧ", "Trop brillant", "고음 과다")
+            HeadphoneSignature.RECESSED_MIDS -> s.audioText("Distant vocals", "Далёкий вокал", "Voix en retrait", "묻히는 보컬")
+        }
+    }
+    val correctionSubtitle = when {
+        correction != HeadphoneSignature.NEUTRAL -> headphoneProfileLabel(correction)
+        correctionExpanded -> s.audioText(
             "Choose what you hear before correction. These are general profiles.",
             "Выберите характер звука до коррекции. Это универсальные профили.",
             "Choisissez le son avant correction. Ces profils sont génériques.",
             "보정 전 들리는 음색을 선택하세요. 범용 프로필입니다.",
-        ),
+        )
+        else -> s.audioText(
+            "General compensation profiles for headphones",
+            "Универсальные профили компенсации для наушников",
+            "Profils génériques de compensation pour casque",
+            "헤드폰용 범용 보정 프로필",
+        )
+    }
+    SettingsSwitchRow(
+        title = s.audioText("Headphone correction", "Коррекция наушников", "Correction du casque", "헤드폰 보정"),
+        subtitle = correctionSubtitle,
+        checked = correctionExpanded,
+        onCheckedChange = { enabled ->
+            correctionExpanded = enabled
+            if (!enabled && correction != HeadphoneSignature.NEUTRAL) {
+                if (output?.correction != null) routes.bind(output, HeadphoneSignature.NEUTRAL)
+                else change(settings.withTuning(t.copy(headphones = HeadphoneSignature.NEUTRAL)))
+            }
+        },
     )
-    if (output != null) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = scheme.surfaceContainerHigh.copy(alpha = 0.55f),
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.4f)),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Headphones,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(20.dp),
+    AnimatedVisibility(
+        visible = correctionExpanded,
+        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(tween(180)),
+        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(tween(140)),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (correction != HeadphoneSignature.NEUTRAL) {
+                Hint(
+                    s.audioText(
+                        "Choose what you hear before correction. These are general profiles.",
+                        "Выберите характер звука до коррекции. Это универсальные профили.",
+                        "Choisissez le son avant correction. Ces profils sont génériques.",
+                        "보정 전 들리는 음색을 선택하세요. 범용 프로필입니다.",
+                    ),
                 )
-                Box(modifier = Modifier.weight(1f)) {
-                    SettingsSwitchRow(
-                        title = s.audioText(
-                            "Remember for this output",
-                            "Запомнить для этого устройства",
-                            "Mémoriser pour cette sortie",
-                            "이 출력 장치에 기억",
-                        ),
-                        subtitle = output.name,
-                        checked = output.correction != null,
-                        onCheckedChange = { routes.bind(output, if (it) t.headphones else null) },
+            }
+            if (output != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = scheme.surfaceContainerHigh.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Headphones,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            SettingsSwitchRow(
+                                title = s.audioText(
+                                    "Remember for this output",
+                                    "Запомнить для этого устройства",
+                                    "Mémoriser pour cette sortie",
+                                    "이 출력 장치에 기억",
+                                ),
+                                subtitle = output.name,
+                                checked = output.correction != null,
+                                onCheckedChange = { routes.bind(output, if (it) t.headphones else null) },
+                            )
+                        }
+                    }
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (h in HeadphoneSignature.entries) {
+                    if (h == HeadphoneSignature.NEUTRAL) continue
+                    val selected = correction == h
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            view.performSoftHaptic()
+                            val next = if (selected) HeadphoneSignature.NEUTRAL else h
+                            if (output?.correction != null) routes.bind(output, next)
+                            else change(settings.withTuning(t.copy(headphones = next)))
+                        },
+                        label = { Text(headphoneProfileLabel(h)) },
+                        leadingIcon = if (selected) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
                     )
                 }
             }
         }
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (h in HeadphoneSignature.entries) {
-            val label = when (h) {
-                HeadphoneSignature.NEUTRAL -> s.audioText("Off", "Выкл.", "Désactivée", "끄기")
-                HeadphoneSignature.BASS_HEAVY -> s.audioText("Too much bass", "Избыток баса", "Trop de graves", "저음 과다")
-                HeadphoneSignature.BASS_LIGHT -> s.audioText("Weak bass", "Слабый бас", "Graves faibles", "저음 부족")
-                HeadphoneSignature.BRIGHT -> s.audioText("Too bright", "Резкие ВЧ", "Trop brillant", "고음 과다")
-                HeadphoneSignature.RECESSED_MIDS -> s.audioText("Distant vocals", "Далёкий вокал", "Voix en retrait", "묻히는 보컬")
-            }
-            val selected = correction == h
-            FilterChip(
-                selected = selected,
-                onClick = {
-                    if (output?.correction != null) routes.bind(output, h)
-                    else change(settings.withTuning(t.copy(headphones = h)))
-                },
-                label = { Text(label) },
-                leadingIcon = if (selected) {
-                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                } else null,
-            )
-        }
+    AnimatedVisibility(
+        visible = correctionExpanded || equalizer || hasCustomEq,
+        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(tween(180)),
+        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(tween(140)),
+    ) {
+        ResponseGraph(t.copy(headphones = correction))
     }
-    ResponseGraph(t.copy(headphones = correction))
     OutlinedButton(
         onClick = { equalizer = !equalizer },
         modifier = Modifier.fillMaxWidth(),

@@ -117,6 +117,7 @@ import com.sonora.music.core.AlbumQualityTier
 import com.sonora.music.core.AlbumSortOption
 import com.sonora.music.core.AppPrefs
 import com.sonora.music.core.AppleSession
+import com.sonora.music.core.Artist
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.PlaylistSortOption
@@ -167,6 +168,7 @@ fun LibraryScreen(
     onSignIn: () -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenAlbum: (Album) -> Unit,
+    onOpenArtist: (Artist) -> Unit = {},
 ) {
     val token = session?.mediaUserToken
     val checkLicenses = rememberLicenseCheck(downloads, session != null, onSignIn)
@@ -496,6 +498,7 @@ fun LibraryScreen(
             repo = repo,
             downloads = downloads,
             activePlaybackQuality = activeQuality,
+            onOpenArtist = onOpenArtist,
             onDismiss = { aboutSongTrack = null },
         )
     }
@@ -976,7 +979,12 @@ fun LibraryScreen(
             LaunchedEffect(currentTab, sortedLibrary?.songs, token) {
                 if (token != null && currentTab == 1) {
                     val songs = sortedLibrary?.songs.orEmpty()
-                    if (songs.isNotEmpty()) repo.refreshSongFavorites(songs.take(100))
+                    if (songs.isNotEmpty()) {
+                        repo.refreshSongFavorites(songs.take(100))
+                        songs.drop(100).chunked(150).forEach { batch ->
+                            repo.refreshSongFavorites(batch)
+                        }
+                    }
                 }
             }
             LaunchedEffect(sortedLibrary?.playlists, pendingLicenseDirs, token) {
@@ -1484,6 +1492,8 @@ private fun KeyedLibraryContent(
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && isTrackPlaying,
                             isRemoving = isRemoving,
+                            isFavorited = track.stableKey in favoriteKeys,
+                            showFavoriteIndicator = true,
                             onClick = {
                                 focusManager.clearFocus()
                                 playback.playQueue(displayedSongs, index, origin = PlaybackOrigin.LibrarySongsOrigin)

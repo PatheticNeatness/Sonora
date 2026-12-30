@@ -101,6 +101,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.AppleSession
+import com.sonora.music.core.Artist
 import com.sonora.music.core.Track
 import com.sonora.music.core.downloadIndex
 import com.sonora.music.data.HistoryDayEntry
@@ -129,6 +130,7 @@ fun HistoryScreen(
     onFocusHandled: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     onSignIn: () -> Unit,
+    onOpenArtist: (Artist) -> Unit = {},
     onLibraryMutated: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
@@ -258,6 +260,7 @@ fun HistoryScreen(
             repo = repo,
             downloads = downloads,
             activePlaybackQuality = activeQuality,
+            onOpenArtist = onOpenArtist,
             onDismiss = { aboutSongTrack = null },
         )
     }

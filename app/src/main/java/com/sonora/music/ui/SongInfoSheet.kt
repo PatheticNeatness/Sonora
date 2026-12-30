@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,9 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonora.music.core.Album
+import com.sonora.music.core.Artist
 import com.sonora.music.core.AudioQualityInfo
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.ReleaseDetail
@@ -76,6 +82,7 @@ import com.sonora.music.download.DownloadRepository
 import com.sonora.music.download.LocalTrackFileInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -89,9 +96,11 @@ fun AboutSongSheet(
     repo: MusicRepository,
     downloads: DownloadRepository,
     activePlaybackQuality: AudioQualityInfo? = null,
+    onOpenArtist: ((Artist) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val strings = LocalStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val offlineList by downloads.downloads.collectAsStateWithLifecycle()
@@ -107,6 +116,85 @@ fun AboutSongSheet(
     var loadingCredits by remember(track.stableKey) { mutableStateOf(credits == null && track.playableCatalogId != null) }
     var offlineCreditsNotice by remember(track.stableKey) { mutableStateOf(false) }
     var copiedPath by remember(track.stableKey) { mutableStateOf(false) }
+    var resolvingArtist by remember(track.stableKey) { mutableStateOf(false) }
+    var artistChoices by remember(track.stableKey) { mutableStateOf<List<Artist>>(emptyList()) }
+
+    val triggerOpenArtist: () -> Unit = {
+        val openCallback = onOpenArtist
+        if (openCallback != null && !resolvingArtist && track.artist.isNotBlank()) {
+            resolvingArtist = true
+            scope.launch {
+                val artists = runUiCatching { repo.resolveArtistsForTrack(track) }.getOrNull().orEmpty()
+                resolvingArtist = false
+                when (artists.size) {
+                    0 -> AppNoticeBus.show(strings.artistNotFoundNotice)
+                    1 -> {
+                        onDismiss()
+                        openCallback(artists.first())
+                    }
+                    else -> artistChoices = artists
+                }
+            }
+        }
+    }
+
+    if (artistChoices.isNotEmpty() && onOpenArtist != null) {
+        AlertDialog(
+            onDismissRequest = { artistChoices = emptyList() },
+            title = { Text(strings.chooseArtistTitle, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    artistChoices.forEach { artist ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    artistChoices = emptyList()
+                                    onDismiss()
+                                    onOpenArtist(artist)
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Artwork(
+                                    url = artist.artworkUrl,
+                                    contentDescription = artist.name,
+                                    modifier = Modifier.size(40.dp),
+                                    shape = CircleShape,
+                                    sizePx = 200,
+                                    icon = Icons.Rounded.Person,
+                                    iconSize = 20.dp,
+                                )
+                                Text(
+                                    text = artist.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { artistChoices = emptyList() }) { Text(strings.close) }
+            },
+        )
+    }
 
     LaunchedEffect(copiedPath) {
         if (copiedPath) {
@@ -202,13 +290,48 @@ fun AboutSongSheet(
                             )
                         }
                     }
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (onOpenArtist != null && track.artist.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(enabled = !resolvingArtist, onClick = triggerOpenArtist)
+                                .padding(vertical = 1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = track.artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (resolvingArtist) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = strings.goToArtist,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = track.artist,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     val meta = listOfNotNull(
                         track.album.takeIf { it.isNotBlank() },
                         track.durationMs.takeIf { it > 0L }?.let { formatDuration(it) },
@@ -428,7 +551,47 @@ fun AboutSongSheet(
                     }
                 },
             ) {
-                AboutInfoRow(strings.artist, credits?.artist?.ifBlank { track.artist } ?: track.artist)
+                val artistText = credits?.artist?.ifBlank { track.artist } ?: track.artist
+                if (onOpenArtist != null && artistText.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = !resolvingArtist, onClick = triggerOpenArtist)
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = strings.artist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(110.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = artistText,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = strings.goToArtist,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                } else {
+                    AboutInfoRow(strings.artist, artistText)
+                }
                 val albumText = credits?.album?.ifBlank { track.album } ?: track.album
                 if (albumText.isNotBlank()) AboutInfoRow(strings.albumLabel, albumText)
                 credits?.composer?.takeIf { it.isNotBlank() }?.let { AboutInfoRow(strings.composerLabel, it) }
@@ -567,7 +730,7 @@ fun AboutAlbumSheet(
     repo: MusicRepository,
     downloads: DownloadRepository,
     onOpenArtist: (() -> Unit)? = null,
-    onShowInAppleMusic: (() -> Unit)? = null,
+    onLoadFullTracklist: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -817,18 +980,18 @@ fun AboutAlbumSheet(
                 }
             }
 
-            // Quick Actions: Show in Apple Music (in-app) / Open on Apple Music web
-            if (detail.isLibrary && onShowInAppleMusic != null) {
+            // Quick Actions: Load full Apple Music tracklist / Open on Apple Music web
+            if (detail.isLibrary && onLoadFullTracklist != null) {
                 FilledTonalButton(
                     onClick = {
                         onDismiss()
-                        onShowInAppleMusic()
+                        onLoadFullTracklist()
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(strings.showInAppleMusic)
+                    Text(strings.loadAlbumFromAppleMusic)
                 }
             }
             if (!appleMusicWebUrl.isNullOrBlank()) {
