@@ -1108,6 +1108,48 @@ class MusicRepository(
         )
     }
 
+    /**
+     * Instantly reports membership for every library playlist that already has a cached track list
+     * in memory or on disk, marking uncached playlists as [PlaylistMembership.CHECKING].
+     */
+    suspend fun cachedPlaylistMembership(
+        track: Track,
+        playlists: List<Playlist>,
+    ): Map<String, PlaylistMembership> = withContext(Dispatchers.IO) {
+        val result = LinkedHashMap<String, PlaylistMembership>(playlists.size)
+        for (playlist in playlists) {
+            val detail = peekPlaylist(playlist.id, library = true)
+            result[playlist.id] = when {
+                detail != null -> if (detail.tracks.any { track.matchesInPlaylist(it) }) {
+                    PlaylistMembership.IN_PLAYLIST
+                } else {
+                    PlaylistMembership.NOT_IN_PLAYLIST
+                }
+                else -> PlaylistMembership.CHECKING
+            }
+        }
+        result
+    }
+
+    /** Loads [playlistId] (using fresh cache when available) and checks whether it contains [track]. */
+    suspend fun checkPlaylistContainsTrack(
+        playlistId: String,
+        track: Track,
+    ): PlaylistMembership = withContext(Dispatchers.IO) {
+        try {
+            val detail = loadPlaylist(playlistId, library = true, force = false)
+            if (detail.tracks.any { track.matchesInPlaylist(it) }) {
+                PlaylistMembership.IN_PLAYLIST
+            } else {
+                PlaylistMembership.NOT_IN_PLAYLIST
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            PlaylistMembership.UNKNOWN
+        }
+    }
+
     private fun invalidatePlaylistCaches(playlistId: String) {
         playlistMemos.value
         val countSnapshot = synchronized(cacheLock) {

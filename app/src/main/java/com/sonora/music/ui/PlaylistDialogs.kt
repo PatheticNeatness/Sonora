@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -32,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,7 +52,11 @@ import androidx.compose.ui.unit.dp
 import com.sonora.music.core.Playlist
 import com.sonora.music.core.Track
 import com.sonora.music.data.MusicRepository
+import com.sonora.music.data.PlaylistMembership
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * Dialog to pick an existing Apple Music library playlist for [track] or create a new one.
@@ -64,10 +71,30 @@ fun AddToPlaylistDialog(
     val scope = rememberCoroutineScope()
     val strings = LocalStrings.current
     var playlists by remember { mutableStateOf(emptyList<Playlist>()) }
+    var membershipById by remember(track.stableKey) { mutableStateOf<Map<String, PlaylistMembership>>(emptyMap()) }
     var loading by remember { mutableStateOf(playlists.isEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showCreate by remember { mutableStateOf(false) }
+    var duplicateConfirmPlaylist by remember { mutableStateOf<Playlist?>(null) }
+
+    fun performAddToPlaylist(playlist: Playlist) {
+        busy = true
+        error = null
+        scope.launch {
+            runUiCatching { repo.addTrackToLibraryPlaylist(playlist.id, track) }
+                .onSuccess {
+                    membershipById = membershipById + (playlist.id to PlaylistMembership.IN_PLAYLIST)
+                    busy = false
+                    onDismiss()
+                    onFeedback(strings.addedToPlaylistNotice(playlist.title))
+                }
+                .onFailure { err ->
+                    busy = false
+                    error = err.message ?: strings.somethingWentWrong
+                }
+        }
+    }
 
     LaunchedEffect(Unit) {
         playlists = repo.peekLibrary()?.playlists.orEmpty()
@@ -76,6 +103,56 @@ fun AddToPlaylistDialog(
             .onSuccess { playlists = it.playlists }
             .onFailure { if (playlists.isEmpty()) error = friendlyLoadMessage(it, "Could not load your playlists.", strings) }
         loading = false
+    }
+
+    LaunchedEffect(track.stableKey, playlists) {
+        if (playlists.isEmpty()) return@LaunchedEffect
+        val initial = repo.cachedPlaylistMembership(track, playlists)
+        val merged = initial.mapValues { (id, status) ->
+            val prev = membershipById[id]
+            if (status == PlaylistMembership.CHECKING && prev != null && prev != PlaylistMembership.CHECKING) {
+                prev
+            } else {
+                status
+            }
+        }
+        membershipById = merged
+        val toFetch = playlists.filter { merged[it.id] == PlaylistMembership.CHECKING }
+        if (toFetch.isEmpty()) return@LaunchedEffect
+        val limiter = Semaphore(4)
+        coroutineScope {
+            for (playlist in toFetch) {
+                launch {
+                    val status = limiter.withPermit {
+                        repo.checkPlaylistContainsTrack(playlist.id, track)
+                    }
+                    membershipById = membershipById + (playlist.id to status)
+                }
+            }
+        }
+    }
+
+    duplicateConfirmPlaylist?.let { target ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) duplicateConfirmPlaylist = null },
+            title = { Text(strings.alreadyInPlaylistTitle) },
+            text = { Text(strings.alreadyInPlaylistMessage(track.title, target.title)) },
+            confirmButton = {
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        duplicateConfirmPlaylist = null
+                        performAddToPlaylist(target)
+                    },
+                ) { Text(strings.addAnyway) }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { duplicateConfirmPlaylist = null },
+                ) { Text(strings.cancel) }
+            },
+        )
     }
 
     if (showCreate) {
@@ -155,23 +232,16 @@ fun AddToPlaylistDialog(
                     )
                     else -> LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
                         itemsIndexed(playlists, key = { index, pl -> "${pl.id}-$index" }) { _, playlist ->
+                            val membership = membershipById[playlist.id] ?: PlaylistMembership.CHECKING
+                            val isInPlaylist = membership == PlaylistMembership.IN_PLAYLIST
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = !busy) {
-                                        busy = true
-                                        error = null
-                                        scope.launch {
-                                            runUiCatching { repo.addTrackToLibraryPlaylist(playlist.id, track) }
-                                                .onSuccess {
-                                                    busy = false
-                                                    onDismiss()
-                                                    onFeedback(strings.addedToPlaylistNotice(playlist.title))
-                                                }
-                                                .onFailure { err ->
-                                                    busy = false
-                                                    error = err.message ?: strings.somethingWentWrong
-                                                }
+                                        if (isInPlaylist) {
+                                            duplicateConfirmPlaylist = playlist
+                                        } else {
+                                            performAddToPlaylist(playlist)
                                         }
                                     }
                                     .padding(vertical = 8.dp),
@@ -191,15 +261,68 @@ fun AddToPlaylistDialog(
                                     Text(
                                         text = playlist.title,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = if (isInPlaylist) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isInPlaylist) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (playlist.trackCount >= 0) {
+                                    val statusText = when (membership) {
+                                        PlaylistMembership.IN_PLAYLIST -> strings.inPlaylistStatus
+                                        PlaylistMembership.NOT_IN_PLAYLIST -> strings.notInPlaylistStatus
+                                        PlaylistMembership.CHECKING -> strings.checkingPlaylistMembership
+                                        PlaylistMembership.UNKNOWN -> null
+                                    }
+                                    val countText = if (playlist.trackCount >= 0) strings.trackCountText(playlist.trackCount) else null
+                                    val subLine = listOfNotNull(countText, statusText).joinToString(" · ")
+                                    if (subLine.isNotEmpty()) {
                                         Text(
-                                            text = strings.trackCountText(playlist.trackCount),
+                                            text = subLine,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (isInPlaylist) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                when (membership) {
+                                    PlaylistMembership.IN_PLAYLIST -> Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(26.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = strings.inPlaylistStatus,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                    PlaylistMembership.CHECKING -> Box(
+                                        modifier = Modifier.size(26.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        )
+                                    }
+                                    PlaylistMembership.NOT_IN_PLAYLIST,
+                                    PlaylistMembership.UNKNOWN -> Box(
+                                        modifier = Modifier.size(26.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = strings.addToPlaylist,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     }
                                 }

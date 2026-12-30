@@ -5,12 +5,17 @@ import com.sonora.music.api.ApplePlayParams
 import com.sonora.music.api.AppleRelationships
 import com.sonora.music.api.AppleResource
 import com.sonora.music.api.AppleTrackRelationship
+import com.sonora.music.core.AppLanguage
 import com.sonora.music.core.Track
+import com.sonora.music.data.matchesInPlaylist
+import com.sonora.music.ui.stringsFor
 import com.sonora.music.api.resolvePlaylistRemoval
 import com.sonora.music.api.requireSameAccount
 import com.sonora.music.api.AppleApiException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaylistRemovalTest {
@@ -61,5 +66,60 @@ class PlaylistRemovalTest {
         requireSameAccount("a", "a")
         assertThrows(AppleApiException::class.java) { requireSameAccount("a", "b") }
         assertThrows(AppleApiException::class.java) { requireSameAccount("a", null) }
+    }
+
+    @Test fun playlistMembershipMatchesCatalogLibraryAndUploadedCloudTracks() {
+        val librarySong = Track(
+            id = "i.song1",
+            title = "Starlight",
+            artist = "Muse",
+            album = "Black Holes",
+            durationMs = 240_000L,
+            isLibrary = true,
+            libraryId = "i.song1",
+            catalogId = "999",
+        )
+        val playlistEntryByCatalog = Track(
+            id = "i.plEntry7",
+            title = "Starlight",
+            artist = "Muse",
+            isLibrary = true,
+            libraryId = "i.plEntry7",
+            catalogId = "999",
+        )
+        assertTrue(librarySong.matchesInPlaylist(playlistEntryByCatalog))
+
+        // Uploaded cloud-only tracks have no catalog ID and can have distinct library-song vs playlist-track IDs.
+        val uploadedSong = Track(
+            id = "i.uploadSong",
+            title = "Suliman",
+            artist = "Infected Mushroom",
+            album = "Vicious Delicious",
+            durationMs = 371_000L,
+            isLibrary = true,
+            libraryId = "i.uploadSong",
+            catalogId = null,
+        )
+        val uploadedPlaylistEntry = Track(
+            id = "i.uploadPlaylistItem",
+            title = "Suliman",
+            artist = "Infected Mushroom",
+            album = "Vicious Delicious",
+            durationMs = 371_500L,
+            isLibrary = true,
+            libraryId = "i.uploadPlaylistItem",
+            catalogId = null,
+        )
+        val differentUploadedSong = uploadedPlaylistEntry.copy(id = "i.other", libraryId = "i.other", title = "Heavyweight")
+        assertTrue(uploadedSong.matchesInPlaylist(uploadedPlaylistEntry))
+        assertFalse(uploadedSong.matchesInPlaylist(differentUploadedSong))
+
+        for (lang in listOf(AppLanguage.ENGLISH, AppLanguage.RUSSIAN, AppLanguage.FRENCH, AppLanguage.KOREAN)) {
+            val s = stringsFor(lang)
+            assertTrue(s.inPlaylistStatus.isNotBlank())
+            assertTrue(s.notInPlaylistStatus.isNotBlank())
+            assertTrue(s.checkingPlaylistMembership.isNotBlank())
+            assertTrue(s.alreadyInPlaylistMessage("Song", "Mix").contains("Song"))
+        }
     }
 }

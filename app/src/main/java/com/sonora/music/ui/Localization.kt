@@ -3401,6 +3401,54 @@ class SonoraStrings(
         "ko" -> if (nextTitle.isNotBlank()) "전환 → $nextTitle" else "크로스페이드 중…"
         else -> if (nextTitle.isNotBlank()) "Crossfading → $nextTitle" else "Crossfading…"
     }
+
+    // ── Add to Playlist membership indicators ────────────────────
+    val inPlaylistStatus: String
+        get() = when (languageCode) {
+            "ru" -> "В плейлисте"
+            "fr" -> "Dans la playlist"
+            "ko" -> "플레이리스트에 있음"
+            else -> "In playlist"
+        }
+
+    val notInPlaylistStatus: String
+        get() = when (languageCode) {
+            "ru" -> "Нет в плейлисте"
+            "fr" -> "Pas dans la playlist"
+            "ko" -> "없음"
+            else -> "Not in playlist"
+        }
+
+    val checkingPlaylistMembership: String
+        get() = when (languageCode) {
+            "ru" -> "Проверка…"
+            "fr" -> "Vérification…"
+            "ko" -> "확인 중…"
+            else -> "Checking…"
+        }
+
+    val alreadyInPlaylistTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Уже в плейлисте"
+            "fr" -> "Déjà dans la playlist"
+            "ko" -> "이미 추가된 곡"
+            else -> "Already in playlist"
+        }
+
+    fun alreadyInPlaylistMessage(trackTitle: String, playlistTitle: String): String = when (languageCode) {
+        "ru" -> "Трек «$trackTitle» уже есть в плейлисте «$playlistTitle». Добавить его ещё раз?"
+        "fr" -> "« $trackTitle » figure déjà dans « $playlistTitle ». L’ajouter à nouveau ?"
+        "ko" -> "\"$trackTitle\" 곡은 이미 \"$playlistTitle\"에 있습니다. 다시 추가할까요?"
+        else -> "\"$trackTitle\" is already in \"$playlistTitle\". Add it again?"
+    }
+
+    val addAnyway: String
+        get() = when (languageCode) {
+            "ru" -> "Добавить ещё раз"
+            "fr" -> "Ajouter quand même"
+            "ko" -> "그래도 추가"
+            else -> "Add anyway"
+        }
 }
 
 val EnglishStrings = SonoraStrings(

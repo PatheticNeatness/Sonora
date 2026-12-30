@@ -294,6 +294,36 @@ fun NowPlayingScreen(
         }
     }
 
+    val statusLabelAlpha = remember { Animatable(0f) }
+    var passiveTailShownKey by remember { mutableStateOf<String?>(null) }
+    val activeTransitionStatus = state.crossfade.active ||
+        (state.tailNoise.activeNow && state.tailNoise.kind != AudioTailKind.NONE)
+    val passiveTailKey = if (state.tailNoise.hasHighlight && !activeTransitionStatus && now != null) {
+        "${now.track.stableKey}:${state.tailNoise.kind.name}"
+    } else null
+
+    LaunchedEffect(activeTransitionStatus, passiveTailKey) {
+        when {
+            activeTransitionStatus -> {
+                statusLabelAlpha.animateTo(1f, animationSpec = tween(260, easing = FastOutSlowInEasing))
+            }
+            passiveTailKey != null -> {
+                if (passiveTailShownKey == passiveTailKey) {
+                    statusLabelAlpha.animateTo(0f, animationSpec = tween(350, easing = FastOutSlowInEasing))
+                } else {
+                    passiveTailShownKey = passiveTailKey
+                    statusLabelAlpha.snapTo(0f)
+                    statusLabelAlpha.animateTo(1f, animationSpec = tween(350, easing = FastOutSlowInEasing))
+                    delay(7_000L)
+                    statusLabelAlpha.animateTo(0f, animationSpec = tween(5_500, easing = FastOutSlowInEasing))
+                }
+            }
+            else -> {
+                statusLabelAlpha.animateTo(0f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+
     BackHandler(enabled = showLyrics) { showLyrics = false }
 
     // Swipe down at the top of the player to minimize it back into the mini player.
@@ -1035,6 +1065,7 @@ fun NowPlayingScreen(
                             hasNext = state.hasNext,
                             tailNoise = state.tailNoise,
                             crossfade = state.crossfade,
+                            statusLabelAlpha = { statusLabelAlpha.value },
                             useArtworkBg = useArtworkBg,
                             fgPrimary = fgPrimary,
                             fgSecondary = fgSecondary,
@@ -1268,6 +1299,7 @@ fun NowPlayingScreen(
                                     hasNext = state.hasNext,
                                     tailNoise = state.tailNoise,
                                     crossfade = state.crossfade,
+                                    statusLabelAlpha = { statusLabelAlpha.value },
                                     quality = now.quality,
                                     lyricsActive = false,
                                     compact = false,
@@ -1549,6 +1581,7 @@ private fun PlayerTransportSection(
     hasNext: Boolean,
     tailNoise: TailNoiseOverlay = TailNoiseOverlay(),
     crossfade: CrossfadeUiState = CrossfadeUiState(),
+    statusLabelAlpha: () -> Float = { 1f },
     quality: AudioQualityInfo?,
     lyricsActive: Boolean,
     compact: Boolean,
@@ -1623,7 +1656,10 @@ private fun PlayerTransportSection(
             )
             if (statusIndicator != null) {
                 Row(
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                        .graphicsLayer { alpha = statusLabelAlpha().coerceIn(0f, 1f) },
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1867,6 +1903,7 @@ private fun LyricsPanel(
     hasNext: Boolean,
     tailNoise: TailNoiseOverlay = TailNoiseOverlay(),
     crossfade: CrossfadeUiState = CrossfadeUiState(),
+    statusLabelAlpha: () -> Float = { 1f },
     useArtworkBg: Boolean,
     fgPrimary: Color,
     fgSecondary: Color,
@@ -2139,6 +2176,7 @@ private fun LyricsPanel(
             hasNext = hasNext,
             tailNoise = tailNoise,
             crossfade = crossfade,
+            statusLabelAlpha = statusLabelAlpha,
             quality = quality,
             lyricsActive = true,
             compact = true,
