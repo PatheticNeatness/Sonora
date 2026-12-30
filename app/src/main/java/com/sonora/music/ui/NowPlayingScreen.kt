@@ -22,6 +22,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -163,8 +164,11 @@ import com.sonora.music.data.MusicRepository
 import com.sonora.music.download.DownloadRepository
 import com.sonora.music.lyrics.LyricsRepository
 import com.sonora.music.lyrics.SongLyrics
+import com.sonora.music.playback.AudioTailKind
+import com.sonora.music.playback.CrossfadeUiState
 import com.sonora.music.playback.PlaybackCoordinator
 import com.sonora.music.playback.PlaybackOrigin
+import com.sonora.music.playback.TailNoiseOverlay
 import com.sonora.music.playback.detectActiveAudioOutputRoute
 import com.sonora.music.playback.formatOutputRouteCapabilities as formatPlaybackRouteCapabilities
 import kotlinx.coroutines.Job
@@ -1029,6 +1033,8 @@ fun NowPlayingScreen(
                             repeatMode = state.repeatMode,
                             hasPrevious = state.hasPrevious,
                             hasNext = state.hasNext,
+                            tailNoise = state.tailNoise,
+                            crossfade = state.crossfade,
                             useArtworkBg = useArtworkBg,
                             fgPrimary = fgPrimary,
                             fgSecondary = fgSecondary,
@@ -1260,6 +1266,8 @@ fun NowPlayingScreen(
                                     repeatMode = state.repeatMode,
                                     hasPrevious = state.hasPrevious,
                                     hasNext = state.hasNext,
+                                    tailNoise = state.tailNoise,
+                                    crossfade = state.crossfade,
                                     quality = now.quality,
                                     lyricsActive = false,
                                     compact = false,
@@ -1398,6 +1406,8 @@ private fun SeekProgressBar(
     onDragChange: (Float) -> Unit,
     onDragFinished: () -> Unit,
     useArtworkBg: Boolean,
+    tailNoise: TailNoiseOverlay = TailNoiseOverlay(),
+    crossfade: CrossfadeUiState = CrossfadeUiState(),
     modifier: Modifier = Modifier,
 ) {
     val safeDuration = durationMs.toFloat().coerceAtLeast(1f)
@@ -1440,6 +1450,12 @@ private fun SeekProgressBar(
     }
 
     val activeColor = if (useArtworkBg) Color.White else MaterialTheme.colorScheme.primary
+    val effectiveSliderActiveColor = rememberTransitionAwareActiveColor(
+        baseColor = activeColor,
+        tailNoise = tailNoise,
+        crossfade = crossfade,
+        onDarkSurface = useArtworkBg,
+    )
     val trackColor = if (useArtworkBg) {
         Color.White.copy(alpha = 0.28f)
     } else {
@@ -1447,24 +1463,42 @@ private fun SeekProgressBar(
     }
     val sliderColors = if (useArtworkBg) {
         SliderDefaults.colors(
-            thumbColor = Color.White,
-            activeTrackColor = Color.White,
+            thumbColor = effectiveSliderActiveColor,
+            activeTrackColor = effectiveSliderActiveColor,
             inactiveTrackColor = Color.White.copy(alpha = 0.28f),
         )
     } else {
-        SliderDefaults.colors()
+        SliderDefaults.colors(
+            thumbColor = effectiveSliderActiveColor,
+            activeTrackColor = effectiveSliderActiveColor,
+        )
     }
 
     if (style == PlayerProgressBarStyle.SLIDER) {
-        Slider(
-            value = if (dragging) sliderValue else (smoothFraction.floatValue * safeDuration).coerceIn(0f, safeDuration),
-            onValueChange = onDragChange,
-            onValueChangeFinished = onDragFinished,
-            valueRange = range,
-            enabled = enabled,
-            colors = sliderColors,
+        Box(
             modifier = modifier,
-        )
+            contentAlignment = Alignment.Center,
+        ) {
+            Slider(
+                value = if (dragging) sliderValue else (smoothFraction.floatValue * safeDuration).coerceIn(0f, safeDuration),
+                onValueChange = onDragChange,
+                onValueChangeFinished = onDragFinished,
+                valueRange = range,
+                enabled = enabled,
+                colors = sliderColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (tailNoise.hasHighlight || crossfade.active) {
+                ProgressEffectsOverlay(
+                    tailNoise = tailNoise,
+                    crossfade = crossfade,
+                    isPlaying = isPlaying && !isBuffering,
+                    onDarkSurface = useArtworkBg,
+                    horizontalInset = 10.dp,
+                    modifier = Modifier.fillMaxWidth().height(28.dp),
+                )
+            }
+        }
         return
     }
 
@@ -1478,6 +1512,9 @@ private fun SeekProgressBar(
             isPlaying = isPlaying && !isBuffering,
             activeColor = activeColor,
             trackColor = trackColor,
+            tailNoise = tailNoise,
+            crossfade = crossfade,
+            onDarkSurface = useArtworkBg,
             modifier = Modifier.fillMaxWidth().height(48.dp),
         )
         // Invisible slider handles seek gestures and accessibility over the decorative bar.
@@ -1510,6 +1547,8 @@ private fun PlayerTransportSection(
     repeatMode: Int,
     hasPrevious: Boolean,
     hasNext: Boolean,
+    tailNoise: TailNoiseOverlay = TailNoiseOverlay(),
+    crossfade: CrossfadeUiState = CrossfadeUiState(),
     quality: AudioQualityInfo?,
     lyricsActive: Boolean,
     compact: Boolean,
@@ -1548,14 +1587,62 @@ private fun PlayerTransportSection(
             onDragChange = onDragChange,
             onDragFinished = onDragFinished,
             useArtworkBg = useArtworkBg,
+            tailNoise = tailNoise,
+            crossfade = crossfade,
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        val strings = LocalStrings.current
+        val statusIndicator = remember(crossfade, tailNoise, strings) {
+            when {
+                crossfade.active -> progressCrossfadeAccentColor(crossfade.progress, useArtworkBg) to
+                    strings.progressCrossfading(crossfade.incomingTitle)
+                tailNoise.activeNow && tailNoise.kind == AudioTailKind.WHITE_NOISE ->
+                    progressTailAccentColor(AudioTailKind.WHITE_NOISE, useArtworkBg) to
+                        strings.progressSkippingWhiteNoise
+                tailNoise.activeNow && tailNoise.kind == AudioTailKind.SILENCE ->
+                    progressTailAccentColor(AudioTailKind.SILENCE, useArtworkBg) to
+                        strings.progressSkippingSilence
+                tailNoise.hasHighlight && tailNoise.kind == AudioTailKind.WHITE_NOISE ->
+                    progressTailAccentColor(AudioTailKind.WHITE_NOISE, useArtworkBg) to
+                        strings.progressWhiteNoiseTail
+                tailNoise.hasHighlight && tailNoise.kind == AudioTailKind.SILENCE ->
+                    progressTailAccentColor(AudioTailKind.SILENCE, useArtworkBg) to
+                        strings.progressSilenceTail
+                else -> null
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 formatDuration((if (dragging) dragValue.toLong() else positionMs).coerceAtLeast(0L)),
                 style = MaterialTheme.typography.labelMedium,
                 color = fgSecondary,
             )
+            if (statusIndicator != null) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(statusIndicator.first),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = statusIndicator.second,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusIndicator.first,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             Text(
                 formatDuration(durationMs),
                 style = MaterialTheme.typography.labelMedium,
@@ -1778,6 +1865,8 @@ private fun LyricsPanel(
     repeatMode: Int,
     hasPrevious: Boolean,
     hasNext: Boolean,
+    tailNoise: TailNoiseOverlay = TailNoiseOverlay(),
+    crossfade: CrossfadeUiState = CrossfadeUiState(),
     useArtworkBg: Boolean,
     fgPrimary: Color,
     fgSecondary: Color,
@@ -2048,6 +2137,8 @@ private fun LyricsPanel(
             repeatMode = repeatMode,
             hasPrevious = hasPrevious,
             hasNext = hasNext,
+            tailNoise = tailNoise,
+            crossfade = crossfade,
             quality = quality,
             lyricsActive = true,
             compact = true,

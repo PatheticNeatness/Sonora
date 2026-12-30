@@ -148,6 +148,7 @@ import com.sonora.music.core.ChromeBarTintMode
 import com.sonora.music.core.DEFAULT_MINI_PLAYER_BUTTONS
 import com.sonora.music.core.DynamicColorStyle
 import com.sonora.music.core.ExpressiveSeedPalette
+import com.sonora.music.core.MAX_CROSSFADE_SECONDS
 import com.sonora.music.core.MAX_MINI_PLAYER_BUTTONS
 import com.sonora.music.core.MiniPlayerButton
 import com.sonora.music.core.PlayerProgressBarStyle
@@ -941,6 +942,9 @@ fun SettingsScreen(
                                 if (settings.soundEnhancement.eqActive) {
                                     add(strings.soundPresetLabel(settings.soundEnhancement.preset))
                                 }
+                                if (settings.crossfadeSeconds > 0) {
+                                    add(strings.crossfadeSummaryShort(settings.crossfadeSeconds))
+                                }
                             }.joinToString(" · ")
                             SettingsCategoryCard(
                                 icon = Icons.Rounded.GraphicEq,
@@ -1293,6 +1297,92 @@ fun SettingsScreen(
                                     settings = settings.soundEnhancement,
                                     onChange = prefs::setSound,
                                 )
+                            }
+                        }
+                        item { SettingsSectionLabel(strings.playbackTransitionsSectionTitle) }
+                        item {
+                            SettingsGroupCard {
+                                SettingsSwitchRow(
+                                    title = strings.skipTrailingNoiseTitle,
+                                    subtitle = strings.skipTrailingNoiseSubtitle,
+                                    checked = settings.skipTrailingSilenceAndNoise,
+                                    onCheckedChange = { prefs.setSkipTrailingSilenceAndNoise(it) },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SyncAlt,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = strings.crossfadeTitle,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Surface(
+                                            color = if (settings.crossfadeSeconds > 0) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                            },
+                                            shape = CircleShape,
+                                        ) {
+                                            Text(
+                                                text = strings.crossfadeDurationLabel(settings.crossfadeSeconds),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (settings.crossfadeSeconds > 0) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = strings.crossfadeSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Slider(
+                                        value = settings.crossfadeSeconds.toFloat(),
+                                        onValueChange = { prefs.setCrossfadeSeconds(it.roundToInt()) },
+                                        valueRange = 0f..MAX_CROSSFADE_SECONDS.toFloat(),
+                                        steps = MAX_CROSSFADE_SECONDS - 1,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = strings.crossfadeDurationLabel(0),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = strings.crossfadeDurationLabel(MAX_CROSSFADE_SECONDS),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

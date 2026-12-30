@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 internal class EnhancementAudioSink(
     sink: AudioSink,
     private val processor: SoundEnhancementProcessor,
+    private val tailAnalyzer: AudioTailAnalyzer? = null,
     private val onFormatConfigured: (AudioProcessor.AudioFormat?) -> Unit = {},
     private val onSupportChanged: (Boolean) -> Unit,
 ) : ForwardingAudioSink(sink) {
@@ -29,12 +30,19 @@ internal class EnhancementAudioSink(
         if (supported) {
             processor.configure(pcm)
             processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+            tailAnalyzer?.configure(pcm)
+        } else {
+            tailAnalyzer?.reset()
         }
         onSupportChanged(supported)
     }
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         if (!supported) return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        // Analyze each dry PCM buffer exactly once before downstream partial-write retries.
+        if (pending == null) {
+            tailAnalyzer?.analyze(buffer.duplicate())
+        }
         // The downstream sink can consume any prefix and request the same buffer
         // again. Keep its identity even if the user switches modes between writes.
         val output = pending ?: if (processor.bypassIfDisabled()) {
@@ -53,6 +61,7 @@ internal class EnhancementAudioSink(
     override fun flush() {
         pending = null
         if (supported) processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        tailAnalyzer?.reset()
         super.flush()
     }
 
@@ -60,6 +69,7 @@ internal class EnhancementAudioSink(
         pending = null
         supported = false
         processor.reset()
+        tailAnalyzer?.reset()
         onSupportChanged(false)
         super.reset()
     }

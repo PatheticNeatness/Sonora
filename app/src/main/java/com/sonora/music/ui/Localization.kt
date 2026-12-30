@@ -3298,6 +3298,109 @@ class SonoraStrings(
             "ko" -> "빠른 접근"
             else -> "Quick access"
         }
+
+    // ── Playback transitions: silence/white-noise skip & crossfade ─
+    val playbackTransitionsSectionTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Переходы и тишина"
+            "fr" -> "Transitions et silence"
+            "ko" -> "트랙 전환 및 무음"
+            else -> "Transitions & silence"
+        }
+
+    val skipTrailingNoiseTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Обрезать тишину и белый шум в конце"
+            "fr" -> "Couper le silence et le bruit blanc final"
+            "ko" -> "곡 끝 무음 및 화이트 노이즈 건너뛰기"
+            else -> "Skip trailing silence & white noise"
+        }
+
+    val skipTrailingNoiseSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Переходить к следующему треку, если в концовке остаётся только тишина или ровный белый шум"
+            "fr" -> "Passe automatiquement au titre suivant lorsqu’il ne reste que du silence ou du bruit blanc à la fin"
+            "ko" -> "곡 끝에 무음이나 일정한 화이트 노이즈만 남으면 자동으로 다음 곡으로 넘어갑니다"
+            else -> "Transition to the next song when only silence or steady white noise remains at the end"
+        }
+
+    val crossfadeTitle: String
+        get() = when (languageCode) {
+            "ru" -> "Плавный переход (Crossfade)"
+            "fr" -> "Fondu enchaîné (Crossfade)"
+            "ko" -> "크로스페이드"
+            else -> "Crossfade"
+        }
+
+    val crossfadeSubtitle: String
+        get() = when (languageCode) {
+            "ru" -> "Плавно смешивать конец одного трека с началом следующего"
+            "fr" -> "Enchaîne en douceur la fin d’un titre avec le début du suivant"
+            "ko" -> "한 곡의 끝과 다음 곡의 시작을 부드럽게 겹쳐서 전환합니다"
+            else -> "Smoothly blend the end of one song into the start of the next"
+        }
+
+    fun crossfadeDurationLabel(seconds: Int): String = if (seconds <= 0) {
+        when (languageCode) {
+            "ru" -> "Выкл."
+            "fr" -> "Désactivé"
+            "ko" -> "끄기"
+            else -> "Off"
+        }
+    } else {
+        when (languageCode) {
+            "ru" -> "$seconds с"
+            "fr" -> "$seconds s"
+            "ko" -> "${seconds}초"
+            else -> "$seconds s"
+        }
+    }
+
+    fun crossfadeSummaryShort(seconds: Int): String = when (languageCode) {
+        "ru" -> "Кроссфейд ${seconds}с"
+        "fr" -> "Fondu ${seconds}s"
+        "ko" -> "크로스페이드 ${seconds}초"
+        else -> "Crossfade ${seconds}s"
+    }
+
+    val progressWhiteNoiseTail: String
+        get() = when (languageCode) {
+            "ru" -> "Белый шум в конце"
+            "fr" -> "Bruit blanc final"
+            "ko" -> "화이트 노이즈 구간"
+            else -> "White noise tail"
+        }
+
+    val progressSilenceTail: String
+        get() = when (languageCode) {
+            "ru" -> "Тишина в конце"
+            "fr" -> "Silence final"
+            "ko" -> "무음 구간"
+            else -> "Silence tail"
+        }
+
+    val progressSkippingWhiteNoise: String
+        get() = when (languageCode) {
+            "ru" -> "Пропуск белого шума…"
+            "fr" -> "Passage du bruit blanc…"
+            "ko" -> "화이트 노이즈 건너뛰는 중…"
+            else -> "Skipping white noise…"
+        }
+
+    val progressSkippingSilence: String
+        get() = when (languageCode) {
+            "ru" -> "Пропуск тишины…"
+            "fr" -> "Passage du silence…"
+            "ko" -> "무음 건너뛰는 중…"
+            else -> "Skipping silence…"
+        }
+
+    fun progressCrossfading(nextTitle: String): String = when (languageCode) {
+        "ru" -> if (nextTitle.isNotBlank()) "Переход → $nextTitle" else "Плавный переход…"
+        "fr" -> if (nextTitle.isNotBlank()) "Fondu → $nextTitle" else "Fondu enchaîné…"
+        "ko" -> if (nextTitle.isNotBlank()) "전환 → $nextTitle" else "크로스페이드 중…"
+        else -> if (nextTitle.isNotBlank()) "Crossfading → $nextTitle" else "Crossfading…"
+    }
 }
 
 val EnglishStrings = SonoraStrings(

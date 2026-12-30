@@ -54,6 +54,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 
 sealed interface PlaybackOrigin {
@@ -91,6 +93,8 @@ data class PlaybackUiState(
     val error: String? = null,
     val licenseConnectionError: Boolean = false,
     val notice: String? = null,
+    val tailNoise: TailNoiseOverlay = TailNoiseOverlay(),
+    val crossfade: CrossfadeUiState = CrossfadeUiState(),
 ) {
     private val cursor: Int get() = if (shuffle) shuffleOrder.indexOf(index) else index
 
@@ -180,10 +184,32 @@ class PlaybackCoordinator(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlaybackUiState())
     internal data class AudioOutput(val encoding: Int, val rate: Int, val channels: Int, val offload: Boolean)
+    internal interface CrossfadeHost {
+        fun prepareStandby(trackKey: String, item: MediaItem, onReady: () -> Unit, onError: (String) -> Unit)
+        fun startCrossfade(
+            trackKey: String,
+            durationMs: Long,
+            onProgress: (Float) -> Unit,
+            onBeforeSessionSwap: () -> Unit,
+            onCompleted: () -> Unit,
+            onFallback: () -> Unit,
+        ): Boolean
+        fun fadeOutActive(durationMs: Long, onCompleted: () -> Unit)
+        fun completeCrossfadeNow(): Boolean
+        fun cancelCrossfade()
+        fun resetActiveVolume()
+    }
     internal val supportsEffects = MutableStateFlow(false)
     internal val audioOutput = MutableStateFlow<AudioOutput?>(null)
     internal val audioSettings get() = prefs.settings
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+    @Volatile
+    private var crossfadeHost: CrossfadeHost? = null
+
+    internal fun attachCrossfadeHost(host: CrossfadeHost?) {
+        crossfadeHost = host
+    }
 
     // List rows only need track and play/pause changes, not position updates.
     val activeTrack = state.map { it.nowPlaying?.track?.stableKey to it.isPlaying }
@@ -209,6 +235,34 @@ class PlaybackCoordinator(
         listeningHistory?.recordListen(track, playedAt)
     }
 
+    private data class PreparedNext(
+        val queueIndex: Int,
+        val track: Track,
+        val resolved: Resolved,
+        var standbyReady: Boolean = false,
+    )
+
+    private var tailScanJob: Job? = null
+    private var scannedTail: ScannedAudioTail? = null
+    private var scannedTailTrackKey: String? = null
+    private var currentLocalFile: File? = null
+    private var liveTail: LiveTailSnapshot = LiveTailSnapshot()
+    private var lastManualSeekAtElapsed: Long = 0L
+    private var standbyResolveJob: Job? = null
+    private var preparedNext: PreparedNext? = null
+    private var standbyFailedKey: String? = null
+    private var transitionInProgress: Boolean = false
+
+    internal fun onLiveTailSnapshot(snapshot: LiveTailSnapshot) {
+        scope.launch {
+            liveTail = snapshot
+            val current = _state.value
+            if (transitionInProgress || current.isLoading || current.nowPlaying == null) return@launch
+            refreshTailOverlay(current.positionMs, current.durationMs)
+            evaluateTransitions(current.positionMs, current.durationMs, SystemClock.elapsedRealtime())
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             listenTracker.onPlayingChanged(isPlaying, SystemClock.elapsedRealtime(), System.currentTimeMillis())
@@ -226,6 +280,7 @@ class PlaybackCoordinator(
                     _state.update { it.copy(isBuffering = false, durationMs = duration ?: it.durationMs) }
                 }
                 Player.STATE_ENDED -> {
+                    if (transitionInProgress) return
                     listenTracker.onTrackEnded(SystemClock.elapsedRealtime(), System.currentTimeMillis())
                     _state.update { it.copy(isBuffering = false, isPlaying = false) }
                     scope.launch { handleEnded() }
@@ -335,7 +390,11 @@ class PlaybackCoordinator(
                 .collectLatest { shouldPoll ->
                     if (!shouldPoll) return@collectLatest
                     while (isActive) {
-                        delay(500)
+                        val s = prefs.settings.value
+                        val fastPoll = transitionInProgress ||
+                            s.crossfadeSeconds > 0 ||
+                            s.skipTrailingSilenceAndNoise
+                        delay(if (fastPoll) 200L else 500L)
                         val c = controller ?: continue
                         val nowElapsed = SystemClock.elapsedRealtime()
                         val rawPosition = c.currentPosition.coerceAtLeast(0L)
@@ -362,12 +421,33 @@ class PlaybackCoordinator(
                         }
                         val duration = c.duration.takeIf { it > 0L }
                         listenTracker.onTick(c.isPlaying, duration ?: 0L, nowElapsed, System.currentTimeMillis())
+                        val resolvedDuration = duration ?: _state.value.durationMs
                         _state.update { current ->
                             if (!c.isPlaying && !current.isBuffering && pendingSeekMs == null) {
                                 current
                             } else {
-                                current.copy(positionMs = reportedPosition, durationMs = duration ?: current.durationMs)
+                                current.copy(positionMs = reportedPosition, durationMs = resolvedDuration)
                             }
+                        }
+                        if (c.isPlaying && pendingSeekMs == null && !transitionInProgress) {
+                            refreshTailOverlay(reportedPosition, resolvedDuration)
+                            evaluateTransitions(reportedPosition, resolvedDuration, nowElapsed)
+                        }
+                    }
+                }
+        }
+        scope.launch {
+            prefs.settings
+                .map { it.skipTrailingSilenceAndNoise }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    if (!enabled) {
+                        clearTailAnalysisState()
+                    } else {
+                        val now = _state.value.nowPlaying?.track
+                        val localFile = currentLocalFile
+                        if (now != null && localFile != null) {
+                            startLocalTailScan(now, localFile, _state.value.durationMs)
                         }
                     }
                 }
@@ -432,6 +512,7 @@ class PlaybackCoordinator(
             return
         }
         if (c.isPlaying) {
+            if (transitionInProgress) cancelTransitions()
             c.pause()
         } else {
             if (c.playbackState == Player.STATE_IDLE) c.prepare()
@@ -441,17 +522,23 @@ class PlaybackCoordinator(
                 listenTracker.startSession(track, dur, SystemClock.elapsedRealtime())
                 c.seekTo(0L)
             }
+            crossfadeHost?.resetActiveVolume()
             c.play()
         }
     }
 
     fun next() {
+        if (transitionInProgress && crossfadeHost?.completeCrossfadeNow() == true) {
+            return
+        }
+        cancelTransitions()
         _state.value.adjacentPlayable(1, ::isPlayableTrack)?.let(::loadIndex)
     }
 
     fun previous() {
         val current = _state.value
         val c = controller
+        if (transitionInProgress) cancelTransitions()
         if (c != null && c.currentPosition > 3_000L && current.nowPlaying != null) {
             seekTo(0L)
             return
@@ -463,12 +550,17 @@ class PlaybackCoordinator(
         val c = controller ?: return
         val duration = _state.value.durationMs.takeIf { it > 0L } ?: c.duration.coerceAtLeast(0L)
         val target = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
+        val nowElapsed = SystemClock.elapsedRealtime()
+        lastManualSeekAtElapsed = nowElapsed
+        if (transitionInProgress) cancelTransitions()
+        liveTail = LiveTailSnapshot()
         pendingSeekMs = target
-        pendingSeekAtElapsed = SystemClock.elapsedRealtime()
+        pendingSeekAtElapsed = nowElapsed
         pendingSeekRetryUsed = false
         pendingSeekActive.value = true
         c.seekTo(target)
         _state.update { it.copy(positionMs = target) }
+        refreshTailOverlay(target, duration)
     }
 
     /** Updates the artwork shown for a track after the offline cover was changed. */
@@ -507,11 +599,13 @@ class PlaybackCoordinator(
     fun setShuffleEnabled(enabled: Boolean) {
         if (_state.value.shuffle != enabled) {
             _state.update { it.withShuffle(enabled) }
+            invalidateStandbyIfNextChanged()
         }
     }
 
     fun toggleShuffle() {
         _state.update { it.withShuffle(!it.shuffle) }
+        invalidateStandbyIfNextChanged()
     }
 
     fun setRepeatMode(mode: Int) {
@@ -523,6 +617,7 @@ class PlaybackCoordinator(
         // is driven in handleEnded()/nextIndex so queue advancement always works.
         if (_state.value.repeatMode != normalized) {
             _state.update { it.copy(repeatMode = normalized) }
+            invalidateStandbyIfNextChanged()
         }
     }
 
@@ -549,6 +644,9 @@ class PlaybackCoordinator(
         activeLoadJob?.cancel()
         activeLoadJob = null
         stopProgressiveJob()
+        cancelTransitions()
+        clearTailAnalysisState()
+        currentLocalFile = null
         val c = controller
         if (c != null) {
             try {
@@ -596,6 +694,10 @@ class PlaybackCoordinator(
         activeLoadJob?.cancel()
         activeLoadJob = null
         stopProgressiveJob()
+        cancelTransitions()
+        clearTailAnalysisState()
+        currentLocalFile = null
+        crossfadeHost?.resetActiveVolume()
         val c = controller
         if (c != null) {
             runCatching { c.stop() }
@@ -621,6 +723,8 @@ class PlaybackCoordinator(
                 positionMs = 0L,
                 durationMs = track.durationMs,
                 nowPlaying = NowPlaying(offlineAwareTrack(track), "Preparing…"),
+                tailNoise = TailNoiseOverlay(),
+                crossfade = CrossfadeUiState(),
             )
         }
         activeLoadJob = scope.launch { playIndex(index, token) }
@@ -685,7 +789,9 @@ class PlaybackCoordinator(
         }
         if (myGeneration != generation) return
         val displayTrack = offlineAwareTrack(track)
+        currentLocalFile = resolved.localFile
         listenTracker.startSession(displayTrack, track.durationMs, SystemClock.elapsedRealtime())
+        crossfadeHost?.resetActiveVolume()
         c.setMediaItem(resolved.item)
         c.prepare()
         c.play()
@@ -705,6 +811,301 @@ class PlaybackCoordinator(
                 ),
                 notice = resolved.notice,
             )
+        }
+        if (prefs.settings.value.skipTrailingSilenceAndNoise && resolved.localFile != null) {
+            startLocalTailScan(displayTrack, resolved.localFile, track.durationMs)
+        }
+    }
+
+    private fun clearTailAnalysisState() {
+        tailScanJob?.cancel()
+        tailScanJob = null
+        scannedTail = null
+        scannedTailTrackKey = null
+        liveTail = LiveTailSnapshot()
+        if (_state.value.tailNoise != TailNoiseOverlay()) {
+            _state.update { it.copy(tailNoise = TailNoiseOverlay()) }
+        }
+    }
+
+    private fun startLocalTailScan(track: Track, file: File, knownDurationMs: Long) {
+        tailScanJob?.cancel()
+        scannedTail = null
+        scannedTailTrackKey = null
+        val trackKey = track.stableKey
+        val scanGen = generation
+        tailScanJob = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                scanLocalAudioTail(file, knownDurationMs)
+            }
+            if (scanGen != generation) return@launch
+            if (_state.value.nowPlaying?.track?.stableKey != trackKey) return@launch
+            scannedTail = result
+            scannedTailTrackKey = trackKey
+            val current = _state.value
+            refreshTailOverlay(current.positionMs, result?.durationMs?.takeIf { it > 0L } ?: current.durationMs)
+        }
+    }
+
+    private fun refreshTailOverlay(positionMs: Long, durationMs: Long) {
+        val current = _state.value
+        val activeKey = current.nowPlaying?.track?.stableKey
+        val activeScan = if (activeKey != null && activeKey == scannedTailTrackKey) scannedTail else null
+        val overlay = computeTailNoiseOverlay(
+            skipEnabled = prefs.settings.value.skipTrailingSilenceAndNoise,
+            durationMs = durationMs,
+            positionMs = positionMs,
+            scannedTail = activeScan,
+            liveTail = liveTail,
+        )
+        if (current.tailNoise != overlay) {
+            _state.update { it.copy(tailNoise = overlay) }
+        }
+    }
+
+    private fun cancelTransitions() {
+        transitionInProgress = false
+        standbyResolveJob?.cancel()
+        standbyResolveJob = null
+        preparedNext = null
+        standbyFailedKey = null
+        crossfadeHost?.cancelCrossfade()
+        if (_state.value.crossfade.active) {
+            _state.update { it.copy(crossfade = CrossfadeUiState()) }
+        }
+    }
+
+    private fun invalidateStandbyIfNextChanged() {
+        if (transitionInProgress) return
+        val nextIdx = _state.value.adjacentPlayable(1, ::isPlayableTrack)
+        val nextTrack = nextIdx?.let { _state.value.queue.getOrNull(it) }
+        if (preparedNext != null && preparedNext?.track?.stableKey != nextTrack?.stableKey) {
+            standbyResolveJob?.cancel()
+            standbyResolveJob = null
+            preparedNext = null
+            standbyFailedKey = null
+            crossfadeHost?.cancelCrossfade()
+        }
+    }
+
+    private fun ensureStandbyPrepared(nextIndex: Int) {
+        val host = crossfadeHost ?: return
+        val nextTrack = _state.value.queue.getOrNull(nextIndex) ?: return
+        val nextKey = nextTrack.stableKey
+        if (preparedNext?.track?.stableKey == nextKey && preparedNext?.queueIndex == nextIndex) return
+        if (standbyFailedKey == nextKey) return
+        if (standbyResolveJob?.isActive == true) return
+        if (downloads.readyFor(nextTrack)?.requiresOnlineLicense == true && !isNetworkAvailable()) return
+
+        val genAtStart = generation
+        standbyResolveJob = scope.launch {
+            val resolved = try {
+                resolve(nextTrack, forStandby = true)
+            } catch (_: Throwable) {
+                null
+            }
+            if (genAtStart != generation || transitionInProgress) return@launch
+            if (resolved == null) {
+                standbyFailedKey = nextKey
+                return@launch
+            }
+            val prep = PreparedNext(queueIndex = nextIndex, track = nextTrack, resolved = resolved)
+            preparedNext = prep
+            host.prepareStandby(
+                trackKey = nextKey,
+                item = resolved.item,
+                onReady = {
+                    if (preparedNext === prep) prep.standbyReady = true
+                },
+                onError = {
+                    if (preparedNext === prep) {
+                        preparedNext = null
+                        standbyFailedKey = nextKey
+                    }
+                },
+            )
+        }
+    }
+
+    private fun evaluateTransitions(positionMs: Long, durationMs: Long, nowElapsed: Long) {
+        if (transitionInProgress) return
+        val current = _state.value
+        val currentTrack = current.nowPlaying?.track ?: return
+        if (!current.isPlaying || current.isLoading || current.isBuffering || durationMs <= 0L) return
+        if (current.repeatMode == Player.REPEAT_MODE_ONE) return
+        val nextIndex = current.adjacentPlayable(1, ::isPlayableTrack) ?: return
+        val nextTrack = current.queue.getOrNull(nextIndex) ?: return
+
+        val settings = prefs.settings.value
+        val crossfadeMs = effectiveCrossfadeDurationMs(settings.crossfadeSeconds, durationMs)
+        val skipNoise = settings.skipTrailingSilenceAndNoise
+        if (crossfadeMs <= 0L && !skipNoise) return
+
+        val activeScan = if (skipNoise && scannedTailTrackKey == currentTrack.stableKey) scannedTail else null
+        val effectiveEndMs = activeScan?.tailStartMs?.coerceIn(10_000L, durationMs) ?: durationMs
+
+        val shouldPrepare = positionMs >= (effectiveEndMs - crossfadeMs - STANDBY_PREPARE_LEAD_MS) ||
+            (skipNoise && activeScan == null && positionMs >= maxOf(durationMs - 30_000L, (durationMs * 0.65).toLong()))
+        if (shouldPrepare) {
+            ensureStandbyPrepared(nextIndex)
+        }
+
+        val elapsedSinceSeek = nowElapsed - lastManualSeekAtElapsed
+        val readyPrep = preparedNext?.takeIf {
+            it.standbyReady && it.queueIndex == nextIndex && it.track.stableKey == nextTrack.stableKey
+        }
+
+        // 1) Scheduled crossfade window (ending at true musical end if tail pre-scan found noise/silence).
+        if (crossfadeMs > 0L && elapsedSinceSeek >= MANUAL_SEEK_GRACE_MS) {
+            val triggerAt = (effectiveEndMs - crossfadeMs).coerceAtLeast(3_000L)
+            if (positionMs >= triggerAt) {
+                val fadeMs = if (activeScan != null) {
+                    crossfadeMs
+                } else {
+                    minOf(crossfadeMs, (durationMs - positionMs).coerceAtLeast(800L))
+                }
+                if (readyPrep != null) {
+                    beginCrossfadeTo(readyPrep, fadeMs)
+                    return
+                }
+                if (activeScan != null && positionMs >= activeScan.tailStartMs) {
+                    beginMicroFadeAdvance(nextIndex)
+                    return
+                }
+            }
+        }
+
+        // 2) Pre-scanned silence/white-noise tail cutoff when crossfade is off.
+        if (crossfadeMs == 0L && skipNoise && activeScan != null &&
+            elapsedSinceSeek >= MANUAL_SEEK_GRACE_MS && positionMs >= activeScan.tailStartMs
+        ) {
+            if (readyPrep != null) {
+                beginCrossfadeTo(readyPrep, MICRO_FADEOUT_MS)
+            } else {
+                beginMicroFadeAdvance(nextIndex)
+            }
+            return
+        }
+
+        // 3) Live real-time PCM silence/white-noise cutoff (covers online & DRM streams too).
+        if (shouldTriggerLiveTailCutoff(
+                skipEnabled = skipNoise,
+                hasNext = true,
+                isPlaying = current.isPlaying,
+                durationMs = durationMs,
+                positionMs = positionMs,
+                elapsedSinceManualSeekMs = elapsedSinceSeek,
+                liveTail = liveTail,
+            )
+        ) {
+            val fadeMs = if (crossfadeMs > 0L) {
+                minOf(crossfadeMs, (durationMs - positionMs).coerceAtLeast(1_500L), 4_000L)
+            } else {
+                MICRO_FADEOUT_MS
+            }
+            if (readyPrep != null) {
+                beginCrossfadeTo(readyPrep, fadeMs)
+            } else {
+                beginMicroFadeAdvance(nextIndex)
+            }
+        }
+    }
+
+    private fun beginCrossfadeTo(prep: PreparedNext, durationMs: Long) {
+        val host = crossfadeHost ?: return
+        if (transitionInProgress) return
+        transitionInProgress = true
+        val incomingTrack = offlineAwareTrack(prep.track)
+        val genAtStart = generation
+        val started = host.startCrossfade(
+            trackKey = prep.track.stableKey,
+            durationMs = durationMs,
+            onProgress = { progress ->
+                if (genAtStart != generation || !transitionInProgress) return@startCrossfade
+                _state.update {
+                    it.copy(
+                        crossfade = CrossfadeUiState(
+                            active = true,
+                            progress = progress,
+                            incomingTitle = incomingTrack.title,
+                            incomingArtist = incomingTrack.artist,
+                            durationMs = durationMs,
+                        ),
+                    )
+                }
+            },
+            onBeforeSessionSwap = {
+                if (genAtStart != generation) return@startCrossfade
+                listenTracker.onTrackEnded(SystemClock.elapsedRealtime(), System.currentTimeMillis())
+                listenTracker.startSession(incomingTrack, incomingTrack.durationMs, SystemClock.elapsedRealtime())
+                preparedNext = null
+                standbyFailedKey = null
+                standbyResolveJob?.cancel()
+                standbyResolveJob = null
+                clearTailAnalysisState()
+                currentLocalFile = prep.resolved.localFile
+                loadedFullOnlineKey = if (prep.resolved.usedFullOnline) prep.track.stableKey else null
+                loadedFullOnlineLossless = prep.resolved.usedFullOnline && prep.resolved.quality?.isLossless == true
+                loadedOfflineKey = if (prep.resolved.isOffline && !prep.resolved.isPreview) prep.track.stableKey else null
+                _state.update {
+                    it.copy(
+                        index = prep.queueIndex,
+                        isLoading = false,
+                        isBuffering = false,
+                        isPlaying = true,
+                        loadingProgress = null,
+                        error = null,
+                        licenseConnectionError = false,
+                        notice = prep.resolved.notice,
+                        positionMs = 0L,
+                        durationMs = incomingTrack.durationMs,
+                        nowPlaying = NowPlaying(
+                            track = incomingTrack,
+                            sourceLabel = prep.resolved.sourceLabel,
+                            isPreview = prep.resolved.isPreview,
+                            isOffline = prep.resolved.isOffline,
+                            quality = prep.resolved.quality,
+                        ),
+                        tailNoise = TailNoiseOverlay(),
+                        crossfade = CrossfadeUiState(),
+                    )
+                }
+            },
+            onCompleted = {
+                transitionInProgress = false
+                if (genAtStart == generation &&
+                    prefs.settings.value.skipTrailingSilenceAndNoise &&
+                    prep.resolved.localFile != null
+                ) {
+                    startLocalTailScan(incomingTrack, prep.resolved.localFile, incomingTrack.durationMs)
+                }
+            },
+            onFallback = {
+                transitionInProgress = false
+                preparedNext = null
+                standbyFailedKey = prep.track.stableKey
+                _state.update { it.copy(crossfade = CrossfadeUiState()) }
+            },
+        )
+        if (!started) {
+            transitionInProgress = false
+        }
+    }
+
+    private fun beginMicroFadeAdvance(nextIndex: Int) {
+        if (transitionInProgress) return
+        val host = crossfadeHost
+        if (host == null) {
+            loadIndex(nextIndex)
+            return
+        }
+        transitionInProgress = true
+        val genAtStart = generation
+        host.fadeOutActive(MICRO_FADEOUT_MS) {
+            transitionInProgress = false
+            if (genAtStart == generation) {
+                loadIndex(nextIndex)
+            }
         }
     }
 
@@ -916,12 +1317,14 @@ class PlaybackCoordinator(
         val usedFullOnline: Boolean = false,
         val quality: AudioQualityInfo? = null,
         val notice: String? = null,
+        val localFile: File? = null,
     )
 
     private suspend fun resolve(
         track: Track,
         ignoreOffline: Boolean = false,
         qualityOverride: AudioQuality? = null,
+        forStandby: Boolean = false,
     ): Resolved {
         if (track.regionUnavailable && downloads.readyFor(track) == null) {
             throw IOException(stringsFor(prefs.settings.value.language).notAvailableInRegion)
@@ -957,6 +1360,7 @@ class PlaybackCoordinator(
                         sourceLabel = "Offline",
                         isOffline = true,
                         quality = offline.quality,
+                        localFile = file,
                     )
                 }
                 val mainKeySet = offline.mainKeySetId?.takeIf { it.isNotBlank() }?.let { decodeBase64(it) }
@@ -1024,7 +1428,11 @@ class PlaybackCoordinator(
                             usedFullOnline = true,
                             quality = cached.quality,
                             notice = cached.fallbackNote,
+                            localFile = cached.file,
                         )
+                    }
+                    if (forStandby) {
+                        throw kotlinx.coroutines.CancellationException("Standby skips uncached progressive transcode")
                     }
                     val genAtStart = generation
                     val updateProgress: (Float, String) -> Unit = { fraction, stage ->
@@ -1150,6 +1558,7 @@ class PlaybackCoordinator(
                     .getOrDefault(false)
             }
             if (preparedError is FairPlayOnlyHlsAsset &&
+                !forStandby &&
                 !nativeAttempted &&
                 fallbackNativeSignedIn &&
                 caps.preferredOutput != null

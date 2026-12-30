@@ -1474,10 +1474,16 @@ fun MiniPlayerBar(
                         )
                     }
                 } else if (duration > 0) {
+                    val effectiveMiniProgressColor = rememberTransitionAwareActiveColor(
+                        baseColor = progressColor,
+                        tailNoise = state.tailNoise,
+                        crossfade = state.crossfade,
+                        onDarkSurface = useArtworkTint,
+                    )
                     LinearProgressIndicator(
                         progress = { (state.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth().height(2.dp),
-                        color = progressColor,
+                        color = effectiveMiniProgressColor,
                         trackColor = Color.Transparent,
                     )
                 }

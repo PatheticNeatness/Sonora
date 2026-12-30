@@ -41,6 +41,7 @@ val DEFAULT_MINI_PLAYER_BUTTONS: List<MiniPlayerButton> = listOf(
 )
 
 const val MAX_MINI_PLAYER_BUTTONS: Int = 4
+const val MAX_CROSSFADE_SECONDS: Int = 12
 
 internal fun normalizeMiniPlayerButtons(buttons: List<MiniPlayerButton>): List<MiniPlayerButton> =
     buttons.distinct().take(MAX_MINI_PLAYER_BUTTONS).ifEmpty { DEFAULT_MINI_PLAYER_BUTTONS }
@@ -110,6 +111,8 @@ data class AppSettings(
     val playlistTrackSort: SongSortOption = SongSortOption.DEFAULT,
     val playlistStart: PlaylistStart = PlaylistStart.PLAYING,
     val showPlaylistNumbers: Boolean = false,
+    val skipTrailingSilenceAndNoise: Boolean = false,
+    val crossfadeSeconds: Int = 0,
     val soundEnhancement: SoundEnhancementSettings = SoundEnhancementSettings(adaptive = DEFAULT_ADAPTIVE_SOUND),
     val libraryPlaylistSort: PlaylistSortOption = PlaylistSortOption.RECENTLY_ADDED,
     val libraryAlbumSort: AlbumSortOption = AlbumSortOption.RECENTLY_ADDED,
@@ -152,6 +155,8 @@ data class AppPrefsBackup(
     val playlistTrackSort: String = SongSortOption.DEFAULT.name,
     val playlistStart: String = PlaylistStart.PLAYING.name,
     val showPlaylistNumbers: Boolean = false,
+    val skipTrailingSilenceAndNoise: Boolean = false,
+    val crossfadeSeconds: Int = 0,
     val soundEnabled: Boolean = false,
     val soundDetailRestoration: Boolean = false,
     val soundAdaptive: AdaptiveSound? = null,
@@ -253,6 +258,8 @@ class AppPrefs(context: Context) {
             playlistTrackSort = readEnum(KEY_PLAYLIST_TRACK_SORT, SongSortOption.DEFAULT),
             playlistStart = readEnum(KEY_PLAYLIST_START, PlaylistStart.PLAYING),
             showPlaylistNumbers = prefs.getBoolean(KEY_PLAYLIST_NUMBERS, false),
+            skipTrailingSilenceAndNoise = prefs.getBoolean(KEY_SKIP_TRAILING_NOISE, false),
+            crossfadeSeconds = prefs.getInt(KEY_CROSSFADE_SECONDS, 0).coerceIn(0, MAX_CROSSFADE_SECONDS),
             soundEnhancement = SoundEnhancementSettings(
                 enabled = prefs.getBoolean(KEY_SOUND_ENHANCED, false),
                 adaptive = readAdaptiveSound(),
@@ -461,6 +468,17 @@ class AppPrefs(context: Context) {
         _settings.value = _settings.value.copy(showPlaylistNumbers = show)
     }
 
+    fun setSkipTrailingSilenceAndNoise(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SKIP_TRAILING_NOISE, enabled).apply()
+        _settings.value = _settings.value.copy(skipTrailingSilenceAndNoise = enabled)
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, MAX_CROSSFADE_SECONDS)
+        prefs.edit().putInt(KEY_CROSSFADE_SECONDS, clamped).apply()
+        _settings.value = _settings.value.copy(crossfadeSeconds = clamped)
+    }
+
     private fun readAdaptiveSound(defaults: AdaptiveSound = AdaptiveSound()): AdaptiveSound {
         val legacyFallback = if (prefs.contains(KEY_SOUND_DETAIL_RESTORATION)) {
             EnhancementMode.fromLegacy(prefs.getBoolean(KEY_SOUND_DETAIL_RESTORATION, false))
@@ -649,6 +667,8 @@ class AppPrefs(context: Context) {
             playlistTrackSort = current.playlistTrackSort.name,
             playlistStart = current.playlistStart.name,
             showPlaylistNumbers = current.showPlaylistNumbers,
+            skipTrailingSilenceAndNoise = current.skipTrailingSilenceAndNoise,
+            crossfadeSeconds = current.crossfadeSeconds,
             soundEnabled = sound.enabled,
             soundDetailRestoration = sound.adaptive.active,
             soundAdaptive = sound.adaptive,
@@ -729,6 +749,8 @@ class AppPrefs(context: Context) {
             .putString(KEY_PLAYLIST_TRACK_SORT, backup.playlistTrackSort)
             .putString(KEY_PLAYLIST_START, backup.playlistStart)
             .putBoolean(KEY_PLAYLIST_NUMBERS, backup.showPlaylistNumbers)
+            .putBoolean(KEY_SKIP_TRAILING_NOISE, backup.skipTrailingSilenceAndNoise)
+            .putInt(KEY_CROSSFADE_SECONDS, backup.crossfadeSeconds.coerceIn(0, MAX_CROSSFADE_SECONDS))
             .putBoolean(KEY_SOUND_ENHANCED, backup.soundEnabled)
             .putAdaptiveSound(backup.restoredAdaptiveSound())
             .putString(KEY_SOUND_PRESET, backup.soundPreset)
@@ -821,6 +843,8 @@ class AppPrefs(context: Context) {
         const val KEY_PLAYLIST_TRACK_SORT = "playlist_track_sort"
         const val KEY_PLAYLIST_START = "playlist_start"
         const val KEY_PLAYLIST_NUMBERS = "show_playlist_numbers"
+        const val KEY_SKIP_TRAILING_NOISE = "skip_trailing_silence_and_noise"
+        const val KEY_CROSSFADE_SECONDS = "crossfade_seconds"
         const val KEY_STRENGTH = "sound_strength"
         const val KEY_RUMBLE = "sound_rumble_cut"
         const val KEY_AIR = "sound_air_lift"
