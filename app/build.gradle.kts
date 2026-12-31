@@ -7,11 +7,9 @@ plugins {
 fun signingValue(property: String, variable: String): String? =
     (findProperty("takt.$property") as String?)?.takeIf { it.isNotBlank() }
         ?: System.getenv("TAKT_$variable")?.takeIf { it.isNotBlank() }
-        ?: (findProperty("sonora.$property") as String?)?.takeIf { it.isNotBlank() }
-        ?: System.getenv("SONORA_$variable")?.takeIf { it.isNotBlank() }
 
 android {
-    namespace = "com.sonora.music"
+    namespace = "com.takt.music"
     compileSdk {
         version = release(37) {
             minorApiLevel = 1
@@ -26,7 +24,6 @@ android {
         versionName = "1.16.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val githubRepo = (findProperty("takt.githubRepo") as String?)?.takeIf { it.isNotBlank() }
-            ?: (findProperty("sonora.githubRepo") as String?)?.takeIf { it.isNotBlank() }
             ?: "PatheticNeatness/Takt"
         buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
     }
@@ -67,9 +64,9 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            // The native FairPlay helper is a standalone executable shipped as libsonorahelper.so.
+            // The native FairPlay helper is a standalone executable shipped as libtakthelper.so.
             useLegacyPackaging = true
-            keepDebugSymbols += "**/libsonorahelper.so"
+            keepDebugSymbols += "**/libtakthelper.so"
         }
     }
 }

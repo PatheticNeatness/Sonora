@@ -1,0 +1,43 @@
+package com.takt.music.ui
+
+import android.content.Context
+import com.takt.music.core.NetworkState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+/** A disposed or superseded screen must not publish a result or show a failure toast. */
+internal suspend inline fun <T> runUiCatching(block: () -> T): Result<T> {
+    val result = try {
+        Result.success(block())
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+    // Some clients finish with an IOException (or a cached value) after cancellation.
+    currentCoroutineContext().ensureActive()
+    return result
+}
+
+fun friendlyLoadMessage(error: Throwable, fallback: String, strings: TaktStrings): String =
+    if (NetworkState.isNetworkFailure(error)) {
+        strings.noInternet
+    } else {
+        error.message?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() } ?: fallback
+    }
+
+/**
+ * Shows a short connection error notification instead of a persistent banner. When Wi-Fi and
+ * mobile data are both disabled manually, network failures are treated as expected and silent.
+ */
+fun showTransientLoadFailure(
+    context: Context,
+    error: Throwable,
+    fallback: String,
+    strings: TaktStrings,
+) {
+    val intentionallyOffline = NetworkState.isNetworkFailure(error) && !NetworkState.isOnline(context)
+    if (intentionallyOffline) return
+    AppNoticeBus.show(friendlyLoadMessage(error, fallback, strings))
+}

@@ -56,7 +56,7 @@ The APKs in the project root are named `Takt-v<versionName>-debug.apk` and `Takt
 
 ### Release signing
 
-Keep keystores outside the checkout. Supply credentials through environment variables or your user-level `~/.gradle/gradle.properties` (legacy `sonora.*` / `SONORA_*` properties remain accepted as fallback). Never add signing credentials to the repository.
+Keep keystores outside the checkout. Supply credentials through environment variables or your user-level `~/.gradle/gradle.properties`. Never add signing credentials to the repository.
 
 | Environment variable | Gradle property |
 | --- | --- |
@@ -73,13 +73,13 @@ Verify the project-root APK before publishing with `apksigner verify --verbose -
 
 ## Project Structure
 
-- `app/src/main/java/com/sonora/music/api/` — Apple Music API client and response models
-- `app/src/main/java/com/sonora/music/auth/` — WebView sign-in flow and encrypted session storage
-- `app/src/main/java/com/sonora/music/core/` — Shared domain models, sorting, audio quality metadata, app icons, and preferences
-- `app/src/main/java/com/sonora/music/data/` — Repository, atomic JSON disk cache, playlist overrides, backup/restore, listening history, and background sync
-- `app/src/main/java/com/sonora/music/download/` — Offline download queue, foreground service, and backed-up download index
-- `app/src/main/java/com/sonora/music/lyrics/` — Time-synced TTML / LRCLIB lyrics loader and offline cache
-- `app/src/main/java/com/sonora/music/playback/` — Media3 `PlaybackService`, `PlaybackCoordinator`, crossfade/tail detection, and `SoundEnhancementProcessor` / Aurora DSP
-- `app/src/main/java/com/sonora/music/ui/` — Jetpack Compose Material 3 Expressive screens, theme engine, haptics, and localization
-- `app/src/main/java/com/sonora/music/update/` — GitHub Releases update checker and installer
-- `app/src/test/java/com/sonora/music/` — JVM unit tests
+- `app/src/main/java/com/takt/music/api/` — Apple Music API client and response models
+- `app/src/main/java/com/takt/music/auth/` — WebView sign-in flow and encrypted session storage
+- `app/src/main/java/com/takt/music/core/` — Shared domain models, sorting, audio quality metadata, app icons, and preferences
+- `app/src/main/java/com/takt/music/data/` — Repository, atomic JSON disk cache, playlist overrides, backup/restore, listening history, and background sync
+- `app/src/main/java/com/takt/music/download/` — Offline download queue, foreground service, and backed-up download index
+- `app/src/main/java/com/takt/music/lyrics/` — Time-synced TTML / LRCLIB lyrics loader and offline cache
+- `app/src/main/java/com/takt/music/playback/` — Media3 `PlaybackService`, `PlaybackCoordinator`, crossfade/tail detection, and `SoundEnhancementProcessor` / Aurora DSP
+- `app/src/main/java/com/takt/music/ui/` — Jetpack Compose Material 3 Expressive screens, theme engine, haptics, and localization
+- `app/src/main/java/com/takt/music/update/` — GitHub Releases update checker and installer
+- `app/src/test/java/com/takt/music/` — JVM unit tests

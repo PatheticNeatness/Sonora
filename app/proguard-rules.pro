@@ -7,11 +7,11 @@
 -keepclasseswithmembers class kotlinx.serialization.json.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.sonora.music.**$$serializer { *; }
--keepclassmembers class com.sonora.music.** {
+-keep,includedescriptorclasses class com.takt.music.**$$serializer { *; }
+-keepclassmembers class com.takt.music.** {
     *** Companion;
 }
--keepclasseswithmembers class com.sonora.music.** {
+-keepclasseswithmembers class com.takt.music.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
 
