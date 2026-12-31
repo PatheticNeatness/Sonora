@@ -1,36 +1,24 @@
 package com.takt.music.ui
 
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.luminance
-import kotlin.math.hypot
+import androidx.compose.ui.graphics.lerp
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
-
-/** Fractions refer to the whole visible cover, even when only three colors are rendered. */
-data class ArtworkField(val coverage: Float, val center: Offset) {
-    // Radial area grows with the square of the radius. Small accents also get softer edges.
-    val influence get() = sqrt((coverage / 0.30f).coerceIn(0f, 1f))
-    val radiusScale get() = 0.18f + 0.82f * influence
-}
 
 private class Cluster {
     var count = 0
     var l = 0f
     var a = 0f
     var b = 0f
-    var x = 0f
-    var y = 0f
 
-    fun add(light: Float, greenRed: Float, blueYellow: Float, u: Float, v: Float, n: Int = 1) {
+    fun add(light: Float, greenRed: Float, blueYellow: Float, n: Int = 1) {
         count += n
         val fraction = n.toFloat() / count
         l += (light - l) * fraction
         a += (greenRed - a) * fraction
         b += (blueYellow - b) * fraction
-        x += (u - x) * fraction
-        y += (v - y) * fraction
     }
 
     fun distance(other: Cluster): Float {
@@ -39,8 +27,6 @@ private class Cluster {
         val db = b - other.b
         return dl * dl + da * da + db * db
     }
-
-    fun field(total: Int) = ArtworkField(count.toFloat() / total, Offset(x, y))
 
     // Scale chroma down with lightness. Raising dark tones must never magnify JPEG color noise.
     fun tone(light: Float): Color {
@@ -73,7 +59,7 @@ fun extractPaletteFromArgb(pixels: IntArray, width: Int = sqrt(pixels.size.toDou
             val b = lab.blue
             val key = ((l * 20).roundToInt() shl 16) or
                 (((a + 0.5f) * 20).roundToInt() shl 8) or ((b + 0.5f) * 20).roundToInt()
-            bins.getOrPut(key) { Cluster() }.add(l, a, b, (x + 0.5f) / width, (y + 0.5f) / height)
+            bins.getOrPut(key) { Cluster() }.add(l, a, b)
             total++
         }
     }
@@ -84,28 +70,28 @@ fun extractPaletteFromArgb(pixels: IntArray, width: Int = sqrt(pixels.size.toDou
     for (cell in bins.values.sortedByDescending { it.count }) {
         val near = groups.minByOrNull { it.distance(cell) }
         if (near != null && near.distance(cell) < 0.10f * 0.10f) {
-            near.add(cell.l, cell.a, cell.b, cell.x, cell.y, cell.count)
+            near.add(cell.l, cell.a, cell.b, cell.count)
         } else {
             groups.add(cell)
         }
     }
     groups.sortByDescending { it.count }
     val main = groups.first()
-    val second = groups.getOrNull(1)
-    val third = groups.getOrNull(2)
-    val diversity = groups.sumOf {
-        (hypot(it.a - main.a, it.b - main.b) * it.count).toDouble()
-    }.toFloat() / total
     val light = main.l.coerceIn(0.32f, 0.49f)
-    val empty = ArtworkField(0f, Offset(0.5f, 0.5f))
+
+    // The original animation gives each color a large area. Blend small details
+    // into shades of the dominant hue before handing the palette to the renderer.
+    fun supportingTone(index: Int, fallbackLight: Float, low: Float, high: Float): Color {
+        val fallback = main.tone(fallbackLight)
+        val cluster = groups.getOrNull(index) ?: return fallback
+        val strength = sqrt((cluster.count / (0.30f * total)).coerceAtMost(1f))
+        return lerp(fallback, cluster.tone(cluster.l.coerceIn(low, high)), strength)
+    }
+
     return ArtworkColorPalette(
         base = main.tone(0.12f + main.l * 0.08f),
         primary = main.tone(light),
-        secondary = second?.tone(second.l.coerceIn(0.26f, 0.48f)) ?: main.tone(light * 0.78f),
-        accent = third?.tone(third.l.coerceIn(0.34f, 0.51f)) ?: main.tone(light + 0.04f),
-        mainField = main.field(total),
-        secondField = second?.field(total) ?: empty,
-        accentField = third?.field(total) ?: empty,
-        motion = 0.32f + 0.68f * (diversity / 0.08f).coerceIn(0f, 1f),
+        secondary = supportingTone(1, light * 0.78f, 0.26f, 0.48f),
+        accent = supportingTone(2, light + 0.04f, 0.34f, 0.51f),
     )
 }
