@@ -62,7 +62,7 @@ internal fun chromeBarColors(
     )
 }
 
-private val SonoraDarkScheme: ColorScheme = darkColorScheme(
+private val TaktDarkScheme: ColorScheme = darkColorScheme(
     primary = Color(0xFFFFB77C),
     onPrimary = Color(0xFF4D2600),
     primaryContainer = Color(0xFF6F3B00),
@@ -286,7 +286,7 @@ internal fun buildSeedColorScheme(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SonoraTheme(settings: AppSettings, content: @Composable () -> Unit) {
+fun TaktTheme(settings: AppSettings, content: @Composable () -> Unit) {
     val dark = when (settings.themeMode) {
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
@@ -305,9 +305,9 @@ fun SonoraTheme(settings: AppSettings, content: @Composable () -> Unit) {
             val systemDynamic = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             applyDynamicColorStyle(systemDynamic, dark, settings.dynamicColorStyle)
         }
-        settings.expressiveSeedPalette == ExpressiveSeedPalette.SONORA &&
+        settings.expressiveSeedPalette == ExpressiveSeedPalette.TAKT &&
             settings.dynamicColorStyle == DynamicColorStyle.TONAL -> {
-            if (dark) SonoraDarkScheme else expressiveLightColorScheme()
+            if (dark) TaktDarkScheme else expressiveLightColorScheme()
         }
         else -> buildSeedColorScheme(settings.expressiveSeedPalette, dark, settings.dynamicColorStyle)
     }

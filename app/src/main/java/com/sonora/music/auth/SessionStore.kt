@@ -136,10 +136,10 @@ class SessionStore(context: Context) {
     }
 
     private companion object {
-        const val TAG = "SonoraSession"
-        const val PREFS_NAME = "sonora_secure_session"
+        const val TAG = "TaktSession"
+        const val PREFS_NAME = "takt_secure_session"
         const val KEY_BLOB = "apple_session_v1"
-        const val KEY_ALIAS = "sonora_session_key"
+        const val KEY_ALIAS = "takt_session_key"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_SIZE = 12

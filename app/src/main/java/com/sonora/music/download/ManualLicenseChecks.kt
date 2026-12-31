@@ -13,7 +13,7 @@ import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Track
 import com.sonora.music.core.downloadFor
 import com.sonora.music.core.downloadIndex
-import com.sonora.music.ui.SonoraStrings
+import com.sonora.music.ui.TaktStrings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -76,7 +76,7 @@ internal data class LicenseProgress(
 internal data class LicenseNotificationContent(val title: String, val text: String)
 
 /** Puts the song currently being repaired in the notification title so it stays visible. */
-internal fun licenseNotificationContent(state: LicenseProgress, strings: SonoraStrings): LicenseNotificationContent {
+internal fun licenseNotificationContent(state: LicenseProgress, strings: TaktStrings): LicenseNotificationContent {
     val actionTitle = strings.checkOfflineLicenses
     val song = state.current?.takeIf { it.isNotBlank() }
     val progress = "${state.done}/${state.total}"
@@ -96,7 +96,7 @@ internal class ManualLicenseChecks(
     private val checks: LicenseChecks,
     private val saved: () -> List<OfflineTrack>,
     private val account: () -> Int?,
-    private val strings: () -> SonoraStrings,
+    private val strings: () -> TaktStrings,
     private val retry: suspend (OfflineTrack, Int) -> Unit,
 ) {
     private val storage by lazy { context.getSharedPreferences("manual_license_checks", Context.MODE_PRIVATE) }

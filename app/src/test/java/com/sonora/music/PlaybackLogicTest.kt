@@ -417,17 +417,17 @@ class PlaybackLogicTest {
 
         val dto = GitHubReleaseDto(
             tagName = "v1.2.0",
-            name = "Sonora 1.2.0",
+            name = "Takt 1.2.0",
             body = "Fixes and improvements",
-            htmlUrl = "https://github.com/example/Sonora/releases/tag/v1.2.0",
+            htmlUrl = "https://github.com/example/Takt/releases/tag/v1.2.0",
             assets = listOf(
-                GitHubReleaseAsset("Sonora-debug.apk", "https://example.com/debug.apk", 25_000_000),
-                GitHubReleaseAsset("Sonora-v1.2.0.apk", "https://example.com/release.apk", 3_000_000),
+                GitHubReleaseAsset("Takt-debug.apk", "https://example.com/debug.apk", 25_000_000),
+                GitHubReleaseAsset("Takt-v1.2.0.apk", "https://example.com/release.apk", 3_000_000),
             ),
         )
         val info = UpdateChecker.toReleaseInfo(dto)
         assertEquals("1.2.0", info.version)
-        assertEquals("Sonora-v1.2.0.apk", info.apkName)
+        assertEquals("Takt-v1.2.0.apk", info.apkName)
         assertEquals("https://example.com/release.apk", info.apkUrl)
     }
 
@@ -517,7 +517,7 @@ class PlaybackLogicTest {
 
     @Test
     fun musicDiskCachePersistsAndPrunesEntries() {
-        val dir = java.nio.file.Files.createTempDirectory("sonora_disk_cache_test").toFile()
+        val dir = java.nio.file.Files.createTempDirectory("takt_disk_cache_test").toFile()
         try {
             val cache = MusicDiskCache(dir, maxFiles = 2)
             val lib = LibraryData(

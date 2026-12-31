@@ -66,12 +66,12 @@ class ManualChecksAndUpdateTest {
         assertEquals("1/3 · В очереди", queued.text)
     }
 
-    private val asset = GitHubReleaseAsset("Sonora-v1.10.2-release.apk", "https://example.com/app.apk", 3,
+    private val asset = GitHubReleaseAsset("Takt-v1.10.2-release.apk", "https://example.com/app.apk", 3,
         "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     private val release = UpdateChecker.toReleaseInfo(GitHubReleaseDto(tagName = "v1.10.2", assets = listOf(asset)))
 
     @Test fun preferReleaseBuildAndNeverAutoInstallDebugOnlyAsset() {
-        val debug = asset.copy(name = "Sonora-debug.apk")
+        val debug = asset.copy(name = "Takt-debug.apk")
         assertNull(UpdateChecker.selectApkAsset(listOf(debug)))
         assertEquals(asset, UpdateChecker.selectApkAsset(listOf(debug, asset.copy(name = "other.apk"), asset)))
     }

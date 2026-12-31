@@ -5,7 +5,9 @@ plugins {
 }
 
 fun signingValue(property: String, variable: String): String? =
-    (findProperty("sonora.$property") as String?)?.takeIf { it.isNotBlank() }
+    (findProperty("takt.$property") as String?)?.takeIf { it.isNotBlank() }
+        ?: System.getenv("TAKT_$variable")?.takeIf { it.isNotBlank() }
+        ?: (findProperty("sonora.$property") as String?)?.takeIf { it.isNotBlank() }
         ?: System.getenv("SONORA_$variable")?.takeIf { it.isNotBlank() }
 
 android {
@@ -17,13 +19,15 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.sonora.music"
+        applicationId = "com.takt.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 116
-        versionName = "1.15.13"
+        versionCode = 117
+        versionName = "1.16.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        val githubRepo = (findProperty("sonora.githubRepo") as String?) ?: "PatheticNeatness/Sonora"
+        val githubRepo = (findProperty("takt.githubRepo") as String?)?.takeIf { it.isNotBlank() }
+            ?: (findProperty("sonora.githubRepo") as String?)?.takeIf { it.isNotBlank() }
+            ?: "PatheticNeatness/Takt"
         buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
     }
 
@@ -77,7 +81,7 @@ val copyDebugApk = tasks.register("copyDebugApkToProjectRoot") {
     doLast {
         val src = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk").get().asFile
         if (src.exists()) {
-            src.copyTo(File(rootProject.projectDir, "Sonora-v$appVersionName-debug.apk"), overwrite = true)
+            src.copyTo(File(rootProject.projectDir, "Takt-v$appVersionName-debug.apk"), overwrite = true)
         }
     }
 }
@@ -95,7 +99,7 @@ tasks.matching { it.name == "packageRelease" || it.name == "signReleaseBundle" }
 }
 
 val releaseInput = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
-val releaseOutput = File(rootProject.projectDir, "Sonora-v$appVersionName-release.apk")
+val releaseOutput = File(rootProject.projectDir, "Takt-v$appVersionName-release.apk")
 val previousKey = signingValue("previousKeystorePath", "PREVIOUS_KEYSTORE_PATH")
 val copyReleaseApk = if (previousKey == null) {
     tasks.register("copyReleaseApkToProjectRoot") {
@@ -109,7 +113,7 @@ val copyReleaseApk = if (previousKey == null) {
     val sdk = androidComponents.sdkComponents.sdkDirectory
     val buildTools = android.buildToolsVersion
     val signingTool = sdk.map { it.file("build-tools/$buildTools/lib/apksigner.jar") }
-    val lineage = layout.buildDirectory.file("signing/sonora.lineage").get().asFile
+    val lineage = layout.buildDirectory.file("signing/takt.lineage").get().asFile
     val previousAlias = signingValue("previousKeyAlias", "PREVIOUS_KEY_ALIAS")
     val previousKeyPass = signingValue("previousKeyPassword", "PREVIOUS_KEY_PASSWORD")
     val rotationMinSdk = signingValue("rotationMinSdkVersion", "ROTATION_MIN_SDK_VERSION") ?: "33"

@@ -53,7 +53,7 @@ class AppContainer(application: Application) {
     val updater = UpdateChecker(application, httpClient)
 }
 
-class SonoraApp : Application(), SingletonImageLoader.Factory {
+class TaktApp : Application(), SingletonImageLoader.Factory {
     lateinit var container: AppContainer
         private set
 

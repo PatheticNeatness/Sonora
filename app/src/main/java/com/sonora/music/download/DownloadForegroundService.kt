@@ -14,7 +14,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.sonora.music.MainActivity
-import com.sonora.music.SonoraApp
+import com.sonora.music.TaktApp
 import com.sonora.music.ui.stringsFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +24,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Keeps playlist and song downloads alive when Sonora is minimized, unwindowed, or the screen
+ * Keeps playlist and song downloads alive when Takt is minimized, unwindowed, or the screen
  * turns off, showing a quiet ongoing progress notification until the download queue empties.
  */
 class DownloadForegroundService : Service() {
@@ -45,7 +45,7 @@ class DownloadForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
-        val downloads = (application as SonoraApp).container.downloads
+        val downloads = (application as TaktApp).container.downloads
         val snapshot = downloads.active.value
         val initialNotif = buildNotification(snapshot)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -115,7 +115,7 @@ class DownloadForegroundService : Service() {
         try {
             val lock = current ?: run {
                 val pm = getSystemService(PowerManager::class.java) ?: return
-                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sonora:downloads").apply {
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "takt:downloads").apply {
                     setReferenceCounted(false)
                     wakeLock = this
                 }
@@ -136,7 +136,7 @@ class DownloadForegroundService : Service() {
     }
 
     private fun buildNotification(active: Map<String, DownloadProgress>): Notification {
-        val strings = stringsFor((application as SonoraApp).container.prefs.settings.value.language)
+        val strings = stringsFor((application as TaktApp).container.prefs.settings.value.language)
         val pending = active.values.filter {
             it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED
         }
@@ -196,7 +196,7 @@ class DownloadForegroundService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "sonora_downloads"
+        private const val CHANNEL_ID = "takt_downloads"
         private const val NOTIF_ID = 2042
         private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
         private const val WAKE_LOCK_RENEW_MS = 20L * 60L * 1000L

@@ -12,7 +12,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.annotation.RequiresApi
 import com.sonora.music.core.AudioQualityInfo
-import com.sonora.music.ui.SonoraStrings
+import com.sonora.music.ui.TaktStrings
 
 internal data class ActiveOutputRouteInfo(
     val deviceLabel: String,
@@ -193,7 +193,7 @@ internal fun formatSupportedHardwareCodecs(
 internal fun formatHardwareCapabilitiesSummary(
     sampleRates: IntArray,
     channelCounts: IntArray,
-    strings: SonoraStrings,
+    strings: TaktStrings,
     bitPerfectCapable: Boolean = false,
     spatialAudioActive: Boolean = false,
 ): String? {
@@ -335,7 +335,7 @@ private fun clearPreferredOutputMixerApi34(context: Context) {
 
 internal fun detectActiveAudioOutputRoute(
     context: Context,
-    strings: SonoraStrings,
+    strings: TaktStrings,
 ): ActiveOutputRouteInfo? {
     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
     val attrs = mediaAndroidAudioAttributes()

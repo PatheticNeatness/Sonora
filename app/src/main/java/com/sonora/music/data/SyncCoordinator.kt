@@ -38,7 +38,7 @@ sealed interface SyncCompletion {
 
 /**
  * Runs manual library, playlist, and album synchronizations in an application-scoped coroutine
- * backed by [SyncForegroundService] so syncing keeps making progress even when Sonora is minimized
+ * backed by [SyncForegroundService] so syncing keeps making progress even when Takt is minimized
  * or the screen is locked.
  */
 class SyncCoordinator(

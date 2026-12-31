@@ -11,7 +11,7 @@ import android.os.Build
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.PackageInfoCompat
 import com.sonora.music.BuildConfig
-import com.sonora.music.SonoraApp
+import com.sonora.music.TaktApp
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -46,12 +46,12 @@ internal fun submitUpdate(
     val archive = manager.getPackageArchiveInfo(apk.path, 0) ?: throw IOException("Invalid APK.")
     if (archive.packageName != context.packageName || archive.versionName != version ||
         PackageInfoCompat.getLongVersionCode(archive) <= BuildConfig.VERSION_CODE
-    ) throw IOException("The APK does not match the Sonora update.")
+    ) throw IOException("The APK does not match the Takt update.")
 
     val installer = manager.packageInstaller
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
         setAppPackageName(context.packageName)
-        setAppLabel("Sonora")
+        setAppLabel("Takt")
         setSize(apk.length())
         setInstallReason(PackageManager.INSTALL_REASON_USER)
         originUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let { url ->
@@ -133,6 +133,6 @@ class InstallStatusReceiver : BroadcastReceiver() {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-        (context.applicationContext as SonoraApp).container.updater.installStatus(id, status, confirmation, statusMessage)
+        (context.applicationContext as TaktApp).container.updater.installStatus(id, status, confirmation, statusMessage)
     }
 }

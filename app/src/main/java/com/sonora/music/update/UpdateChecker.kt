@@ -146,10 +146,10 @@ class UpdateChecker(
             runCatching {
                 val dir = File(appContext.cacheDir, "updates").apply { mkdirs() }
                 dir.listFiles()?.forEach { it.delete() }
-                val temp = File(dir, "sonora-update.apk")
+                val temp = File(dir, "takt-update.apk")
                 val request = Request.Builder()
                     .url(url)
-                    .header("User-Agent", "Sonora/$currentVersion")
+                    .header("User-Agent", "Takt/$currentVersion")
                     .build()
                 downloadHttp.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
@@ -255,7 +255,7 @@ class UpdateChecker(
         val request = Request.Builder()
             .url("https://api.github.com/repos/$githubRepo/releases/latest")
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "Sonora/$currentVersion")
+            .header("User-Agent", "Takt/$currentVersion")
             .build()
         http.newCall(request).execute().use { response ->
             if (response.code == 404) return@withContext null

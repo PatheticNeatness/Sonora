@@ -1435,7 +1435,6 @@ class PlaybackCoordinator(
             var extraNote: String? = null
             var streamQualityOverride: AudioQuality? = qualityOverride
             var nativeAttempted = false
-            var nativeCatalogUnavailable = false
             var nativeInitialError: Throwable? = null
             val nativeTranscode = hls.nativeFairPlaySignedIn && caps.preferredOutput != null
             val canTranscodeLossless = hls.nativeFairPlaySignedIn &&
@@ -1511,22 +1510,17 @@ class PlaybackCoordinator(
                     } catch (cancel: kotlinx.coroutines.CancellationException) {
                         throw cancel
                     } catch (error: Throwable) {
-                        if (error is NativeCatalogUnavailable) {
-                            nativeCatalogUnavailable = true
-                            Log.i(TAG, "Skipping lossless transcode; track is outside the native account storefront")
-                        } else {
-                            nativeInitialError = error
-                            Log.w(TAG, "Lossless transcode failed; falling back to AAC", error)
-                            extraNote = if (error is LosslessLicenseUnavailable) {
-                                val reason = error.message.orEmpty()
-                                if (reason.startsWith("Apple Web API does not issue Widevine keys for ALAC")) {
-                                    "Apple Web API does not issue Widevine keys for ALAC — playing AAC 256 kbps"
-                                } else {
-                                    "${reason.ifBlank { "Lossless license unavailable" }} — playing AAC 256 kbps"
-                                }
+                        nativeInitialError = error
+                        Log.w(TAG, "Lossless transcode failed; falling back to AAC", error)
+                        extraNote = if (error is LosslessLicenseUnavailable) {
+                            val reason = error.message.orEmpty()
+                            if (reason.startsWith("Apple Web API does not issue Widevine keys for ALAC")) {
+                                "Apple Web API does not issue Widevine keys for ALAC — playing AAC 256 kbps"
                             } else {
-                                "Lossless transcode failed (${shortReason(error)}) — playing AAC 256 kbps"
+                                "${reason.ifBlank { "Lossless license unavailable" }} — playing AAC 256 kbps"
                             }
+                        } else {
+                            "Lossless transcode failed (${shortReason(error)}) — playing AAC 256 kbps"
                         }
                         streamQualityOverride = AudioQuality.HIGH
                         null
@@ -1541,7 +1535,7 @@ class PlaybackCoordinator(
                             notice = transcoded.fallbackNote,
                         )
                     }
-                    if (extraNote == null && !nativeCatalogUnavailable) {
+                    if (extraNote == null) {
                         extraNote = "Apple offered no Widevine ALAC stream — playing AAC 256 kbps"
                         streamQualityOverride = AudioQuality.HIGH
                     }
@@ -1826,6 +1820,6 @@ class PlaybackCoordinator(
     }
 
     companion object {
-        private const val TAG = "SonoraPlayback"
+        private const val TAG = "TaktPlayback"
     }
 }

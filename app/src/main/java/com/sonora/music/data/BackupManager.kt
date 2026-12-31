@@ -516,7 +516,7 @@ internal fun inspectBackupStream(input: InputStream): BackupManifest {
             }
         }
     }
-    throw IOException("Not a valid Sonora backup archive (missing manifest.json)")
+    throw IOException("Not a valid Takt backup archive (missing manifest.json)")
 }
 
 internal fun readAndStageBackupArchive(
@@ -601,7 +601,7 @@ internal fun readAndStageBackupArchive(
     }
 
     val resolvedManifest = manifest
-        ?: throw IOException("Not a valid Sonora backup archive (missing manifest.json)")
+        ?: throw IOException("Not a valid Takt backup archive (missing manifest.json)")
     return StagedBackup(
         manifest = resolvedManifest,
         settings = settings,
@@ -668,7 +668,7 @@ internal suspend fun requireBackupIndex(
 }
 
 /**
- * Exports and restores portable Sonora backup archives (.zip) via Android Storage Access Framework.
+ * Exports and restores portable Takt backup archives (.zip) via Android Storage Access Framework.
  *
  * Covers settings, playlist overrides & covers, cached library/playlist snapshots, optional
  * Apple Music web session, and offline track manifests + portable audio/lyrics/credits/covers.

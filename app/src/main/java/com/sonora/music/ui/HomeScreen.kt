@@ -209,7 +209,7 @@ fun HomeScreen(
                 ),
                 title = {
                     Column {
-                        Text("Sonora", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("Takt", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
                             text = if (hasPersonalizedHome) {
                                 "${strings.listenNow} · ${storefrontName(storefront)}"

@@ -42,7 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.sonora.music.SonoraApp
+import com.sonora.music.TaktApp
 import com.sonora.music.BuildConfig
 import com.sonora.music.auth.AppleAuthException
 import com.sonora.music.auth.AppleAuthManager
@@ -66,7 +66,7 @@ fun LoginScreen(
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
-    val container = (context.applicationContext as SonoraApp).container
+    val container = (context.applicationContext as TaktApp).container
     val scope = rememberCoroutineScope()
 
     var attempt by remember { mutableStateOf(LoginAttempt(0, true)) }
@@ -220,7 +220,7 @@ fun LoginScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = "Your password stays on Apple's page. Sonora only keeps the session cookies Apple issues after sign-in, encrypted on this device.",
+                            text = "Your password stays on Apple's page. Takt only keeps the session cookies Apple issues after sign-in, encrypted on this device.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

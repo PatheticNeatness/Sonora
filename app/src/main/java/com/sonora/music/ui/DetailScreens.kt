@@ -2548,7 +2548,7 @@ fun handleTrackDownload(
     downloads: DownloadRepository,
     offline: List<com.sonora.music.core.OfflineTrack>,
     active: Map<String, com.sonora.music.download.DownloadProgress>,
-    strings: SonoraStrings = EnglishStrings,
+    strings: TaktStrings = EnglishStrings,
     onFeedback: ((String) -> Unit)? = null,
 ) {
     if (track.regionUnavailable) {

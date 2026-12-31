@@ -58,7 +58,7 @@ class AppleMusicApi(
     }
 
     companion object {
-        private const val TAG = "SonoraApi"
+        private const val TAG = "TaktApi"
         private const val TRACK_PAGE_LIMIT = 100
 
         /**

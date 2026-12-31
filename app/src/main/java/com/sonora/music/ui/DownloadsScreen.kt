@@ -76,7 +76,7 @@ import kotlinx.coroutines.launch
 
 internal val LocalLicenseProgress = compositionLocalOf<LicenseProgress?> { null }
 
-internal fun LicenseStep.label(strings: SonoraStrings) = when (this) {
+internal fun LicenseStep.label(strings: TaktStrings) = when (this) {
     LicenseStep.WAITING -> strings.waitingForInternet
     LicenseStep.QUEUED -> strings.queued
     LicenseStep.CHECKING -> strings.checkingOfflineLicenses

@@ -14,7 +14,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.sonora.music.MainActivity
-import com.sonora.music.SonoraApp
+import com.sonora.music.TaktApp
 import com.sonora.music.ui.stringsFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +24,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Keeps manual library and playlist synchronizations alive while Sonora is minimized or the device
+ * Keeps manual library and playlist synchronizations alive while Takt is minimized or the device
  * is locked, displaying a low-priority ongoing progress notification until syncing finishes.
  */
 class SyncForegroundService : Service() {
@@ -45,7 +45,7 @@ class SyncForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
-        val sync = (application as SonoraApp).container.sync
+        val sync = (application as TaktApp).container.sync
         val initialNotif = buildNotification(sync.activeTasks.value)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, initialNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -110,7 +110,7 @@ class SyncForegroundService : Service() {
         try {
             val lock = current ?: run {
                 val pm = getSystemService(PowerManager::class.java) ?: return
-                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sonora:sync").apply {
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "takt:sync").apply {
                     setReferenceCounted(false)
                     wakeLock = this
                 }
@@ -132,7 +132,7 @@ class SyncForegroundService : Service() {
     }
 
     private fun buildNotification(tasks: Map<String, SyncTaskState>): Notification {
-        val language = (application as SonoraApp).container.prefs.settings.value.language
+        val language = (application as TaktApp).container.prefs.settings.value.language
         val strings = stringsFor(language)
         val primary = tasks.values.firstOrNull()
         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -171,7 +171,7 @@ class SyncForegroundService : Service() {
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val mgr = getSystemService(NotificationManager::class.java) ?: return
-        val strings = stringsFor((application as SonoraApp).container.prefs.settings.value.language)
+        val strings = stringsFor((application as TaktApp).container.prefs.settings.value.language)
         val channel = NotificationChannel(
             CHANNEL_ID,
             strings.syncNotificationChannel,
@@ -185,7 +185,7 @@ class SyncForegroundService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "sonora_sync"
+        private const val CHANNEL_ID = "takt_sync"
         private const val NOTIF_ID = 4202
         private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60 * 1000L
         private const val WAKE_LOCK_RENEW_MS = 5 * 60 * 1000L

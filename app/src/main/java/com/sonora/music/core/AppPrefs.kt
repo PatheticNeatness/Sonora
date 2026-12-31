@@ -47,7 +47,7 @@ internal fun normalizeMiniPlayerButtons(buttons: List<MiniPlayerButton>): List<M
     buttons.distinct().take(MAX_MINI_PLAYER_BUTTONS).ifEmpty { DEFAULT_MINI_PLAYER_BUTTONS }
 
 enum class ExpressiveSeedPalette(val seedArgb: Long) {
-    SONORA(0xFFFF7A45),
+    TAKT(0xFFF25C3B),
     CORAL(0xFFE9566D),
     VIOLET(0xFF7B61FF),
     OCEAN(0xFF2E86DE),
@@ -90,7 +90,7 @@ data class AppSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val dynamicColor: Boolean = true,
     val dynamicColorStyle: DynamicColorStyle = DynamicColorStyle.EXPRESSIVE,
-    val expressiveSeedPalette: ExpressiveSeedPalette = ExpressiveSeedPalette.SONORA,
+    val expressiveSeedPalette: ExpressiveSeedPalette = ExpressiveSeedPalette.TAKT,
     val chromeBarTintMode: ChromeBarTintMode = ChromeBarTintMode.DEFAULT,
     val chromeDynamicColorEnabled: Boolean = false,
     val chromeDynamicColorPercent: Int = 50,
@@ -135,7 +135,7 @@ data class AppPrefsBackup(
     val language: String = AppLanguage.SYSTEM.name,
     val dynamicColor: Boolean = true,
     val dynamicColorStyle: String = DynamicColorStyle.EXPRESSIVE.name,
-    val expressiveSeedPalette: String = ExpressiveSeedPalette.SONORA.name,
+    val expressiveSeedPalette: String = ExpressiveSeedPalette.TAKT.name,
     val chromeBarTintMode: String = "",
     val chromeDynamicColorEnabled: Boolean = false,
     val chromeDynamicColorPercent: Int = 50,
@@ -192,7 +192,7 @@ data class AppPrefsBackup(
 
 class AppPrefs(context: Context) {
     private val appContext: Context = context.applicationContext
-    private val prefs: SharedPreferences = appContext.getSharedPreferences("sonora_prefs", Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences = appContext.getSharedPreferences("takt_prefs", Context.MODE_PRIVATE)
 
     init {
         // Persist the choice once. Older versions only saved audio keys after a user edit.
@@ -237,7 +237,7 @@ class AppPrefs(context: Context) {
             language = readEnum(KEY_LANGUAGE, AppLanguage.SYSTEM),
             dynamicColor = prefs.getBoolean(KEY_DYNAMIC, true),
             dynamicColorStyle = readEnum(KEY_DYNAMIC_STYLE, DynamicColorStyle.EXPRESSIVE),
-            expressiveSeedPalette = readEnum(KEY_EXPRESSIVE_SEED, ExpressiveSeedPalette.SONORA),
+            expressiveSeedPalette = readEnum(KEY_EXPRESSIVE_SEED, ExpressiveSeedPalette.TAKT),
             chromeBarTintMode = resolvedBarMode,
             chromeDynamicColorEnabled = resolvedBarMode == ChromeBarTintMode.THEME,
             chromeDynamicColorPercent = prefs.getInt(KEY_CHROME_DYNAMIC_PERCENT, 50).coerceIn(0, 100),
@@ -267,9 +267,7 @@ class AppPrefs(context: Context) {
                 KEY_NP_PROGRESS_BAR_PASSED_EFFECT,
                 ProgressBarPassedEffect.NONE,
             ),
-            appIcon = prefs.getString(KEY_APP_ICON, null)
-                ?.let { runCatching { AppIconOption.valueOf(it) }.getOrNull() }
-                ?: AppIconOption.DEFAULT,
+            appIcon = AppIconOption.fromStoredName(prefs.getString(KEY_APP_ICON, null)),
             checkUpdatesOnStartup = prefs.getBoolean(KEY_CHECK_UPDATES_STARTUP, true),
             librarySongSort = readEnum(KEY_LIBRARY_SONG_SORT, SongSortOption.DEFAULT),
             playlistTrackSort = readEnum(KEY_PLAYLIST_TRACK_SORT, SongSortOption.DEFAULT),
@@ -747,7 +745,14 @@ class AppPrefs(context: Context) {
             .putString(KEY_LANGUAGE, backup.language)
             .putBoolean(KEY_DYNAMIC, backup.dynamicColor)
             .putString(KEY_DYNAMIC_STYLE, backup.dynamicColorStyle)
-            .putString(KEY_EXPRESSIVE_SEED, backup.expressiveSeedPalette)
+            .putString(
+                KEY_EXPRESSIVE_SEED,
+                if (backup.expressiveSeedPalette.equals("SONORA", ignoreCase = true)) {
+                    ExpressiveSeedPalette.TAKT.name
+                } else {
+                    backup.expressiveSeedPalette
+                },
+            )
             .putString(KEY_CHROME_BAR_TINT_MODE, importedBarMode.name)
             .putBoolean(KEY_CHROME_DYNAMIC_ENABLED, importedBarMode == ChromeBarTintMode.THEME)
             .putInt(KEY_CHROME_DYNAMIC_PERCENT, backup.chromeDynamicColorPercent.coerceIn(0, 100))
@@ -777,7 +782,7 @@ class AppPrefs(context: Context) {
             )
             .putString(KEY_NP_PROGRESS_BAR_STYLE, backup.nowPlayingProgressBarStyle)
             .putString(KEY_NP_PROGRESS_BAR_PASSED_EFFECT, backup.nowPlayingProgressBarPassedEffect)
-            .putString(KEY_APP_ICON, backup.appIcon)
+            .putString(KEY_APP_ICON, AppIconOption.fromStoredName(backup.appIcon).name)
             .putBoolean(KEY_CHECK_UPDATES_STARTUP, backup.checkUpdatesOnStartup)
             .putString(KEY_LIBRARY_SONG_SORT, backup.librarySongSort)
             .putString(KEY_PLAYLIST_TRACK_SORT, backup.playlistTrackSort)

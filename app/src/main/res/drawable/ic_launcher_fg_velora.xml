@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Back translucent echo ribbon -->
+    <path android:pathData="M-4,56 C10,56 18,46 31,46 C43,46 47,73 56,73 C66,73 70,39 81,39 C91,39 97,56 112,56 L112,63 C95,63 89,47 81,47 C72,47 68,81 56,81 C44,81 40,54 31,54 C20,54 12,63 -4,63 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="10"
+                android:startY="44"
+                android:endX="98"
+                android:endY="74">
+                <item android:offset="0.0" android:color="#52FF9A86" />
+                <item android:offset="0.52" android:color="#5CE08BFF" />
+                <item android:offset="1.0" android:color="#487C8DFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Main frosted velvet V-wave ribbon -->
+    <path android:pathData="M-4,57 C11,57 18,34 32,34 C44,34 45,67 54,67 C63,67 66,30 78,30 C89,30 95,55 112,55 L112,61 C93,61 88,40 78,40 C69,40 66,77 54,77 C42,77 41,44 32,44 C21,44 13,63 -4,63 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="14"
+                android:startY="34"
+                android:endX="96"
+                android:endY="74">
+                <item android:offset="0.0" android:color="#EBFF9074" />
+                <item android:offset="0.34" android:color="#DCF27EB5" />
+                <item android:offset="0.68" android:color="#E0AE88FF" />
+                <item android:offset="1.0" android:color="#CC7D8FFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp luminous rim highlight along the wave crest -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="1.35"
+        android:strokeColor="#66FFFFFF"
+        android:strokeLineCap="round"
+        android:pathData="M2,58 C14,57 20,35 32,35 C43,35 45,67 54,67 C63,67 66,31 78,31 C88,31 94,55 106,55" />
+
+    <!-- Delicate horizontal harmonic filament -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="1.15"
+        android:strokeColor="#54E4D4FF"
+        android:strokeLineCap="round"
+        android:pathData="M-4,56 C14,59 26,48 40,56 C52,63 64,62 78,52 C88,46 98,53 112,56" />
+</vector>

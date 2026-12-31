@@ -20,7 +20,7 @@ internal suspend inline fun <T> runUiCatching(block: () -> T): Result<T> {
     return result
 }
 
-fun friendlyLoadMessage(error: Throwable, fallback: String, strings: SonoraStrings): String =
+fun friendlyLoadMessage(error: Throwable, fallback: String, strings: TaktStrings): String =
     if (NetworkState.isNetworkFailure(error)) {
         strings.noInternet
     } else {
@@ -35,7 +35,7 @@ fun showTransientLoadFailure(
     context: Context,
     error: Throwable,
     fallback: String,
-    strings: SonoraStrings,
+    strings: TaktStrings,
 ) {
     val intentionallyOffline = NetworkState.isNetworkFailure(error) && !NetworkState.isOnline(context)
     if (intentionallyOffline) return

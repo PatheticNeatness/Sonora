@@ -189,7 +189,7 @@ class AppleAuthManager(
     }
 
     companion object {
-        private const val TAG = "SonoraAuth"
+        private const val TAG = "TaktAuth"
         const val WEB_ORIGIN = "https://music.apple.com"
         const val LOGIN_URL = "https://music.apple.com/us/login"
         const val AMP_API = "https://amp-api.music.apple.com"

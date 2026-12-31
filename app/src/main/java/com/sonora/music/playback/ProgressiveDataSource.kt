@@ -86,12 +86,12 @@ object ProgressiveFileRegistry {
 }
 
 @OptIn(UnstableApi::class)
-class SonoraDataSourceFactory(private val delegate: DataSource.Factory) : DataSource.Factory {
-    override fun createDataSource(): DataSource = SonoraDataSource(delegate.createDataSource())
+class TaktDataSourceFactory(private val delegate: DataSource.Factory) : DataSource.Factory {
+    override fun createDataSource(): DataSource = TaktDataSource(delegate.createDataSource())
 }
 
 @OptIn(UnstableApi::class)
-private class SonoraDataSource(private val delegate: DataSource) : DataSource {
+private class TaktDataSource(private val delegate: DataSource) : DataSource {
     private var progressive: GrowingFileDataSource? = null
 
     override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {

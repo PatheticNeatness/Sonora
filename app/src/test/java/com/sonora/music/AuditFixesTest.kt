@@ -112,7 +112,7 @@ class AuditFixesTest {
             artworkAt(template, 1200),
         )
 
-        val localFile = "file:///data/user/0/com.sonora.music/files/offline/1/cover_1200.jpg?v=123"
+        val localFile = "file:///data/user/0/com.takt.music/files/offline/1/cover_1200.jpg?v=123"
         assertEquals(localFile, artworkAt(localFile, 200))
     }
 
@@ -187,7 +187,7 @@ class AuditFixesTest {
 
     @Test
     fun coverPreservationDoesNotDowngradeHighResCoverButKeepsCustomUserCovers() {
-        val root = Files.createTempDirectory("sonora-cover-test").toFile()
+        val root = Files.createTempDirectory("takt-cover-test").toFile()
         try {
             val oldDir = File(root, "old").apply { mkdirs() }
             val newDir = File(root, "new").apply { mkdirs() }
@@ -230,7 +230,7 @@ class AuditFixesTest {
 
     @Test
     fun diskCacheDelimitedDeleteOnlyRemovesMatchingPlaylistEntry() {
-        val root = Files.createTempDirectory("sonora-cache-test").toFile()
+        val root = Files.createTempDirectory("takt-cache-test").toFile()
         try {
             val cache = MusicDiskCache(root)
             cache.write("release_us:playlist:true:p.1:12345", "one", String.serializer())
@@ -395,7 +395,7 @@ class AuditFixesTest {
 
     @Test
     fun backupSafeZipChildRejectsZipSlipAndUnsafePaths() {
-        val root = Files.createTempDirectory("sonora-zipslip-test").toFile()
+        val root = Files.createTempDirectory("takt-zipslip-test").toFile()
         try {
             assertNull(safeZipChild(root, "../evil.txt"))
             assertNull(safeZipChild(root, "/etc/passwd"))
@@ -416,7 +416,7 @@ class AuditFixesTest {
 
     @Test
     fun backupArchiveRoundTripPreservesDataAndSplitsPortableVsDrmTracks() {
-        val root = Files.createTempDirectory("sonora-backup-roundtrip").toFile()
+        val root = Files.createTempDirectory("takt-backup-roundtrip").toFile()
         try {
             val coversDir = File(root, "playlist_covers").apply { mkdirs() }
             val coverFile = File(coversDir, "p.mix1.jpg").apply { writeBytes(byteArrayOf(11, 22, 33, 44)) }
@@ -585,7 +585,7 @@ class AuditFixesTest {
 
     @Test
     fun backupImportRejectsArchiveContainingZipSlipEntry() {
-        val root = Files.createTempDirectory("sonora-zipslip-archive").toFile()
+        val root = Files.createTempDirectory("takt-zipslip-archive").toFile()
         try {
             val baos = ByteArrayOutputStream()
             ZipOutputStream(baos).use { zos ->
@@ -965,7 +965,7 @@ class AuditFixesTest {
             version = "1.13.1",
             title = "v1.13.1",
             notes = "",
-            htmlUrl = "https://github.com/PatheticNeatness/Sonora/releases/tag/v1.13.1",
+            htmlUrl = "https://github.com/PatheticNeatness/Takt/releases/tag/v1.13.1",
             apkUrl = null,
             apkName = null,
             apkSizeBytes = 0L,

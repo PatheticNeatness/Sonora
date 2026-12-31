@@ -113,7 +113,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
-import com.sonora.music.SonoraApp
+import com.sonora.music.TaktApp
 import com.sonora.music.core.Album
 import com.sonora.music.core.Artist
 import com.sonora.music.core.ChromeBarEffect
@@ -161,7 +161,7 @@ private data class TabSpec(val label: String, val icon: ImageVector)
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SonoraPillNav(
+private fun TaktPillNav(
     tabs: List<TabSpec>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
@@ -343,9 +343,9 @@ private fun ScreenLayer(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SonoraRoot() {
+fun TaktRoot() {
     val context = LocalContext.current
-    val container = remember { (context.applicationContext as SonoraApp).container }
+    val container = remember { (context.applicationContext as TaktApp).container }
     val settings by container.prefs.settings.collectAsStateWithLifecycle()
     val session by container.sessionStore.session.collectAsStateWithLifecycle()
     val currentSong by container.playback.currentSong.collectAsStateWithLifecycle()
@@ -523,7 +523,7 @@ fun SonoraRoot() {
         }
     }
 
-    SonoraTheme(settings) {
+    TaktTheme(settings) {
         val initialScanComplete by container.downloads.initialScanComplete.collectAsStateWithLifecycle()
         if (!initialScanComplete) {
             Surface(
@@ -534,7 +534,7 @@ fun SonoraRoot() {
                     AppLoading()
                 }
             }
-            return@SonoraTheme
+            return@TaktTheme
         }
         val licenses by container.downloads.licenseProgress.collectAsStateWithLifecycle()
         CompositionLocalProvider(LocalStrings provides strings, LocalLicenseProgress provides licenses) {
@@ -1230,7 +1230,7 @@ private fun FloatingBottomChrome(
                     onDismiss = { playback.stopAndClear() },
                 )
             }
-            SonoraPillNav(
+            TaktPillNav(
                 tabs = tabs,
                 selectedIndex = selectedTab,
                 onSelect = onSelectTab,

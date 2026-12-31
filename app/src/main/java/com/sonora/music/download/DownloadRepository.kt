@@ -1315,7 +1315,7 @@ class DownloadRepository(
         message?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() } ?: "Download failed"
 
     companion object {
-        private const val TAG = "SonoraDownload"
+        private const val TAG = "TaktDownload"
         const val OFFLINE_ARTWORK_SIZE = 1200
     }
 }

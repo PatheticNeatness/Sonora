@@ -211,7 +211,7 @@ class LyricsRepository(
 
     companion object {
         const val LYRICS_FILE_NAME = "lyrics.json"
-        private val LRCLIB_USER_AGENT = "Sonora/${BuildConfig.VERSION_NAME} (https://github.com/PatheticNeatness/Sonora)"
+        private val LRCLIB_USER_AGENT = "Takt/${BuildConfig.VERSION_NAME} (https://github.com/PatheticNeatness/Takt)"
 
         private val P_TAG_REGEX = Regex("""<p\b([^>]*)>(.*?)</p>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
         private val ATTR_REGEX = Regex("""([a-zA-Z0-9:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")

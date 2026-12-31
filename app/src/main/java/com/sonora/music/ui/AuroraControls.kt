@@ -47,7 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.sonora.music.SonoraApp
+import com.sonora.music.TaktApp
 import com.sonora.music.core.AuroraSettings
 import com.sonora.music.core.AuroraStyle
 import com.sonora.music.core.AuroraTuning
@@ -62,7 +62,7 @@ import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-internal fun auroraActiveSummary(tuning: AuroraTuning, s: SonoraStrings): String = when {
+internal fun auroraActiveSummary(tuning: AuroraTuning, s: TaktStrings): String = when {
     tuning.isV2 -> "Aurora 2.0 · ${tuning.style.label(s)}"
     tuning.intensity > 0 -> "Aurora · ${tuning.intensity}%"
     tuning.hasEqOrCorrection -> "Aurora · EQ"
@@ -450,7 +450,7 @@ internal fun AuroraControls(settings: AuroraSettings, change: (AuroraSettings) -
     val scheme = MaterialTheme.colorScheme
     val view = LocalView.current
     val t = settings.tuning
-    val playback = (LocalContext.current.applicationContext as SonoraApp).container.playback
+    val playback = (LocalContext.current.applicationContext as TaktApp).container.playback
     val routes = playback.auroraRoutes
     LaunchedEffect(t.isV2) {
         if (t.isV2) routes.refresh()
@@ -1089,7 +1089,7 @@ private fun ProfileControls(a: AuroraSettings, change: (AuroraSettings) -> Unit)
     }
 }
 
-internal fun AuroraStyle.label(s: SonoraStrings) = when (this) {
+internal fun AuroraStyle.label(s: TaktStrings) = when (this) {
     AuroraStyle.ORIGINAL -> "Aurora 1.0"
     AuroraStyle.ADAPTIVE -> s.audioText("Adaptive", "Адаптивный", "Adaptatif", "적응형")
     AuroraStyle.REFERENCE -> s.audioText("Reference", "Эталонный", "Référence", "레퍼런스")
@@ -1100,7 +1100,7 @@ internal fun AuroraStyle.label(s: SonoraStrings) = when (this) {
     AuroraStyle.CUSTOM -> s.audioText("Custom", "Свой", "Personnalisé", "사용자 설정")
 }
 
-internal fun AuroraStyle.description(s: SonoraStrings) = when (this) {
+internal fun AuroraStyle.description(s: TaktStrings) = when (this) {
     AuroraStyle.ORIGINAL -> s.audioText(
         "Classic Aurora 1.0 adaptive tuning.",
         "Классическая адаптивная настройка Aurora 1.0.",

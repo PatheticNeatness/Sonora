@@ -282,10 +282,10 @@ class WidevineMediaDrm(private val uuid: UUID) : ExoMediaDrm {
     override fun getCryptoType(): Int = delegate.cryptoType
 
     companion object {
-        private const val TAG = "SonoraDrm"
+        private const val TAG = "TaktDrm"
         private const val SECURITY_LEVEL = "securityLevel"
         private const val LEVEL_L3 = "L3"
-        private const val FAILED_PROVISION_PREFIX = "sonora-widevine://provision-failed?reason="
+        private const val FAILED_PROVISION_PREFIX = "takt-widevine://provision-failed?reason="
 
         /**
          * Throws a plain [IllegalStateException] (not a MediaDrmCallbackException) for a marked

@@ -3,8 +3,11 @@ package com.sonora.music
 import androidx.compose.ui.graphics.Color
 import com.sonora.music.api.AppleMusicApi
 import com.sonora.music.core.AlbumPopularTracks
+import com.sonora.music.core.AppIconManager
+import com.sonora.music.core.AppIconOption
 import com.sonora.music.core.AppLanguage
 import com.sonora.music.core.AppPrefsBackup
+import com.sonora.music.core.ExpressiveSeedPalette
 import com.sonora.music.core.OfflineKind
 import com.sonora.music.core.OfflineTrack
 import com.sonora.music.core.Playlist
@@ -383,5 +386,17 @@ class UiNavigationAndGestureTest {
 
         val ordered = merged.sortedWithPinned(listOf("p.3"), PlaylistSortOption.TITLE_ASC)
         assertEquals(listOf("p.3", "p.2", "p.1"), ordered.map { it.id })
+    }
+
+    @Test
+    fun taktIconOptionsAndComponentNamespaceResolveCleanly() {
+        assertEquals(listOf(AppIconOption.DEFAULT, AppIconOption.DARK, AppIconOption.VELORA), AppIconOption.entries)
+        assertEquals(AppIconOption.DEFAULT, AppIconOption.fromStoredName(null))
+        assertEquals(AppIconOption.DARK, AppIconOption.fromStoredName("DARK_PRISM"))
+        assertEquals(AppIconOption.VELORA, AppIconOption.fromStoredName("AURORA"))
+        assertEquals(AppIconOption.VELORA, AppIconOption.fromStoredName("VELORA"))
+        assertEquals("com.sonora.music", AppIconManager.componentNamespace)
+        assertEquals(ExpressiveSeedPalette.TAKT.name, AppPrefsBackup().expressiveSeedPalette)
+        assertEquals("Takt", stringsFor(AppLanguage.ENGLISH).expressiveSeedLabel(ExpressiveSeedPalette.TAKT))
     }
 }

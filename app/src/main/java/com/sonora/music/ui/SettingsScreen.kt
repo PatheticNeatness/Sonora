@@ -345,7 +345,7 @@ fun SettingsScreen(
 
     fun signOut(includeNative: Boolean) {
         confirmSignOut = false
-        (context.applicationContext as com.sonora.music.SonoraApp).container.authManager.signOut()
+        (context.applicationContext as com.sonora.music.TaktApp).container.authManager.signOut()
         scope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 val cleared = runCatching { clearWebViewCookies() }
@@ -982,7 +982,7 @@ fun SettingsScreen(
                             val availableUpdate = updateState as? UpdateState.Available
                             val updatesSummary = availableUpdate?.let {
                                 strings.updateAvailableTitle(it.release.version)
-                            } ?: "Sonora v${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}"
+                            } ?: "Takt v${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}"
                             SettingsCategoryCard(
                                 icon = Icons.Rounded.SystemUpdate,
                                 title = strings.sectionUpdatesAbout,
@@ -1171,7 +1171,7 @@ fun SettingsScreen(
                                     }
                                 }
                                 Text(
-                                    text = "Apple only issues lossless ALAC keys to native apps. Sonora uses an on-device FairPlay helper (amcore-hiro-go, AGPL-3.0) with 2FA; the session stays in app-private storage. Used for lossless streaming and downloads when available.",
+                                    text = "Apple only issues lossless ALAC keys to native apps. Takt uses an on-device FairPlay helper (amcore-hiro-go, AGPL-3.0) with 2FA; the session stays in app-private storage. Used for lossless streaming and downloads when available.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -2086,7 +2086,7 @@ fun SettingsScreen(
                                     onClick = {
                                         val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
                                             .format(java.util.Date())
-                                        exportDocumentLauncher.launch("Sonora-backup-$stamp.zip")
+                                        exportDocumentLauncher.launch("Takt-backup-$stamp.zip")
                                     },
                                     enabled = !backupBusy && exportOptions.hasAnySelection,
                                     modifier = Modifier.fillMaxWidth(),
@@ -2326,7 +2326,7 @@ fun SettingsScreen(
                                 ) {
                                     Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Sonora v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text("Takt v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         Text(
                                             buildString {
                                                 append("Build ${BuildConfig.VERSION_CODE}")
@@ -3281,7 +3281,7 @@ private fun FloatingBarsLivePreview(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Sonora",
+                                        text = "Takt",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = miniFg,

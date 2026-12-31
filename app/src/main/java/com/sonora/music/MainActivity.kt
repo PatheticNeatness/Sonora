@@ -4,20 +4,20 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.sonora.music.ui.SonoraRoot
+import com.sonora.music.ui.TaktRoot
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        (application as SonoraApp).container.prefs.syncAutoTheme()
+        (application as TaktApp).container.prefs.syncAutoTheme()
         enableEdgeToEdge()
         setContent {
-            SonoraRoot()
+            TaktRoot()
         }
     }
 
     override fun onResume() {
         super.onResume()
-        (application as SonoraApp).container.prefs.syncAutoTheme()
+        (application as TaktApp).container.prefs.syncAutoTheme()
     }
 }

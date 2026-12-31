@@ -38,7 +38,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.sonora.music.MainActivity
-import com.sonora.music.SonoraApp
+import com.sonora.music.TaktApp
 import com.sonora.music.auth.AppleAuthManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -566,7 +566,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        container = (application as SonoraApp).container
+        container = (application as TaktApp).container
 
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         if (audioManager != null) {
@@ -586,7 +586,7 @@ class PlaybackService : MediaSessionService() {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(AppleAuthManager.DESKTOP_UA)
             .setAllowCrossProtocolRedirects(true)
-        val dataSourceFactory = SonoraDataSourceFactory(DefaultDataSource.Factory(this, httpFactory))
+        val dataSourceFactory = TaktDataSourceFactory(DefaultDataSource.Factory(this, httpFactory))
         val baseFactory = DefaultMediaSourceFactory(dataSourceFactory).apply {
             setDrmSessionManagerProvider(
                 DrmSessionManagerProvider { mediaItem ->
@@ -720,7 +720,7 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val session = MediaSession.Builder(this, primary.sessionPlayer)
-            .setId("sonora_music")
+            .setId("takt_music")
             .setSessionActivity(openApp)
             .build()
         mediaSession = session

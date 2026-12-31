@@ -7,7 +7,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.util.Log
-import com.sonora.music.SonoraApp
+import com.sonora.music.TaktApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +27,7 @@ class OfflineLicenseJobService : JobService() {
             val manual = params.jobId == MANUAL_ID
             var retry = false
             try {
-                val downloads = (application as SonoraApp).container.downloads
+                val downloads = (application as TaktApp).container.downloads
                 if (manual) retry = downloads.runManualChecks() else downloads.checkMissingLicenses()
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -55,7 +55,7 @@ class OfflineLicenseJobService : JobService() {
     }
 
     companion object {
-        private const val TAG = "SonoraLicenses"
+        private const val TAG = "TaktLicenses"
         private const val JOB_ID = 10101
         private const val MANUAL_ID = 10102
 

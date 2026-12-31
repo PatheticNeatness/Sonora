@@ -1114,7 +1114,7 @@ class MusicRepository(
             clearCover -> " Cover reset."
             else -> ""
         }
-        val message = if (localOnly) "Saved locally in Sonora." else "Playlist updated."
+        val message = if (localOnly) "Saved locally in Takt." else "Playlist updated."
         PlaylistEditResult(!localOnly, message + coverNote)
     }
 
@@ -1126,7 +1126,7 @@ class MusicRepository(
             prefs.removePlaylistPositions(playlistId)
             if (!localOnly) invalidatePlaylistCaches(playlistId)
         }
-        val message = if (localOnly) "Hidden in Sonora." else "Playlist deleted from Apple Music."
+        val message = if (localOnly) "Hidden in Takt." else "Playlist deleted from Apple Music."
         PlaylistDeleteResult(!localOnly, message)
     }
 
@@ -1176,7 +1176,7 @@ class MusicRepository(
         }
         PlaylistEditResult(
             syncedRemote = syncedRemote,
-            message = if (syncedRemote) "Playlist order updated." else "Order saved in Sonora.",
+            message = if (syncedRemote) "Playlist order updated." else "Order saved in Takt.",
         )
     }
 

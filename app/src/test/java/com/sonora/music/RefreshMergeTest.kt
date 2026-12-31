@@ -46,8 +46,8 @@ class RefreshMergeTest {
 
     @Test
     fun localArtworkVersionBusterIsNotTreatedAsSimilar() {
-        val oldCover = "file:///data/user/0/com.sonora.music/files/offline/1/cover.jpg?v=1"
-        val newCover = "file:///data/user/0/com.sonora.music/files/offline/1/cover.jpg?v=2"
+        val oldCover = "file:///data/user/0/com.takt.music/files/offline/1/cover.jpg?v=1"
+        val newCover = "file:///data/user/0/com.takt.music/files/offline/1/cover.jpg?v=2"
         assertFalse(sameArtworkUrl(oldCover, newCover))
         assertTrue(sameArtworkUrl(oldCover, oldCover))
     }

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Luminous vermilion-coral beat bars -->
+    <path android:pathData="M32.5,31 L40.5,31 A4.5,4.5 0 0,1 40.5,40 L32.5,40 A4.5,4.5 0 0,1 32.5,31 Z M36,49.5 A4.5,4.5 0 0,1 45,49.5 L45,63.5 A4.5,4.5 0 0,1 36,63.5 Z M49.5,35.5 A4.5,4.5 0 0,1 58.5,35.5 L58.5,72.5 A4.5,4.5 0 0,1 49.5,72.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="32"
+                android:startY="31"
+                android:endX="58"
+                android:endY="77">
+                <item android:offset="0.0" android:color="#FF724F" />
+                <item android:offset="1.0" android:color="#F05132" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp warm silver-cream right bars for high contrast on dark background -->
+    <path android:pathData="M67.5,31 L75.5,31 A4.5,4.5 0 0,1 75.5,40 L67.5,40 A4.5,4.5 0 0,1 67.5,31 Z M63,49.5 A4.5,4.5 0 0,1 72,49.5 L72,63.5 A4.5,4.5 0 0,1 63,63.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="63"
+                android:startY="31"
+                android:endX="80"
+                android:endY="68">
+                <item android:offset="0.0" android:color="#F5F1E8" />
+                <item android:offset="1.0" android:color="#CFD6E0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

@@ -19,7 +19,7 @@ import com.sonora.music.core.ThemeMode
 import java.util.Locale
 
 @Immutable
-class SonoraStrings(
+class TaktStrings(
     val languageCode: String,
     // Navigation & common actions
     val tabHome: String,
@@ -702,10 +702,10 @@ class SonoraStrings(
 
     val syncNotificationTitle: String
         get() = when (languageCode) {
-            "ru" -> "Синхронизация Sonora"
-            "fr" -> "Synchronisation Sonora"
-            "ko" -> "Sonora 동기화"
-            else -> "Syncing Sonora"
+            "ru" -> "Синхронизация Takt"
+            "fr" -> "Synchronisation Takt"
+            "ko" -> "Takt 동기화"
+            else -> "Syncing Takt"
         }
 
     fun formatLastSynced(timestampMs: Long?, nowMs: Long = System.currentTimeMillis()): String? {
@@ -891,7 +891,7 @@ class SonoraStrings(
         }
 
     fun expressiveSeedLabel(palette: ExpressiveSeedPalette): String = when (palette) {
-        ExpressiveSeedPalette.SONORA -> "Sonora"
+        ExpressiveSeedPalette.TAKT -> "Takt"
         ExpressiveSeedPalette.CORAL -> when (languageCode) {
             "ru" -> "Коралл"
             "fr" -> "Corail"
@@ -1201,10 +1201,10 @@ class SonoraStrings(
 
     val playlistOrderSavedLocal: String
         get() = when (languageCode) {
-            "ru" -> "Порядок сохранён в Sonora."
-            "fr" -> "Ordre enregistré dans Sonora."
-            "ko" -> "Sonora에 순서가 저장되었습니다."
-            else -> "Order saved in Sonora."
+            "ru" -> "Порядок сохранён в Takt."
+            "fr" -> "Ordre enregistré dans Takt."
+            "ko" -> "Takt에 순서가 저장되었습니다."
+            else -> "Order saved in Takt."
         }
 
     val playlistOrderResetNotice: String
@@ -1614,10 +1614,10 @@ class SonoraStrings(
 
     val removePlaylistConfirmMessage: String
         get() = when (languageCode) {
-            "ru" -> "Удалить плейлист из медиатеки Apple Music или только скрыть его в Sonora?"
-            "fr" -> "Supprimer cette playlist de la bibliothèque Apple Music ou la masquer uniquement dans Sonora ?"
-            "ko" -> "Apple Music 보관함에서 삭제할까요, 아니면 Sonora에서만 숨길까요?"
-            else -> "Delete this playlist from Apple Music or just hide it in Sonora?"
+            "ru" -> "Удалить плейлист из медиатеки Apple Music или только скрыть его в Takt?"
+            "fr" -> "Supprimer cette playlist de la bibliothèque Apple Music ou la masquer uniquement dans Takt ?"
+            "ko" -> "Apple Music 보관함에서 삭제할까요, 아니면 Takt에서만 숨길까요?"
+            else -> "Delete this playlist from Apple Music or just hide it in Takt?"
         }
 
     fun removePlaylistDownloadsConfirmText(title: String): String = when (languageCode) {
@@ -1629,18 +1629,18 @@ class SonoraStrings(
 
     val hideLocally: String
         get() = when (languageCode) {
-            "ru" -> "Скрыть в Sonora"
-            "fr" -> "Masquer dans Sonora"
-            "ko" -> "Sonora에서 숨기기"
-            else -> "Hide in Sonora"
+            "ru" -> "Скрыть в Takt"
+            "fr" -> "Masquer dans Takt"
+            "ko" -> "Takt에서 숨기기"
+            else -> "Hide in Takt"
         }
 
     val saveLocally: String
         get() = when (languageCode) {
-            "ru" -> "Сохранить только в Sonora"
-            "fr" -> "Enregistrer dans Sonora uniquement"
-            "ko" -> "Sonora에만 저장"
-            else -> "Save only in Sonora"
+            "ru" -> "Сохранить только в Takt"
+            "fr" -> "Enregistrer dans Takt uniquement"
+            "ko" -> "Takt에만 저장"
+            else -> "Save only in Takt"
         }
 
     val playlistSearchIncomplete: String
@@ -2034,10 +2034,10 @@ class SonoraStrings(
 
     val backupExportSectionSubtitle: String
         get() = when (languageCode) {
-            "ru" -> "Сохраните переносимый архив .zip, чтобы перенести Sonora на другое устройство или переустановить без потери данных."
-            "fr" -> "Enregistrez une archive .zip portable pour transférer Sonora vers un autre appareil ou réinstaller sans perte."
+            "ru" -> "Сохраните переносимый архив .zip, чтобы перенести Takt на другое устройство или переустановить без потери данных."
+            "fr" -> "Enregistrez une archive .zip portable pour transférer Takt vers un autre appareil ou réinstaller sans perte."
             "ko" -> "다른 기기로 옮기거나 안전하게 재설치할 수 있도록 휴대용 .zip 백업 파일을 저장합니다."
-            else -> "Save a portable .zip archive to move Sonora to another device or reinstall safely."
+            else -> "Save a portable .zip archive to move Takt to another device or reinstall safely."
         }
 
     val backupOptionSettingsTitle: String
@@ -2246,10 +2246,10 @@ class SonoraStrings(
 
     val backupImportSectionSubtitle: String
         get() = when (languageCode) {
-            "ru" -> "Выберите архив Sonora (.zip), чтобы сначала посмотреть его содержимое, а затем восстановить."
-            "fr" -> "Sélectionnez une archive Sonora (.zip) pour vérifier son contenu avant de restaurer."
-            "ko" -> "Sonora .zip 백업 파일을 선택해 내용을 먼저 확인한 뒤 복원할 수 있습니다."
-            else -> "Pick a Sonora .zip backup to preview its contents before restoring."
+            "ru" -> "Выберите архив Takt (.zip), чтобы сначала посмотреть его содержимое, а затем восстановить."
+            "fr" -> "Sélectionnez une archive Takt (.zip) pour vérifier son contenu avant de restaurer."
+            "ko" -> "Takt .zip 백업 파일을 선택해 내용을 먼저 확인한 뒤 복원할 수 있습니다."
+            else -> "Pick a Takt .zip backup to preview its contents before restoring."
         }
 
     val backupImportButton: String
@@ -2293,10 +2293,10 @@ class SonoraStrings(
         }
 
     fun backupManifestCreated(appVersion: String, dateText: String): String = when (languageCode) {
-        "ru" -> "Создано в Sonora v$appVersion · $dateText"
-        "fr" -> "Créée avec Sonora v$appVersion · $dateText"
-        "ko" -> "Sonora v${appVersion}에서 생성됨 · $dateText"
-        else -> "Created with Sonora v$appVersion · $dateText"
+        "ru" -> "Создано в Takt v$appVersion · $dateText"
+        "fr" -> "Créée avec Takt v$appVersion · $dateText"
+        "ko" -> "Takt v${appVersion}에서 생성됨 · $dateText"
+        else -> "Created with Takt v$appVersion · $dateText"
     }
 
     fun backupManifestSessionLine(storefront: String?): String = when (languageCode) {
@@ -3225,10 +3225,10 @@ class SonoraStrings(
 
     val outputBluetoothDisclaimer: String
         get() = when (languageCode) {
-            "ru" -> "Android скрывает активный Bluetooth-кодек и разрядность от приложений (показывая заглушку 16-bit / 48 kHz). Реальный кодек (LDAC / LHDC / aptX / AAC) задаётся в настройках Bluetooth; Sonora передаёт в микшер Float 32-bit PCM."
-            "fr" -> "Android masque aux apps le codec et la résolution Bluetooth A2DP actifs (en renvoyant un profil virtuel 16-bit / 48 kHz). Le vrai codec (LDAC / LHDC / aptX / AAC) se règle dans les paramètres Bluetooth ; Sonora envoie du PCM Float 32-bit au mixeur."
-            "ko" -> "Android는 앱에 실제 Bluetooth A2DP 코덱과 비트 심도를 공개하지 않고 가상의 16-bit / 48 kHz 값만 반환합니다. 실제 LDAC / LHDC / aptX / AAC 음질은 Bluetooth 설정에서 관리되며, Sonora는 시스템 믹서에 Float 32-bit PCM을 전송합니다."
-            else -> "Android hides the active Bluetooth A2DP codec and sample rate from apps (exposing only a virtual 16-bit / 48 kHz stub). Actual LDAC / LHDC / aptX / AAC quality is controlled in Bluetooth settings; Sonora sends Float 32-bit PCM to the system mixer."
+            "ru" -> "Android скрывает активный Bluetooth-кодек и разрядность от приложений (показывая заглушку 16-bit / 48 kHz). Реальный кодек (LDAC / LHDC / aptX / AAC) задаётся в настройках Bluetooth; Takt передаёт в микшер Float 32-bit PCM."
+            "fr" -> "Android masque aux apps le codec et la résolution Bluetooth A2DP actifs (en renvoyant un profil virtuel 16-bit / 48 kHz). Le vrai codec (LDAC / LHDC / aptX / AAC) se règle dans les paramètres Bluetooth ; Takt envoie du PCM Float 32-bit au mixeur."
+            "ko" -> "Android는 앱에 실제 Bluetooth A2DP 코덱과 비트 심도를 공개하지 않고 가상의 16-bit / 48 kHz 값만 반환합니다. 실제 LDAC / LHDC / aptX / AAC 음질은 Bluetooth 설정에서 관리되며, Takt는 시스템 믹서에 Float 32-bit PCM을 전송합니다."
+            else -> "Android hides the active Bluetooth A2DP codec and sample rate from apps (exposing only a virtual 16-bit / 48 kHz stub). Actual LDAC / LHDC / aptX / AAC quality is controlled in Bluetooth settings; Takt sends Float 32-bit PCM to the system mixer."
         }
 
     val openBluetoothSettings: String
@@ -3778,7 +3778,7 @@ class SonoraStrings(
         }
 }
 
-val EnglishStrings = SonoraStrings(
+val EnglishStrings = TaktStrings(
     languageCode = "en",
     tabHome = "Home",
     tabSearch = "Search",
@@ -3981,10 +3981,10 @@ val EnglishStrings = SonoraStrings(
     storefrontRegionHint = "Charts & catalog region",
     chooseStorefront = "Choose storefront",
     checkUpdatesStartupTitle = "Check for updates on open",
-    checkUpdatesStartupSubtitle = "Automatically check GitHub Releases when opening Sonora",
+    checkUpdatesStartupSubtitle = "Automatically check GitHub Releases when opening Takt",
     checkingReleases = "Checking GitHub Releases…",
     upToDate = "Up to date",
-    updateAvailableGeneric = "A newer version of Sonora is available on GitHub.",
+    updateAvailableGeneric = "A newer version of Takt is available on GitHub.",
     readyToInstallTitle = "Ready to install",
     readyToInstallMessage = "The update APK has finished downloading.",
     aboutFooter = "Native Material 3 Expressive player for Apple Music. Web sign-in stays on Apple's page and sessions are encrypted with Android Keystore. Not affiliated with Apple Inc.",
@@ -4044,7 +4044,7 @@ val EnglishStrings = SonoraStrings(
     qualityHiResDetail = "ALAC up to 24-bit / 192 kHz",
 )
 
-val RussianStrings = SonoraStrings(
+val RussianStrings = TaktStrings(
     languageCode = "ru",
     tabHome = "Главная",
     tabSearch = "Поиск",
@@ -4247,10 +4247,10 @@ val RussianStrings = SonoraStrings(
     storefrontRegionHint = "Регион чартов и каталога",
     chooseStorefront = "Выберите регион",
     checkUpdatesStartupTitle = "Проверять обновления при открытии",
-    checkUpdatesStartupSubtitle = "Автоматически проверять релизы на GitHub при открытии Sonora",
+    checkUpdatesStartupSubtitle = "Автоматически проверять релизы на GitHub при открытии Takt",
     checkingReleases = "Проверка релизов на GitHub…",
     upToDate = "Установлена последняя версия",
-    updateAvailableGeneric = "На GitHub доступна новая версия Sonora.",
+    updateAvailableGeneric = "На GitHub доступна новая версия Takt.",
     readyToInstallTitle = "Готово к установке",
     readyToInstallMessage = "APK-файл обновления успешно загружен.",
     aboutFooter = "Нативный плеер для Apple Music в стиле Material 3 Expressive. Веб-вход проходит на странице Apple, сессии шифруются в Android Keystore. Не связано с Apple Inc.",
@@ -4310,7 +4310,7 @@ val RussianStrings = SonoraStrings(
     qualityHiResDetail = "ALAC до 24 бит / 192 кГц",
 )
 
-val FrenchStrings = SonoraStrings(
+val FrenchStrings = TaktStrings(
     languageCode = "fr",
     tabHome = "Accueil",
     tabSearch = "Rechercher",
@@ -4513,10 +4513,10 @@ val FrenchStrings = SonoraStrings(
     storefrontRegionHint = "Région des classements et du catalogue",
     chooseStorefront = "Choisir la région",
     checkUpdatesStartupTitle = "Vérifier les mises à jour à l'ouverture",
-    checkUpdatesStartupSubtitle = "Vérifier automatiquement GitHub Releases à l'ouverture de Sonora",
+    checkUpdatesStartupSubtitle = "Vérifier automatiquement GitHub Releases à l'ouverture de Takt",
     checkingReleases = "Vérification sur GitHub Releases…",
     upToDate = "À jour",
-    updateAvailableGeneric = "Une nouvelle version de Sonora est disponible sur GitHub.",
+    updateAvailableGeneric = "Une nouvelle version de Takt est disponible sur GitHub.",
     readyToInstallTitle = "Prêt à installer",
     readyToInstallMessage = "Le fichier APK de mise à jour est téléchargé.",
     aboutFooter = "Lecteur natif Material 3 Expressive pour Apple Music. La connexion web reste sur la page d'Apple et les sessions sont chiffrées via Android Keystore. Non affilié à Apple Inc.",
@@ -4576,7 +4576,7 @@ val FrenchStrings = SonoraStrings(
     qualityHiResDetail = "ALAC jusqu'à 24 bits / 192 kHz",
 )
 
-val KoreanStrings = SonoraStrings(
+val KoreanStrings = TaktStrings(
     languageCode = "ko",
     tabHome = "홈",
     tabSearch = "검색",
@@ -4779,10 +4779,10 @@ val KoreanStrings = SonoraStrings(
     storefrontRegionHint = "차트 및 카탈로그 지역",
     chooseStorefront = "지역 선택",
     checkUpdatesStartupTitle = "앱 열 때 업데이트 확인",
-    checkUpdatesStartupSubtitle = "Sonora를 열 때마다 자동으로 GitHub 릴리스를 확인합니다",
+    checkUpdatesStartupSubtitle = "Takt를 열 때마다 자동으로 GitHub 릴리스를 확인합니다",
     checkingReleases = "GitHub 릴리스 확인 중…",
     upToDate = "최신 버전입니다",
-    updateAvailableGeneric = "GitHub에 새 버전의 Sonora가 있습니다.",
+    updateAvailableGeneric = "GitHub에 새 버전의 Takt가 있습니다.",
     readyToInstallTitle = "설치 준비 완료",
     readyToInstallMessage = "업데이트 APK 다운로드가 완료되었습니다.",
     aboutFooter = "Apple Music용 네이티브 Material 3 Expressive 플레이어입니다. 웹 로그인은 Apple 페이지에서 진행되며 세션은 Android Keystore로 암호화됩니다. Apple Inc.와 제휴하지 않습니다.",
@@ -4852,7 +4852,7 @@ fun resolveAppLanguage(selected: AppLanguage, locale: Locale = Locale.getDefault
     }
 }
 
-fun stringsFor(selected: AppLanguage, locale: Locale = Locale.getDefault()): SonoraStrings =
+fun stringsFor(selected: AppLanguage, locale: Locale = Locale.getDefault()): TaktStrings =
     when (resolveAppLanguage(selected, locale)) {
         AppLanguage.RUSSIAN -> RussianStrings
         AppLanguage.FRENCH -> FrenchStrings
