@@ -16,6 +16,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +50,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
@@ -155,9 +158,45 @@ private enum class BottomTab { HOME, SEARCH, LIBRARY, DOWNLOADS, HISTORY }
 
 private data class TabSpec(val label: String, val icon: ImageVector)
 
+internal data class PillNavMetrics(
+    val barHeightDp: Int,
+    val outerPaddingDp: Int,
+    val activePillHeightDp: Int,
+    val maxBarWidthDp: Int,
+    val selectedWeight: Float,
+)
+
+internal fun pillNavMetricsForTabCount(tabCount: Int): PillNavMetrics {
+    val clamped = tabCount.coerceIn(2, 5)
+    return when {
+        clamped >= 5 -> PillNavMetrics(
+            barHeightDp = 64,
+            outerPaddingDp = 6,
+            activePillHeightDp = 52,
+            maxBarWidthDp = 380,
+            selectedWeight = 2.65f,
+        )
+        clamped == 4 -> PillNavMetrics(
+            barHeightDp = 64,
+            outerPaddingDp = 6,
+            activePillHeightDp = 52,
+            maxBarWidthDp = 348,
+            selectedWeight = 2.20f,
+        )
+        else -> PillNavMetrics(
+            barHeightDp = 64,
+            outerPaddingDp = 6,
+            activePillHeightDp = 52,
+            maxBarWidthDp = 296,
+            selectedWeight = 1.95f,
+        )
+    }
+}
+
 /**
- * Floating capsule navigator in the style of Expressive Weather: the active destination
- * expands into a primary-colored pill with its label, while the others stay as icons.
+ * Floating capsule navigator with concentric outer/inner pill geometry and equal slot rhythm:
+ * the active destination expands smoothly into a labeled pill while the remaining tabs stay
+ * evenly distributed across symmetric icon slots.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -212,9 +251,14 @@ private fun TaktPillNav(
     }
     val unselectedColor by animateColorAsState(effectiveColors.secondaryContent, tween(280), label = "pillUnselectedFg")
     val pillBorder = outlineSpec?.let { (widthDp, borderColor) -> BorderStroke(widthDp.dp, borderColor) }
+    val metrics = remember(tabs.size) { pillNavMetricsForTabCount(tabs.size) }
     val compact = tabs.size >= 5
     Surface(
-        modifier = modifier.padding(horizontal = 10.dp).height(64.dp),
+        modifier = modifier
+            .padding(horizontal = 16.dp)
+            .widthIn(max = metrics.maxBarWidthDp.dp)
+            .fillMaxWidth()
+            .height(metrics.barHeightDp.dp),
         shape = CircleShape,
         color = if (useArtworkTint) Color.Transparent else effectiveColors.container,
         contentColor = unselectedColor,
@@ -222,7 +266,7 @@ private fun TaktPillNav(
         shadowElevation = if (isTranslucent) 0.dp else 8.dp,
         tonalElevation = if (useArtworkTint) 0.dp else 3.dp,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (useArtworkTint) {
                 MiniPlayerArtworkBackground(
                     palette = palette,
@@ -234,12 +278,18 @@ private fun TaktPillNav(
                 )
             }
             Row(
-                modifier = Modifier.padding(horizontal = if (compact) 5.dp else 6.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(metrics.outerPaddingDp.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp),
             ) {
                 tabs.forEachIndexed { index, spec ->
                     val isSelected = index == selectedIndex
+                    val slotWeight by animateFloatAsState(
+                        targetValue = if (isSelected) metrics.selectedWeight else 1f,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
+                        label = "pillNavSlotWeight",
+                    )
                     PillNavButton(
                         spec = spec,
                         selected = isSelected,
@@ -248,7 +298,9 @@ private fun TaktPillNav(
                         selectedFgColor = selectedFg,
                         unselectedContentColor = unselectedColor,
                         onClick = { onSelect(index) },
-                        modifier = if (isSelected) Modifier.weight(1f, fill = false) else Modifier,
+                        modifier = Modifier
+                            .weight(slotWeight)
+                            .fillMaxHeight(),
                     )
                 }
             }
@@ -285,29 +337,30 @@ private fun PillNavButton(
         shape = CircleShape,
         color = bg,
         contentColor = fg,
-        modifier = modifier.height(48.dp).semantics {
+        modifier = modifier.semantics {
             role = Role.Tab
             this.selected = selected
         },
     ) {
-        val horizontalPad = when {
-            selected && compact -> 12.dp
-            selected -> 15.dp
-            compact -> 9.dp
-            else -> 11.dp
-        }
         Row(
-            modifier = Modifier.padding(horizontal = horizontalPad),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (selected) 10.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
         ) {
-            Icon(spec.icon, contentDescription = spec.label, modifier = Modifier.size(24.dp))
+            Icon(
+                spec.icon,
+                contentDescription = spec.label,
+                modifier = Modifier.size(if (compact) 22.dp else 24.dp),
+            )
             AnimatedVisibility(
                 visible = selected,
-                enter = expandHorizontally(spatial) + fadeIn(),
-                exit = shrinkHorizontally(spatial) + fadeOut(),
+                enter = expandHorizontally(spatial) + fadeIn(tween(170, delayMillis = 35)),
+                exit = shrinkHorizontally(spatial) + fadeOut(tween(85)),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.width(if (compact) 5.dp else 6.dp))
+                    Spacer(Modifier.width(if (compact) 6.dp else 7.dp))
                     Text(
                         text = spec.label,
                         style = MaterialTheme.typography.labelLargeEmphasized,

@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -3331,14 +3332,18 @@ private fun FloatingBarsLivePreview(
                 }
 
                 // Live Floating Bottom Navigation Pill Preview
+                val previewNavMetrics = remember(bottomBarTabCount) { pillNavMetricsForTabCount(bottomBarTabCount) }
                 Surface(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .height(44.dp),
                     shape = CircleShape,
                     color = if (bottomArtworkActive) Color.Transparent else bottomBg,
                     contentColor = bottomSub,
                     border = previewBottomBorder,
                     tonalElevation = if (bottomArtworkActive) 0.dp else 3.dp,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         if (bottomArtworkActive) {
                             MiniPlayerArtworkBackground(
                                 palette = samplePalette,
@@ -3350,25 +3355,41 @@ private fun FloatingBarsLivePreview(
                             )
                         }
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Surface(
+                                modifier = Modifier
+                                    .weight(previewNavMetrics.selectedWeight)
+                                    .fillMaxHeight(),
                                 shape = CircleShape,
                                 color = pillBg,
                                 contentColor = pillFg,
                             ) {
-                                Text(
-                                    text = strings.tabHome,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = pillFg,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = strings.tabHome,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = pillFg,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                    )
+                                }
                             }
                             repeat((bottomBarTabCount - 1).coerceAtLeast(1)) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(bottomSub.copy(alpha = 0.7f)))
+                                }
                             }
                         }
                     }

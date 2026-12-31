@@ -25,6 +25,7 @@ import com.takt.music.ui.ArtworkColorPalette
 import com.takt.music.ui.filterLibrarySongs
 import com.takt.music.ui.liftForPassedAccent
 import com.takt.music.ui.nextNowPlayingDismissOffset
+import com.takt.music.ui.pillNavMetricsForTabCount
 import com.takt.music.ui.resolvePassedEffectColors
 import com.takt.music.ui.resolveSoftGlideDirectDeltaPx
 import com.takt.music.ui.resolveSoftGlidePreRollPx
@@ -398,5 +399,20 @@ class UiNavigationAndGestureTest {
         assertEquals("com.takt.music", AppIconManager.componentNamespace)
         assertEquals(ExpressiveSeedPalette.TAKT.name, AppPrefsBackup().expressiveSeedPalette)
         assertEquals("Takt", stringsFor(AppLanguage.ENGLISH).expressiveSeedLabel(ExpressiveSeedPalette.TAKT))
+    }
+
+    @Test
+    fun pillNavMetricsKeepConcentricGeometryAndProportionalSlotsAcrossTabCounts() {
+        for (tabs in 3..5) {
+            val m = pillNavMetricsForTabCount(tabs)
+            assertEquals(m.barHeightDp, m.activePillHeightDp + m.outerPaddingDp * 2)
+            assertTrue(m.selectedWeight > 1.5f)
+            val interiorWidth = m.maxBarWidthDp - m.outerPaddingDp * 2
+            val totalWeight = m.selectedWeight + (tabs - 1)
+            val unselectedSlot = interiorWidth / totalWeight
+            assertTrue("Unselected slot too narrow for $tabs tabs: $unselectedSlot", unselectedSlot >= 48f)
+            val activePillWidth = interiorWidth * (m.selectedWeight / totalWeight)
+            assertTrue("Active pill too narrow for $tabs tabs: $activePillWidth", activePillWidth >= 125f)
+        }
     }
 }
