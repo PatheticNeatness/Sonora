@@ -2,16 +2,53 @@ package com.takt.music
 
 import androidx.compose.ui.graphics.luminance
 import com.takt.music.ui.ArtworkColorPalette
+import com.takt.music.ui.BarFlow
+import com.takt.music.ui.playerLightPosition
 import com.takt.music.ui.artworkHighlight
 import com.takt.music.ui.barLightCenter
 import com.takt.music.ui.extractPaletteFromArgb
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.random.Random
 import org.junit.Assert.*
 import org.junit.Test
 
 class ArtworkPaletteTest {
     private val navy = 0xff02283e.toInt()
     private val green = 0xff00cc44.toInt()
+
+    @Test fun barMotionIsSlowerAndVariesSmoothlyAcrossCycles() {
+        val turn = (2 * PI).toFloat()
+        val starts = mutableSetOf<Float>()
+        repeat(24) { seed ->
+            val flow = BarFlow(Random(seed))
+            assertTrue(flow.lightMs in 10800..13600)
+            fun center(ms: Int): Float {
+                fun phase(period: Int) = turn * (ms % period) / period
+                return barLightCenter(flow.light(phase(flow.lightMs), phase(flow.poolMs), phase(flow.tiltMs)), 1f)
+            }
+            starts += center(0)
+            val samples = (0..60000 step 20).map(::center)
+            assertTrue(samples.max() - samples.min() > 0.84f)
+            assertTrue(samples.zipWithNext().all { (x, y) -> abs(x - y) < 0.008f })
+            assertTrue((0..flow.lightMs step 200).any { abs(center(it) - center(it + flow.lightMs)) > 0.05f })
+            assertEquals(cos(flow.pool(0f, turn)), cos(flow.pool(turn, 0f)), 0.00001f)
+        }
+        assertTrue(starts.size > 20)
+    }
+
+    @Test fun fullscreenHighlightsTraverseTheHeaderAndControlsOutsideTheCover() {
+        for (lower in listOf(false, true)) {
+            val points = (0..360).map {
+                val angle = (it * PI / 180).toFloat()
+                playerLightPosition(angle, angle, lower)
+            }
+            val band = if (lower) 0.63f..0.87f else 0.02f..0.16f
+            assertTrue(points.all { it.y in band && it.x in 0f..1f })
+            assertTrue(points.maxOf { it.x } - points.minOf { it.x } > 0.87f)
+        }
+    }
 
     @Test fun barSweepCrossesMostOfTheBarEvenWithoutAccentColors() {
         for (color in listOf(navy, 0xff888888.toInt(), -1)) {

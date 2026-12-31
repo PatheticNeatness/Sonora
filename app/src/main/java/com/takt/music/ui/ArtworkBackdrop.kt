@@ -3,7 +3,6 @@ package com.takt.music.ui
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
@@ -44,6 +43,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.random.Random
 
 data class ArtworkColorPalette(
     val base: Color,
@@ -132,6 +132,41 @@ internal fun artworkHighlight(primary: Color): Color {
 internal fun barLightCenter(phase: Float, motion: Float) =
     0.5f + 0.43f * artworkTravel(motion) * sin(phase)
 
+// Each bar samples its own timing once. Mixing the three cycles gives smooth variations
+// in speed and direction without generating random coordinates on every frame.
+internal class BarFlow(random: Random = Random.Default) {
+    val lightMs = random.nextInt(10_800, 13_601)
+    val poolMs = random.nextInt(15_300, 19_701)
+    val tiltMs = random.nextInt(22_500, 29_501)
+    private val start = random.nextFloat() * 2f * PI.toFloat()
+    private val offset = random.nextFloat() * 2f * PI.toFloat()
+
+    fun light(a: Float, b: Float, c: Float) = a + start + 0.46f * sin(b + offset) + 0.24f * cos(c)
+    fun pool(b: Float, c: Float) = b + offset + 0.55f * sin(c + start)
+    fun tilt(c: Float) = c + start - offset
+}
+
+internal fun playerLightPosition(a: Float, b: Float, lower: Boolean): Offset =
+    if (lower) Offset(0.5f + 0.45f * sin(a + 0.38f * cos(b)), 0.75f + 0.11f * sin(b))
+    else Offset(0.5f + 0.47f * cos(b + 0.42f * sin(a)), 0.09f + 0.065f * cos(a))
+
+// Keep the dominant light visible above and below the artwork regardless of the
+// source image's centroid. The smaller accent fields still follow cover geometry.
+private fun DrawScope.drawPlayerLight(position: Offset, radius: Float, color: Color) {
+    val center = Offset(position.x * size.width, position.y * size.height)
+    drawCircle(
+        brush = Brush.radialGradient(
+            0f to color.copy(alpha = 0.96f),
+            0.35f to color.copy(alpha = 0.68f),
+            1f to color.copy(alpha = 0f),
+            center = center,
+            radius = radius,
+        ),
+        center = center,
+        radius = radius,
+    )
+}
+
 private fun DrawScope.drawArtworkField(
     field: ArtworkField,
     color: Color,
@@ -178,13 +213,13 @@ fun ArtworkMeshBackground(
     val highlight = remember(primary) { artworkHighlight(primary) }
     val transition = if (animate) rememberInfiniteTransition(label = "npBgFlow") else null
     val phaseAState = transition?.animateFloat(
-        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(14_000, easing = LinearEasing)), label = "phaseA",
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(11_600, easing = LinearEasing)), label = "phaseA",
     )
     val phaseBState = transition?.animateFloat(
-        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(19_000, easing = LinearEasing)), label = "phaseB",
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(15_700, easing = LinearEasing)), label = "phaseB",
     )
     val phaseCState = transition?.animateFloat(
-        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(33_000, easing = LinearEasing)), label = "phaseC",
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(23_300, easing = LinearEasing)), label = "phaseC",
     )
 
     Canvas(modifier = modifier.fillMaxSize()) {
@@ -213,17 +248,20 @@ fun ArtworkMeshBackground(
             ),
         )
 
-        if (animate) {
-            // Carry light below the cover, where the main field is often hidden by the artwork.
-            drawArtworkField(first, highlight, radius * 0.64f, 0.64f,
-                Offset(0.39f * sin(phaseB), 0.12f * cos(phaseA)) * travel, Offset(0.55f, 1f))
-        }
         drawArtworkField(first, blob1Color, radius, 0.88f,
             Offset(0.24f * cos(phaseA), 0.14f * sin(phaseB)) * travel, Offset(0.22f, 0.18f))
         drawArtworkField(second, blob2Color, radius, 0.82f,
             Offset(0.20f * sin(phaseB), 0.18f * cos(phaseC)) * travel, Offset(0.78f, 0.42f))
         drawArtworkField(third, blob3Color, radius, 0.72f,
             Offset(0.30f * sin(phaseC), 0.14f * cos(phaseA)) * travel, Offset(0.35f, 0.76f))
+
+        if (animate) {
+            val spread = minOf(w, h) * 0.48f
+            drawPlayerLight(playerLightPosition(phaseA, phaseB, lower = false),
+                spread * (0.86f + 0.24f * t3), highlight)
+            drawPlayerLight(playerLightPosition(phaseA, phaseC, lower = true),
+                spread * (1.22f - 0.28f * t2), highlight)
+        }
 
         // Subtle scrim guarantees crisp contrast for player text, slider, and queue rows.
         drawRect(
@@ -380,32 +418,15 @@ fun MiniPlayerArtworkBackground(
     // Read infinite transition states inside Canvas draw phase so motion is silky 60-120 FPS
     // without triggering Compose recomposition on every frame, sharing one transition per bar.
     val transition = if (animate && clamped > 0.001f) rememberInfiniteTransition(label = "miniBgFlow") else null
+    val flow = remember { BarFlow() }
     val phaseAState = transition?.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6_400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "miniPhaseA",
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(flow.lightMs, easing = LinearEasing)), label = "miniPhaseA",
     )
     val phaseBState = transition?.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9_200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "miniPhaseB",
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(flow.poolMs, easing = LinearEasing)), label = "miniPhaseB",
     )
     val phaseCState = transition?.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14_200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "miniPhaseC",
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(flow.tiltMs, easing = LinearEasing)), label = "miniPhaseC",
     )
 
     Canvas(modifier = modifier.fillMaxSize()) {
@@ -417,9 +438,12 @@ fun MiniPlayerArtworkBackground(
         drawRect(color = baseContainer.copy(alpha = baseAlpha))
         if (clamped <= 0.001f) return@Canvas
 
-        val phaseA = phaseAState?.value ?: 0.55f
-        val phaseB = phaseBState?.value ?: 2.15f
-        val phaseC = phaseCState?.value ?: 1.25f
+        val a = phaseAState?.value ?: 0f
+        val b = phaseBState?.value ?: 0f
+        val c = phaseCState?.value ?: 0f
+        val phaseA = if (animate) flow.light(a, b, c) else 0.55f
+        val phaseB = if (animate) flow.pool(b, c) else 2.15f
+        val phaseC = if (animate) flow.tilt(c) else 1.25f
 
         val w = size.width
         val h = size.height
@@ -444,14 +468,19 @@ fun MiniPlayerArtworkBackground(
         if (animate) {
             // A broad light band traverses the full height of narrow bars, even for
             // monochrome covers. The tint slider still controls the entire wash.
-            val center = w * barLightCenter(phaseA, motion)
-            val span = w * (0.32f + 0.08f * t3)
+            val center = Offset(w * barLightCenter(phaseA, motion), h * 0.5f)
+            val span = w * (0.28f + 0.14f * t3)
+            val axis = Offset(span, span * 0.65f * cos(phaseC))
             val shade = lerp(base, primary, 0.16f).copy(alpha = tintScale)
             val shoulder = lerp(base, primary, 0.55f).copy(alpha = tintScale)
-            drawRect(brush = Brush.horizontalGradient(
-                colors = listOf(shade, shoulder, blob1Color.copy(alpha = tintScale), shoulder, shade),
-                startX = center - span,
-                endX = center + span,
+            drawRect(brush = Brush.linearGradient(
+                0f to shade,
+                0.24f to shoulder,
+                0.5f to blob1Color.copy(alpha = tintScale),
+                (0.68f + 0.16f * t2) to shoulder,
+                1f to shade,
+                start = center - axis,
+                end = center + axis,
             ))
         } else {
             val leftTint = lerp(base, blob1Color, 0.44f).copy(alpha = tintScale)
@@ -508,10 +537,10 @@ fun MiniPlayerArtworkBackground(
                     val seedX = ((i * 73 + 19) % 100) / 100f
                     val seedY = ((i * 41 + 13) % 86 + 7) / 100f
                     val speed = motion * (0.08f + (i % 3) * 0.04f)
-                    val drift = (phaseC / (2f * PI.toFloat())) * speed
-                    val x = ((seedX + drift) % 1f) * w
+                    val drift = sin(phaseC + i) * speed
+                    val x = ((seedX + drift + 1f) % 1f) * w
                     val y = seedY * h + sin(phaseB + i * 0.9f) * (h * 0.04f)
-                    val twinkle = (sin(phaseA * 1.4f + i * 1.7f) * 0.5f + 0.5f)
+                    val twinkle = (sin(phaseA + i * 1.7f) * 0.5f + 0.5f)
                     val radius = (1.1f + (i % 3) * 0.65f) * density
                     val alpha = (0.18f + 0.64f * twinkle) * clamped
                     drawCircle(
