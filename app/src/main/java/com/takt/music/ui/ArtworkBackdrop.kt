@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -40,6 +41,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Collections
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -388,6 +390,32 @@ internal fun bottomBarActivePillColors(
     }
 }
 
+// Keep all moving colors close to the same perceived lightness. Overlapping pools
+// then reveal the artwork hues without turning one end of the bar into a spotlight.
+internal class BarTones(container: Color, base: Color, primary: Color, secondary: Color, accent: Color, tint: Float) {
+    val surface = lerp(container, lerp(base, primary, 0.52f), tint)
+    private val lightness = surface.convert(ColorSpaces.Oklab).red
+    private fun tone(hue: Color, lift: Float): Color {
+        val lab = hue.convert(ColorSpaces.Oklab)
+        val level = (lightness + lift).coerceIn(0f, 1f)
+        // Saturated colors can clip when converted back to sRGB. Reduce chroma
+        // along the same hue until the displayed lightness matches the target.
+        var chroma = 1f
+        repeat(8) {
+            val result = Color(level, lab.green * chroma, lab.blue * chroma, 1f, ColorSpaces.Oklab)
+                .convert(ColorSpaces.Srgb)
+            if (abs(result.convert(ColorSpaces.Oklab).red - level) < 0.008f) return result
+            chroma *= 0.75f
+        }
+        return Color(level, 0f, 0f, 1f, ColorSpaces.Oklab).convert(ColorSpaces.Srgb)
+    }
+
+    val glow = tone(primary, 0.10f)
+    val wash = tone(primary, 0.055f)
+    val secondaryGlow = tone(secondary, 0.065f)
+    val accentGlow = tone(accent, 0.075f)
+}
+
 /**
  * Compact Apple Music-style ambient mesh background tailored for floating bars (miniplayer &
  * bottom navigation pill). Blends from [baseContainer] toward the cover's extracted [palette]
@@ -413,7 +441,14 @@ fun MiniPlayerArtworkBackground(
     val third = animatedField(palette.accentField, 650)
     val motion by animateFloatAsState(palette.motion, tween(650), label = "miniBgMotion")
 
-    val highlight = remember(primary) { artworkHighlight(primary) }
+    val tintScale = when (effect) {
+        ChromeBarEffect.GLASS -> 0.72f * clamped
+        ChromeBarEffect.COSMOS -> 0.84f * clamped
+        ChromeBarEffect.FLUID, ChromeBarEffect.DEPTH -> clamped
+    }
+    val tones = remember(baseContainer, base, primary, secondary, accent, tintScale) {
+        BarTones(baseContainer, base, primary, secondary, accent, tintScale)
+    }
 
     // Read infinite transition states inside Canvas draw phase so motion is silky 60-120 FPS
     // without triggering Compose recomposition on every frame, sharing one transition per bar.
@@ -435,7 +470,7 @@ fun MiniPlayerArtworkBackground(
             ChromeBarEffect.COSMOS -> 0.64f
             ChromeBarEffect.FLUID, ChromeBarEffect.DEPTH -> 1f
         }
-        drawRect(color = baseContainer.copy(alpha = baseAlpha))
+        drawRect(color = tones.surface.copy(alpha = baseAlpha + (1f - baseAlpha) * tintScale))
         if (clamped <= 0.001f) return@Canvas
 
         val a = phaseAState?.value ?: 0f
@@ -447,60 +482,17 @@ fun MiniPlayerArtworkBackground(
 
         val w = size.width
         val h = size.height
-        val t1 = sin(phaseA) * 0.5f + 0.5f
-        val t2 = cos(phaseB) * 0.5f + 0.5f
-        val t3 = sin(phaseC) * 0.5f + 0.5f
-
-        val tintScale = when (effect) {
-            ChromeBarEffect.GLASS -> 0.72f * clamped
-            ChromeBarEffect.COSMOS -> 0.84f * clamped
-            ChromeBarEffect.FLUID, ChromeBarEffect.DEPTH -> clamped
-        }
-
-        val livelyAccent = lerp(accent, Color.White, 0.16f)
-        val livelyPrimary = lerp(primary, Color.White, 0.08f)
         val travel = if (animate) artworkTravel(motion) else motion
-        val blob1Color = if (animate) lerp(highlight, primary, t2 * 0.45f)
-            else lerp(livelyPrimary, base, t1 * 0.32f)
-        val blob2Color = lerp(secondary, livelyPrimary, t2 * 0.75f)
-        val blob3Color = lerp(livelyAccent, livelyPrimary, t3 * 0.35f)
-
-        if (animate) {
-            // A broad light band traverses the full height of narrow bars, even for
-            // monochrome covers. The tint slider still controls the entire wash.
-            val center = Offset(w * barLightCenter(phaseA, motion), h * 0.5f)
-            val span = w * (0.28f + 0.14f * t3)
-            val axis = Offset(span, span * 0.65f * cos(phaseC))
-            val shade = lerp(base, primary, 0.16f).copy(alpha = tintScale)
-            val shoulder = lerp(base, primary, 0.55f).copy(alpha = tintScale)
-            drawRect(brush = Brush.linearGradient(
-                0f to shade,
-                0.24f to shoulder,
-                0.5f to blob1Color.copy(alpha = tintScale),
-                (0.68f + 0.16f * t2) to shoulder,
-                1f to shade,
-                start = center - axis,
-                end = center + axis,
-            ))
-        } else {
-            val leftTint = lerp(base, blob1Color, 0.44f).copy(alpha = tintScale)
-            val midTint = lerp(base, primary, 0.30f).copy(alpha = tintScale)
-            val rightTint = lerp(base, livelyPrimary, 0.42f).copy(alpha = tintScale)
-
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(leftTint, midTint, rightTint),
-                ),
-            )
-        }
-
-        // A second, slower moving pool keeps the background alive at the turnarounds.
-        val drift = if (animate) Offset(0.39f * cos(phaseB), 0.32f * sin(phaseC))
-            else Offset(0.40f * cos(phaseA), 0.38f * sin(phaseB))
-        drawArtworkField(first, blob1Color, max(w * 0.42f, h * 1.45f), 0.90f * tintScale, drift * travel)
-        drawArtworkField(second, blob2Color, max(w * 0.38f, h * 1.35f), 0.85f * tintScale,
+        // Layer two broad, independently drifting pools over a continuous midtone.
+        // Keep the smaller colors tied to their actual share of the cover.
+        val lightX = if (animate) barLightCenter(phaseA, motion) - 0.5f else -0.24f
+        drawArtworkField(first, tones.glow, max(w * 0.60f, h * 1.8f), 0.78f * tintScale,
+            Offset(lightX, 0.34f * sin(phaseC)))
+        drawArtworkField(first, tones.wash, max(w * 0.54f, h * 1.6f), 0.74f * tintScale,
+            Offset(-0.41f * cos(phaseB), -0.32f * cos(phaseC)) * travel)
+        drawArtworkField(second, tones.secondaryGlow, max(w * 0.47f, h * 1.4f), 0.72f * tintScale,
             Offset(-0.38f * sin(phaseB), -0.35f * cos(phaseA)) * motion)
-        drawArtworkField(third, blob3Color, max(w * 0.30f, h * 1.1f), 0.58f * tintScale,
+        drawArtworkField(third, tones.accentGlow, max(w * 0.39f, h * 1.2f), 0.56f * tintScale,
             Offset(0.34f * sin(phaseC), 0.30f * cos(phaseC)) * motion)
 
         when (effect) {
@@ -520,7 +512,7 @@ fun MiniPlayerArtworkBackground(
                 val sheenRadius = max(w * 0.34f, h * 1.3f)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.22f * clamped), Color.Transparent),
+                        colors = listOf(Color.White.copy(alpha = 0.065f * clamped), Color.White.copy(alpha = 0f)),
                         center = Offset(sheenX, h * 0.12f),
                         radius = sheenRadius,
                     ),
@@ -531,7 +523,7 @@ fun MiniPlayerArtworkBackground(
             ChromeBarEffect.COSMOS -> {
                 // Deep cosmic wash + gently drifting & twinkling cover-tinted starlight particles.
                 drawRect(color = Color(0xFF060410).copy(alpha = 0.26f * clamped))
-                val starTint = lerp(Color.White, livelyAccent, 0.28f)
+                val starTint = lerp(Color.White, tones.accentGlow, 0.28f)
                 val starCount = 18
                 for (i in 0 until starCount) {
                     val seedX = ((i * 73 + 19) % 100) / 100f
@@ -560,8 +552,8 @@ fun MiniPlayerArtworkBackground(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            lerp(livelyPrimary, Color.White, 0.32f).copy(alpha = 0.38f * clamped),
-                            Color.Transparent,
+                            tones.glow.copy(alpha = 0.36f * clamped),
+                            tones.glow.copy(alpha = 0f),
                         ),
                         center = causticCenter,
                         radius = causticR,

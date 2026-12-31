@@ -1,6 +1,10 @@
 package com.takt.music
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import com.takt.music.ui.BarTones
 import com.takt.music.ui.ArtworkColorPalette
 import com.takt.music.ui.BarFlow
 import com.takt.music.ui.playerLightPosition
@@ -17,6 +21,40 @@ import org.junit.Test
 class ArtworkPaletteTest {
     private val navy = 0xff02283e.toInt()
     private val green = 0xff00cc44.toInt()
+
+    @Test fun barGlowsStayCloseInLightnessAcrossThemesAndCovers() {
+        fun light(c: Color) = c.convert(ColorSpaces.Oklab).red
+        for (main in listOf(navy, green, -1, 0xff000000.toInt(), 0xffffcc00.toInt())) {
+            val p = extractPaletteFromArgb(IntArray(100) {
+                when {
+                    it < 70 -> main
+                    it < 90 -> 0xffef3142.toInt()
+                    else -> 0xff0044cc.toInt()
+                }
+            })
+            for (container in listOf(Color.Black, Color.White)) {
+                for (tint in listOf(0.25f, 0.54f, 0.75f, 1f)) {
+                    val tones = BarTones(container, p.base, p.primary, p.secondary, p.accent, tint)
+                    val floor = light(tones.surface)
+                    for (color in listOf(tones.glow, tones.wash, tones.secondaryGlow, tones.accentGlow)) {
+                        assertTrue(abs(light(color) - floor) <= 0.11f)
+                    }
+                    assertTrue(light(tones.glow) - floor > 0.055f)
+                }
+            }
+        }
+    }
+
+    @Test fun navyBarsReduceThePreviousSpotlightRangeWithoutLosingBlue() {
+        fun light(c: Color) = c.convert(ColorSpaces.Oklab).red
+        val p = extractPaletteFromArgb(IntArray(64) { navy })
+        val previous = light(artworkHighlight(p.primary)) - light(lerp(p.base, p.primary, 0.16f))
+        val tones = BarTones(Color.Black, p.base, p.primary, p.secondary, p.accent, 1f)
+        assertTrue(light(tones.glow) - light(tones.surface) < previous * 0.4f)
+        for (c in listOf(tones.surface, tones.glow, tones.wash)) {
+            assertTrue(c.blue > c.green && c.green > c.red)
+        }
+    }
 
     @Test fun barMotionIsSlowerAndVariesSmoothlyAcrossCycles() {
         val turn = (2 * PI).toFloat()
