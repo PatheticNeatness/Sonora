@@ -361,40 +361,49 @@ class LosslessTranscoder(
                             formatHolder.format?.let { ensureOutput(it) }
                         }
                         C.RESULT_BUFFER_READ -> {
-                            if (buffer.isEndOfStream) {
-                                partEos = true
-                                break
-                            }
-                            if (needFormat) {
-                                needFormat = false
-                                formatHolder.format?.let { ensureOutput(it) }
-                            }
-                            ensureDecoder()
-                            buffer.flip()
-                            val data = buffer.data ?: throw LosslessTranscodeException("Sample buffer has no data")
-                            val size = data.remaining()
-                            if (size > 0) {
-                                if (sampleBytes.size < size) sampleBytes = ByteArray(size)
-                                data.get(sampleBytes, 0, size)
-                                val crypto = if (buffer.isEncrypted) {
-                                    if (mediaCrypto == null) {
-                                        throw LosslessTranscodeException("Encrypted ALAC sample without a Widevine session")
-                                    }
-                                    buffer.cryptoInfo.frameworkCryptoInfo
-                                } else null
-                                val decoder = passthrough!!
-                                decoder.submit(
-                                    sampleBytes = sampleBytes,
-                                    sampleSize = size,
-                                    timeUs = buffer.timeUs.coerceAtLeast(0L),
-                                    cryptoInfo = crypto,
-                                    onFrame = ::handleDecryptedFrame,
-                                )
-                                processedBytes += size
-                                maybeReportProgress()
+                            try {
+                                if (buffer.isEndOfStream) {
+                                    partEos = true
+                                    break
+                                }
+                                if (needFormat) {
+                                    needFormat = false
+                                    formatHolder.format?.let { ensureOutput(it) }
+                                }
+                                ensureDecoder()
+                                buffer.flip()
+                                val data = buffer.data ?: throw LosslessTranscodeException("Sample buffer has no data")
+                                val size = data.remaining()
+                                if (size > 0) {
+                                    if (sampleBytes.size < size) sampleBytes = ByteArray(size)
+                                    data.get(sampleBytes, 0, size)
+                                    val crypto = if (buffer.isEncrypted) {
+                                        if (mediaCrypto == null) {
+                                            throw LosslessTranscodeException("Encrypted ALAC sample without a Widevine session")
+                                        }
+                                        buffer.cryptoInfo.frameworkCryptoInfo
+                                    } else null
+                                    val decoder = passthrough!!
+                                    decoder.submit(
+                                        sampleBytes = sampleBytes,
+                                        sampleSize = size,
+                                        timeUs = buffer.timeUs.coerceAtLeast(0L),
+                                        cryptoInfo = crypto,
+                                        onFrame = ::handleDecryptedFrame,
+                                    )
+                                    processedBytes += size
+                                    maybeReportProgress()
+                                }
+                            } finally {
+                                // Return consumed 64 KiB allocator blocks to SampleQueue immediately.
+                                // Otherwise the queue retains the entire compressed track until release().
+                                queue.discardToRead()
                             }
                         }
-                        else -> break
+                        else -> {
+                            queue.discardToRead()
+                            break
+                        }
                     }
                 }
             }
