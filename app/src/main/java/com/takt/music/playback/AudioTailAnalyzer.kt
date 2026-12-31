@@ -359,7 +359,9 @@ internal class AudioTailAnalyzer(
         const val LOUD_NOISE_MAX_LAG1 = 0.20f
         const val LOUD_NOISE_MIN_ZCR = 0.32f
         const val LOUD_NOISE_MAX_DRIFT_DB = 3.5f
-        const val MIN_SCANNED_TAIL_MS = 2_000L
+        /** Ignore trailing silence/white noise that only begins within the final 9 seconds of a track. */
+        const val END_IGNORE_WINDOW_MS = 9_000L
+        const val MIN_SCANNED_TAIL_MS = END_IGNORE_WINDOW_MS
         const val MIN_TRACK_DURATION_FOR_TAIL_MS = 20_000L
     }
 }

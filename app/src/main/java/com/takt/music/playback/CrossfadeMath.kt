@@ -42,9 +42,13 @@ internal fun effectiveCrossfadeDurationMs(
     return minOf(requestedMs, maxAllowed)
 }
 
+internal fun liveTailOutroStartMs(durationMs: Long): Long =
+    maxOf(10_000L, (durationMs * 0.70).toLong(), durationMs - LIVE_OUTRO_WINDOW_MS)
+
 /**
  * True when live PCM analysis has observed enough continuous silence or white noise in the outro
- * portion of a track to trigger an early transition to the next song.
+ * portion of a track to trigger an early transition to the next song, ignoring short endings that
+ * only begin within the final [AudioTailAnalyzer.END_IGNORE_WINDOW_MS].
  */
 internal fun shouldTriggerLiveTailCutoff(
     skipEnabled: Boolean,
@@ -59,14 +63,17 @@ internal fun shouldTriggerLiveTailCutoff(
     if (!skipEnabled || !hasNext || !isPlaying) return false
     if (durationMs < AudioTailAnalyzer.MIN_TRACK_DURATION_FOR_TAIL_MS) return false
     if (elapsedSinceManualSeekMs < MANUAL_SEEK_GRACE_MS) return false
-    val outroStartMs = maxOf(10_000L, durationMs - LIVE_OUTRO_MS)
+    val outroStartMs = liveTailOutroStartMs(durationMs)
     if (positionMs < outroStartMs) return false
-    return liveTail.kind != AudioTailKind.NONE && liveTail.consecutiveMs >= holdMs
+    if (liveTail.kind == AudioTailKind.NONE || liveTail.consecutiveMs < holdMs) return false
+    val tailStartMs = (positionMs - liveTail.consecutiveMs).coerceIn(0L, durationMs)
+    return (durationMs - tailStartMs) >= AudioTailAnalyzer.END_IGNORE_WINDOW_MS
 }
 
 /**
  * Builds the progress-bar highlight overlay combining proactive local-file tail pre-scan results
- * and real-time PCM silence/white-noise detection.
+ * and real-time PCM silence/white-noise detection, ignoring tails that only start in the final
+ * [AudioTailAnalyzer.END_IGNORE_WINDOW_MS].
  */
 internal fun computeTailNoiseOverlay(
     skipEnabled: Boolean,
@@ -77,7 +84,11 @@ internal fun computeTailNoiseOverlay(
 ): TailNoiseOverlay {
     if (!skipEnabled || durationMs <= 0L) return TailNoiseOverlay()
     val durF = durationMs.toFloat().coerceAtLeast(1f)
-    if (scannedTail != null && scannedTail.kind != AudioTailKind.NONE && scannedTail.tailStartMs < durationMs) {
+    if (scannedTail != null &&
+        scannedTail.kind != AudioTailKind.NONE &&
+        scannedTail.tailStartMs < durationMs &&
+        (durationMs - scannedTail.tailStartMs) >= AudioTailAnalyzer.END_IGNORE_WINDOW_MS
+    ) {
         val startFrac = (scannedTail.tailStartMs.toFloat() / durF).coerceIn(0f, 0.995f)
         val inZone = positionMs >= scannedTail.tailStartMs - 150L
         return TailNoiseOverlay(
@@ -88,12 +99,15 @@ internal fun computeTailNoiseOverlay(
             preScanned = true,
         )
     }
-    val outroZoneStart = maxOf(10_000L, durationMs - LIVE_OUTRO_MS)
+    val outroZoneStart = liveTailOutroStartMs(durationMs)
     if (liveTail.kind != AudioTailKind.NONE &&
         liveTail.consecutiveMs >= LIVE_HIGHLIGHT_MIN_MS &&
         positionMs >= outroZoneStart
     ) {
         val startMs = (positionMs - liveTail.consecutiveMs).coerceIn(0L, durationMs)
+        if ((durationMs - startMs) < AudioTailAnalyzer.END_IGNORE_WINDOW_MS) {
+            return TailNoiseOverlay()
+        }
         val startFrac = (startMs.toFloat() / durF).coerceIn(0f, 0.995f)
         return TailNoiseOverlay(
             startFraction = startFrac,
@@ -110,9 +124,9 @@ internal fun computeTailNoiseOverlay(
 internal fun canContinueFade(isPlaying: Boolean, playWhenReady: Boolean, state: Int): Boolean =
     playWhenReady && (isPlaying || state == Player.STATE_ENDED)
 
-private const val LIVE_OUTRO_MS = 5_000L
-internal const val LIVE_TAIL_CUTOFF_HOLD_MS = 2_200L
-internal const val LIVE_HIGHLIGHT_MIN_MS = 450L
+private const val LIVE_OUTRO_WINDOW_MS = 45_000L
+internal const val LIVE_TAIL_CUTOFF_HOLD_MS = 4_500L
+internal const val LIVE_HIGHLIGHT_MIN_MS = 1_500L
 internal const val MANUAL_SEEK_GRACE_MS = 2_000L
 internal const val MICRO_FADEOUT_MS = 480L
 internal const val STANDBY_PREPARE_LEAD_MS = 10_000L

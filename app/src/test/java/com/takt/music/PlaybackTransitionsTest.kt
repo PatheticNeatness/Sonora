@@ -93,10 +93,14 @@ class PlaybackTransitionsTest {
         }
         analyzer.analyze(stereo)
         assertTrue(snapshots.none { it.kind != AudioTailKind.NONE })
-        analyzer.analyze(toStereoPcm16(FloatArray(samples.size)))
+        analyzer.analyze(toStereoPcm16(FloatArray(44100 * 5)))
         assertEquals(AudioTailKind.SILENCE, snapshots.last().kind)
-        assertFalse(shouldTriggerLiveTailCutoff(true, true, true, 300000, 183000, 180000, snapshots.last()))
-        assertTrue(shouldTriggerLiveTailCutoff(true, true, true, 300000, 297000, 180000, snapshots.last()))
+        // Mid-song pause at 185s of 300s must not cut.
+        assertFalse(shouldTriggerLiveTailCutoff(true, true, true, 300000, 185000, 180000, snapshots.last()))
+        // Silence starting only in the final 8s (292s..297s) must be ignored.
+        assertFalse(shouldTriggerLiveTailCutoff(true, true, true, 300000, 297000, 180000, snapshots.last()))
+        // Long trailing silence starting 20s before end (280s..285s) triggers cutoff cleanly.
+        assertTrue(shouldTriggerLiveTailCutoff(true, true, true, 300000, 285000, 180000, snapshots.last()))
     }
 
     @Test
@@ -167,6 +171,13 @@ class PlaybackTransitionsTest {
         // Ending with music returns null.
         val endsWithMusic = windows + ClassifiedTailWindow(165_000L, 50L, AudioTailKind.NONE)
         assertNull(findTrailingTail(endsWithMusic, totalDurationMs = 165_050L))
+
+        // Short normal ending (7.5s of silence/noise at the very end) must be ignored.
+        val shortOutro = mutableListOf<ClassifiedTailWindow>()
+        var st = 150_000L
+        repeat(150) { shortOutro += ClassifiedTailWindow(st, 50L, AudioTailKind.NONE); st += 50L }
+        repeat(150) { shortOutro += ClassifiedTailWindow(st, 50L, AudioTailKind.SILENCE); st += 50L }
+        assertNull(findTrailingTail(shortOutro, totalDurationMs = 165_000L))
     }
 
     @Test
@@ -193,7 +204,7 @@ class PlaybackTransitionsTest {
 
     @Test
     fun liveCutoffAndOverlayRespectOutroZoneAndManualSeekGrace() {
-        val activeNoise = LiveTailSnapshot(kind = AudioTailKind.WHITE_NOISE, consecutiveMs = 2_400L, rmsDb = -36f)
+        val activeNoise = LiveTailSnapshot(kind = AudioTailKind.WHITE_NOISE, consecutiveMs = 4_800L, rmsDb = -36f)
         // Too early in the song (30% through) -> must not cut.
         assertFalse(
             shouldTriggerLiveTailCutoff(
@@ -206,7 +217,7 @@ class PlaybackTransitionsTest {
                 liveTail = activeNoise,
             ),
         )
-        // Right after manual seek into the tail -> grace period blocks immediate cut.
+        // Silence/noise starting only in the final ~8s (192.2s..197s) -> must be ignored.
         assertFalse(
             shouldTriggerLiveTailCutoff(
                 skipEnabled = true,
@@ -214,21 +225,54 @@ class PlaybackTransitionsTest {
                 isPlaying = true,
                 durationMs = 200_000L,
                 positionMs = 197_000L,
+                elapsedSinceManualSeekMs = 10_000L,
+                liveTail = activeNoise,
+            ),
+        )
+        assertFalse(
+            computeTailNoiseOverlay(
+                skipEnabled = true,
+                durationMs = 200_000L,
+                positionMs = 197_000L,
+                scannedTail = null,
+                liveTail = activeNoise,
+            ).hasHighlight,
+        )
+        // Right after manual seek into a long tail -> grace period blocks immediate cut.
+        assertFalse(
+            shouldTriggerLiveTailCutoff(
+                skipEnabled = true,
+                hasNext = true,
+                isPlaying = true,
+                durationMs = 200_000L,
+                positionMs = 186_000L,
                 elapsedSinceManualSeekMs = 500L,
                 liveTail = activeNoise,
             ),
         )
-        // In outro, sustained white noise, past seek grace -> triggers cutoff.
+        // In outro (tail started at 181.2s, ~18.8s left), sustained white noise, past seek grace -> triggers cutoff.
         assertTrue(
             shouldTriggerLiveTailCutoff(
                 skipEnabled = true,
                 hasNext = true,
                 isPlaying = true,
                 durationMs = 200_000L,
-                positionMs = 197_000L,
+                positionMs = 186_000L,
                 elapsedSinceManualSeekMs = 5_000L,
                 liveTail = activeNoise,
             ),
+        )
+
+        // Pre-scanned tail in the final 7s is also ignored by overlay.
+        val shortScan = ScannedAudioTail(tailStartMs = 193_000L, durationMs = 200_000L, kind = AudioTailKind.SILENCE)
+        assertFalse(
+            computeTailNoiseOverlay(
+                skipEnabled = true,
+                durationMs = 200_000L,
+                positionMs = 195_000L,
+                scannedTail = shortScan,
+                liveTail = LiveTailSnapshot(),
+            ).hasHighlight,
         )
 
         val scan = ScannedAudioTail(tailStartMs = 160_000L, durationMs = 200_000L, kind = AudioTailKind.WHITE_NOISE)
