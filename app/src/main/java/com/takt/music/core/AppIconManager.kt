@@ -29,8 +29,8 @@ enum class AppIconOption(
         fgDrawableRes = R.drawable.ic_launcher_fg_takt_dark,
     ),
     VELORA(
-        label = "Velora",
-        styleTag = "Colorful",
+        label = "Takt",
+        styleTag = "Velora",
         aliasSuffix = ".LauncherIconVelora",
         bgDrawableRes = R.drawable.ic_launcher_bg_velora,
         fgDrawableRes = R.drawable.ic_launcher_fg_velora,

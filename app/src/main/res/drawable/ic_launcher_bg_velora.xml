@@ -6,6 +6,7 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
+    <!-- Velora rose-plum to smoky violet to deep twilight-indigo base gradient -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -15,23 +16,61 @@
                 android:endX="96"
                 android:endY="98">
                 <item android:offset="0.0" android:color="#9C4D75" />
-                <item android:offset="0.48" android:color="#65457E" />
-                <item android:offset="1.0" android:color="#343C84" />
+                <item android:offset="0.48" android:color="#64457F" />
+                <item android:offset="1.0" android:color="#313B82" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Soft ambient highlight glow in upper-left -->
+    <!-- Soft upper-left warm coral-rose glow -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="radial"
-                android:centerX="28"
+                android:centerX="26"
                 android:centerY="24"
                 android:gradientRadius="68">
-                <item android:offset="0.0" android:color="#40FF94A8" />
+                <item android:offset="0.0" android:color="#46FF94A8" />
                 <item android:offset="1.0" android:color="#00FF94A8" />
             </gradient>
         </aapt:attr>
     </path>
+
+    <!-- Soft lower-right indigo-lilac luminescence -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="84"
+                android:centerY="82"
+                android:gradientRadius="64">
+                <item android:offset="0.0" android:color="#387D8EFF" />
+                <item android:offset="1.0" android:color="#007D8EFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle translucent Velora silk wave ribbon behind the Takt emblem -->
+    <path android:pathData="M-4,60 C14,60 22,42 36,42 C48,42 50,70 60,70 C70,70 74,38 86,38 C96,38 100,56 112,56 L112,64 C98,64 94,48 86,48 C76,48 72,78 60,78 C47,78 45,51 36,51 C24,51 16,67 -4,67 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="8"
+                android:startY="42"
+                android:endX="100"
+                android:endY="74">
+                <item android:offset="0.0" android:color="#2EFF9882" />
+                <item android:offset="0.52" android:color="#34D09BFF" />
+                <item android:offset="1.0" android:color="#2A7C92FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Whisper-soft harmonic filament -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="1.0"
+        android:strokeColor="#2EE4D4FF"
+        android:strokeLineCap="round"
+        android:pathData="M-4,56 C16,60 28,46 44,56 C56,64 68,62 82,50 C92,44 100,52 112,56" />
 </vector>
