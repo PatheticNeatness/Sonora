@@ -145,6 +145,7 @@ fun DownloadsScreen(
     val checkLicenses = rememberLicenseCheck(downloads, session != null, onSignIn)
     val licenseProgress = LocalLicenseProgress.current
     val activeMap by downloads.active.collectAsStateWithLifecycle()
+    val workerEnabled by downloads.workerEnabled.collectAsStateWithLifecycle()
     val activeTrackState by playback.activeTrack.collectAsStateWithLifecycle()
     val activeTrackKey = activeTrackState.first
     val isTrackPlaying = activeTrackState.second
@@ -281,11 +282,15 @@ fun DownloadsScreen(
             }
             if (active.isNotEmpty()) {
                 item { SectionHeader(title = strings.inProgress) }
+                if (!workerEnabled && active.any { it.status != DownloadStatus.FAILED }) {
+                    item { Button(onClick = downloads::resumePending) { Text(strings.retryDownload) } }
+                }
                 items(active, key = { "active-${it.trackKey}" }) { item ->
                     DownloadActiveCard(
                         item = item,
                         onRetry = { downloads.retry(item.track) },
                         onDismiss = { downloads.dismissError(item.trackKey) },
+                        onCancel = { downloads.cancelPending(item.trackKey) },
                     )
                 }
             }
@@ -506,6 +511,7 @@ private fun DownloadActiveCard(
     item: DownloadProgress,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
+    onCancel: () -> Unit,
 ) {
     val strings = LocalStrings.current
     Card(
@@ -534,13 +540,18 @@ private fun DownloadActiveCard(
                     Text(item.track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (item.waitingForNetwork) {
+                TextButton(onClick = onCancel) { Text(strings.cancel) }
+            }
             when (item.status) {
                 DownloadStatus.QUEUED -> Text("${strings.queued}…", style = MaterialTheme.typography.labelMedium)
                 DownloadStatus.RUNNING -> {
                     val progress = item.progress.coerceIn(0f, 1f)
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    if (item.waitingForNetwork) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                     Text(
-                        text = "${(progress * 100).toInt()}%" + if (!item.message.isNullOrBlank()) " · ${item.message}" else "",
+                        text = if (item.waitingForNetwork) strings.waitingForInternet
+                            else "${(progress * 100).toInt()}%" + if (!item.message.isNullOrBlank()) " · ${item.message}" else "",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

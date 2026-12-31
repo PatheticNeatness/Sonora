@@ -12,8 +12,14 @@ import java.io.IOException
 
 private val transientHttp = Regex("""(?i)\bHTTP\s+(408|500|502|503|504)\b""")
 
-internal fun isTransferFailure(error: Throwable): Boolean =
+internal fun isSocketInterruption(error: Throwable): Boolean =
     NetworkState.isNetworkFailure(error) || generateSequence(error) { it.cause }.take(8).any {
+        it is java.net.SocketException ||
+            it is java.net.ProtocolException && it.message.orEmpty().contains("unexpected end of stream", true)
+    }
+
+internal fun isTransferFailure(error: Throwable): Boolean =
+    isSocketInterruption(error) || generateSequence(error) { it.cause }.take(8).any {
         transientHttp.containsMatchIn(it.message.orEmpty())
     }
 

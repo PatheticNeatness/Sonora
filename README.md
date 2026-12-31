@@ -23,6 +23,7 @@ A native Android client for Apple Music, built with Kotlin, Jetpack Compose, Med
 - Effects run locally on decoded mono and stereo PCM (16/24/32-bit integer or float), with stereo-linked peak limiting. High-resolution playback keeps Media3’s float output path. Multichannel and encoded passthrough bypass processing.
 
 ### Offline Downloads & Backup
+- **Download recovery** — a lost connection keeps the current song in the queue and shows “Waiting for internet”. After 15 minutes offline, Takt pauses background work to save battery. Reopen Takt or tap Retry in Downloads to continue. If Android restarts the process, Takt restores pending requests for the same account. Interrupted songs can restart from the beginning.
 - **Background downloads** — download individual tracks, albums, playlists, or your entire library alongside synced lyrics and cached high-resolution artwork, with compact/full view modes and custom offline artwork lookup.
 - **Portable Backup & Restore** — export and import `.zip` archives (`Takt-backup-*.zip`) carrying settings, playlists/overrides, listening history, cached metadata, sessions, and portable offline downloads.
 

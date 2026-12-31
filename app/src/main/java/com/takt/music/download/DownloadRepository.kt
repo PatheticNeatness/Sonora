@@ -6,6 +6,9 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import androidx.media3.common.C
@@ -39,6 +42,7 @@ import com.takt.music.playback.AppleHlsResolver
 import com.takt.music.playback.AppleWidevineDrmCallback
 import com.takt.music.playback.WidevineMediaDrm
 import com.takt.music.playback.playbackLicenseId
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -78,6 +82,7 @@ data class DownloadProgress(
     val message: String? = null,
     val licenseFailed: Boolean = false,
     val connectionFailed: Boolean = false,
+    val waitingForNetwork: Boolean = false,
 )
 
 data class ArtworkCandidate(
@@ -123,9 +128,80 @@ class DownloadRepository(
     fun retryIndexLoad() { retryIndex.trySend(Unit) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private data class DownloadJob(val track: Track, val previous: OfflineTrack?, val account: Int?)
+    private val queueStore = DownloadQueueStore(File(appContext.noBackupFilesDir, "pending-downloads.json"))
     private val queue = Channel<DownloadJob>(Channel.UNLIMITED)
     private val lock = Any()
-    private val cancelledQueueKeys = mutableSetOf<String>()
+    private val pending = linkedMapOf<String, DownloadJob>()
+    private val saveQueue = Channel<Unit>(Channel.CONFLATED)
+    private val enabled = MutableStateFlow(false)
+    internal val workerEnabled = enabled.asStateFlow()
+    private val connection = DownloadConnection(
+        online = { NetworkState.isOnline(appContext) },
+        validated = {
+            val cm = appContext.getSystemService(ConnectivityManager::class.java)
+            cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        },
+        now = SystemClock::elapsedRealtime,
+    )
+
+    private fun queueLocked(job: DownloadJob) {
+        pending[job.track.stableKey] = job
+        queue.trySend(job)
+    }
+
+    private fun restoreQueue() {
+        val restored = runCatching { queueStore.restore(currentAccount(), _downloads.value) }
+            .onFailure { Log.w(TAG, "Cannot restore download queue", it) }.getOrDefault(emptyList())
+        synchronized(lock) {
+            val index = _downloads.value.downloadIndex()
+            val progress = mutableMapOf<String, DownloadProgress>()
+            for (item in restored) {
+                val key = item.track.stableKey
+                if (key in pending || item.account != currentAccount()) continue
+                val old = index.downloadFor(item.track)
+                if (old?.dirName != item.previousDir) continue
+                queueLocked(DownloadJob(item.track, old, item.account))
+                progress[key] = DownloadProgress(key, item.track, DownloadStatus.QUEUED)
+            }
+            _active.update { it + progress }
+        }
+        // One writer, independent of progress ticks and off the UI thread.
+        scope.launch {
+            for (signal in saveQueue) {
+                val jobs = synchronized(lock) { pending.values.toList() }
+                runCatching { queueStore.save(jobs.map { PendingDownload(it.track, it.previous?.dirName, it.account) }) }
+                    .onFailure { Log.w(TAG, "Cannot checkpoint download queue", it) }
+            }
+        }
+        saveQueue.trySend(Unit)
+    }
+
+    // An unrelated background license job must not start a restored download queue.
+    internal fun startWorker() { enabled.value = true }
+
+    internal fun pauseWorker() {
+        enabled.value = false
+        saveQueue.trySend(Unit)
+    }
+
+    /** Cancel a request without deleting a previous usable copy during an upgrade. */
+    internal fun cancelPending(key: String) {
+        val worker = synchronized(lock) {
+            if (pending.remove(key) == null) return
+            _active.update { it - key }
+            saveQueue.trySend(Unit)
+            activeWorkerJob.takeIf { activeWorkerTrack?.stableKey == key }
+        }
+        worker?.cancel()
+    }
+
+    internal fun resumePending() {
+        if (indexReady.value && synchronized(lock) { pending.isNotEmpty() }) {
+            DownloadForegroundService.ensureRunning(appContext)
+            startWorker()
+        }
+    }
+
     private var activeWorkerTrack: Track? = null
     private var activeWorkerJob: Job? = null
     private val licenseChecks = LicenseChecks()
@@ -157,50 +233,60 @@ class DownloadRepository(
             }.sortedByDescending { it.downloadedAt }
             runCatching { manualChecks.restore() }
                 .onFailure { Log.w(TAG, "Could not restore pending license checks", it) }
+            restoreQueue()
             _indexReady.value = true
             _initialScanComplete.value = true
             runCatching { recoverDownloads(offlineRoot, entries.mapTo(mutableSetOf()) { it.dirName }) }
                 .onFailure { Log.w(TAG, "Could not clean up interrupted downloads", it) }
-            for ((track, previous, account) in queue) {
-                val cancelledBeforeStart = synchronized(lock) { cancelledQueueKeys.remove(track.stableKey) }
-                if (cancelledBeforeStart) {
-                    _active.update { it - track.stableKey }
+            for (job in queue) {
+                workerEnabled.first { it }
+                val (track, previous, account) = job
+                val key = track.stableKey
+                val worker = scope.async(start = CoroutineStart.LAZY) {
+                    connection.run(
+                        waiting = { waiting ->
+                            updateActive(key) { it?.copy(status = DownloadStatus.RUNNING, waitingForNetwork = waiting) }
+                        },
+                        checkAccount = { if (account != currentAccount()) throw IOException("Account changed") },
+                        pause = {
+                            pauseWorker()
+                            workerEnabled.first { it }
+                        },
+                    ) { process(track, previous, account) }
+                }
+                val accepted = synchronized(lock) {
+                    if (pending[key] !== job) false else {
+                        activeWorkerTrack = track
+                        activeWorkerJob = worker
+                        true
+                    }
+                }
+                if (!accepted) {
+                    worker.cancel()
                     continue
                 }
-                val result = runCatching {
-                    coroutineScope {
-                        val worker = launch { process(track, previous, account) }
-                        synchronized(lock) {
-                            activeWorkerTrack = track
-                            activeWorkerJob = worker
+                val error = runCatching { worker.await() }.exceptionOrNull()
+                currentCoroutineContext().ensureActive()
+                synchronized(lock) {
+                    activeWorkerJob = null
+                    activeWorkerTrack = null
+                    // A removed job cannot consume a new request for the same song.
+                    if (pending[key] === job) {
+                        pending.remove(key)
+                        if (error == null) {
+                            _active.update { it - key }
+                        } else {
+                            Log.w(TAG, "Download failed for $key", error)
+                            updateActive(key) { it?.copy(
+                                status = DownloadStatus.FAILED,
+                                waitingForNetwork = false,
+                                message = error.friendlyMessage(),
+                                licenseFailed = error is OfflineLicenseFailure && !isTransferFailure(error),
+                                connectionFailed = isTransferFailure(error),
+                            ) }
                         }
-                        try {
-                            worker.join()
-                        } finally {
-                            synchronized(lock) {
-                                if (activeWorkerJob === worker) {
-                                    activeWorkerJob = null
-                                    activeWorkerTrack = null
-                                }
-                            }
-                        }
-                    }
-                }
-                result.onFailure { error ->
-                    val removedByUser = synchronized(lock) { cancelledQueueKeys.remove(track.stableKey) }
-                    if (removedByUser) {
-                        _active.update { it - track.stableKey }
-                        return@onFailure
-                    }
-                    if (error is CancellationException) currentCoroutineContext().ensureActive()
-                    Log.w(TAG, "Download failed for ${track.stableKey}: ${error.message}", error)
-                    updateActive(track.stableKey) { current ->
-                        (current ?: DownloadProgress(track.stableKey, track, DownloadStatus.RUNNING)).copy(
-                            status = DownloadStatus.FAILED,
-                            message = error.friendlyMessage(),
-                            licenseFailed = error is OfflineLicenseFailure && !isTransferFailure(error),
-                            connectionFailed = isTransferFailure(error),
-                        )
+                        // Successful commits are also filtered by the index on restart.
+                        if (error != null || pending.size % 32 == 0) saveQueue.trySend(Unit)
                     }
                 }
             }
@@ -372,15 +458,16 @@ class DownloadRepository(
             val saved = _downloads.value.downloadIndex()
             val plan = planDownloads(tracks, saved, _active.value)
             if (plan.queued.isEmpty()) return 0
-            cancelledQueueKeys.removeAll(plan.queued.keys)
             _active.update { (it - plan.retried) + plan.queued }
             for (progress in plan.queued.values) {
                 val previous = saved.downloadFor(progress.track)
-                queue.trySend(DownloadJob(progress.track, previous, currentAccount()))
+                queueLocked(DownloadJob(progress.track, previous, currentAccount()))
             }
             plan.queued.size
         }
+        saveQueue.trySend(Unit)
         DownloadForegroundService.ensureRunning(appContext)
+        startWorker()
         return added
     }
 
@@ -397,11 +484,12 @@ class DownloadRepository(
             if (readyFor(entry.track) != entry || entry.requiresOnlineLicense ||
                 _active.value.values.any { it.track.matches(entry.track) && it.status != DownloadStatus.FAILED }
             ) return
-            cancelledQueueKeys.remove(key)
             _active.update { it + (key to DownloadProgress(key, entry.track, DownloadStatus.QUEUED)) }
-            queue.trySend(DownloadJob(entry.track, entry, account))
+            queueLocked(DownloadJob(entry.track, entry, account))
         }
+        saveQueue.trySend(Unit)
         DownloadForegroundService.ensureRunning(appContext)
+        startWorker()
     }
 
     private fun currentAccount() = sessionStore.current?.mediaUserToken?.hashCode()
@@ -528,13 +616,14 @@ class DownloadRepository(
             val activeKeysToCancel = _active.value.values
                 .filter { progress -> tracks.any { it.matches(progress.track) } }
                 .map { it.trackKey }
+            if (matches.isNotEmpty()) saveQueue.trySend(Unit)
             if (activeKeysToCancel.isNotEmpty()) {
-                cancelledQueueKeys.addAll(activeKeysToCancel)
+                activeKeysToCancel.forEach { pending.remove(it) }
+                saveQueue.trySend(Unit)
                 _active.update { it - activeKeysToCancel.toSet() }
             }
             val workerTrack = activeWorkerTrack
             val workerCancel = if (workerTrack != null && tracks.any { it.matches(workerTrack) }) {
-                cancelledQueueKeys.add(workerTrack.stableKey)
                 activeWorkerJob
             } else null
             if (matches.isEmpty()) {
@@ -628,7 +717,6 @@ class DownloadRepository(
         }
         updateActive(key) { it?.copy(status = DownloadStatus.RUNNING, progress = 0.05f, message = "Preparing stream") }
         if (previous?.dirName != readyFor(track)?.dirName) {
-            _active.update { it - key }
             return
         }
         if (previous?.requiresOnlineLicense == true) {
@@ -644,7 +732,6 @@ class DownloadRepository(
                 commitDownload(entry, previous)
             }
         }
-        _active.update { it - key }
     }
 
     private suspend fun download(track: Track, dir: File): OfflineTrack {

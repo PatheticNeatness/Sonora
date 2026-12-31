@@ -11,6 +11,8 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.takt.music.MainActivity
@@ -22,6 +24,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 
 /**
  * Keeps playlist and song downloads alive when Takt is minimized, unwindowed, or the screen
@@ -33,6 +37,7 @@ class DownloadForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wakeLockAcquiredAt = 0L
     private var lastStartId = -1
+    private var lastWaiting = false
     private var lastNotifyAt = 0L
     private var lastTrackKey: String? = null
 
@@ -48,17 +53,32 @@ class DownloadForegroundService : Service() {
         val downloads = (application as TaktApp).container.downloads
         val snapshot = downloads.active.value
         val initialNotif = buildNotification(snapshot)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, initialNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIF_ID, initialNotif)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, initialNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIF_ID, initialNotif)
+            }
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Android denied foreground downloads", error)
+            stopForegroundAndSelf(force = true)
+            return START_NOT_STICKY
         }
 
         acquireOrRenewWakeLock()
 
         if (collectorJob == null || collectorJob?.isActive != true) {
             collectorJob = serviceScope.launch {
-                downloads.active.collect { map ->
+                // Redelivery can precede disk index and queue restoration.
+                downloads.initialScanComplete.first { it }
+                if (!downloads.indexReady.value) {
+                    stopForegroundAndSelf(force = false)
+                    return@launch
+                }
+                downloads.startWorker()
+                downloads.active.combine(downloads.workerEnabled) { map, enabled ->
+                    if (enabled) map else emptyMap()
+                }.collect { map ->
                     val pending = map.values.filter {
                         it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED
                     }
@@ -68,8 +88,11 @@ class DownloadForegroundService : Service() {
                     }
                     acquireOrRenewWakeLock()
                     val running = pending.firstOrNull { it.status == DownloadStatus.RUNNING } ?: pending.first()
-                    val now = System.currentTimeMillis()
-                    if (running.trackKey != lastTrackKey || now - lastNotifyAt >= 450L) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (running.trackKey != lastTrackKey || running.waitingForNetwork != lastWaiting ||
+                        now - lastNotifyAt >= 450L
+                    ) {
+                        lastWaiting = running.waitingForNetwork
                         lastTrackKey = running.trackKey
                         lastNotifyAt = now
                         val mgr = getSystemService(NotificationManager::class.java)
@@ -78,10 +101,11 @@ class DownloadForegroundService : Service() {
                 }
             }
         }
-        return START_NOT_STICKY
+        return START_REDELIVER_INTENT
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        (application as TaktApp).container.downloads.pauseWorker()
         stopForegroundAndSelf(force = true)
     }
 
@@ -109,7 +133,7 @@ class DownloadForegroundService : Service() {
     }
 
     private fun acquireOrRenewWakeLock() {
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val current = wakeLock
         if (current?.isHeld == true && now - wakeLockAcquiredAt < WAKE_LOCK_RENEW_MS) return
         try {
@@ -150,7 +174,7 @@ class DownloadForegroundService : Service() {
         }
         val text = buildString {
             if (running != null && running.status == DownloadStatus.RUNNING) {
-                append("$percent%")
+                append(if (running.waitingForNetwork) strings.waitingForInternet else "$percent%")
                 if (remaining > 1) append(" · ${strings.moreInQueueNotification(remaining - 1)}")
             } else if (remaining > 0) {
                 append(strings.songsQueuedNotification(remaining))
@@ -173,10 +197,11 @@ class DownloadForegroundService : Service() {
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(openApp)
-            .setProgress(100, percent, running == null || running.status == DownloadStatus.QUEUED)
+            .setProgress(100, percent, running == null || running.waitingForNetwork || running.status == DownloadStatus.QUEUED)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }
@@ -196,6 +221,7 @@ class DownloadForegroundService : Service() {
     }
 
     companion object {
+        private const val TAG = "TaktDownloads"
         private const val CHANNEL_ID = "takt_downloads"
         private const val NOTIF_ID = 2042
         private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
@@ -207,7 +233,8 @@ class DownloadForegroundService : Service() {
                     context.applicationContext,
                     Intent(context.applicationContext, DownloadForegroundService::class.java),
                 )
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not start background downloads", error)
             }
         }
     }

@@ -20,8 +20,8 @@ android {
         applicationId = "com.takt.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 127
-        versionName = "1.16.10"
+        versionCode = 128
+        versionName = "1.16.11"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val githubRepo = (findProperty("takt.githubRepo") as String?)?.takeIf { it.isNotBlank() }
             ?: "PatheticNeatness/Takt"
