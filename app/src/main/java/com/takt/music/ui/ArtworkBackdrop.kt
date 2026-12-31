@@ -5,6 +5,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -21,8 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
@@ -33,13 +35,13 @@ import com.takt.music.core.ChromeBarEffect
 import com.takt.music.core.ChromeBarTintMode
 import com.takt.music.core.artworkAt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Collections
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 
 data class ArtworkColorPalette(
@@ -47,6 +49,10 @@ data class ArtworkColorPalette(
     val primary: Color,
     val secondary: Color,
     val accent: Color,
+    val mainField: ArtworkField = ArtworkField(0.5f, Offset(0.3f, 0.3f)),
+    val secondField: ArtworkField = ArtworkField(0.3f, Offset(0.7f, 0.5f)),
+    val accentField: ArtworkField = ArtworkField(0.2f, Offset(0.4f, 0.8f)),
+    val motion: Float = 1f,
 ) {
     companion object {
         val Default = ArtworkColorPalette(
@@ -64,6 +70,9 @@ private val paletteCache: MutableMap<String, ArtworkColorPalette> =
             size > 64
     })
 
+// Coalesce concurrent requests from the player and both bars without holding a JVM lock across IO.
+private val paletteLocks = Array(16) { Mutex() }
+
 @Composable
 fun rememberArtworkPalette(artworkUrl: String?): ArtworkColorPalette {
     val context = LocalContext.current
@@ -77,27 +86,20 @@ fun rememberArtworkPalette(artworkUrl: String?): ArtworkColorPalette {
             palette = ArtworkColorPalette.Default
             return@LaunchedEffect
         }
-        paletteCache[resolved]?.let { cached ->
-            palette = cached
-            return@LaunchedEffect
-        }
-        val extracted = withContext(Dispatchers.IO) {
-            runCatching {
-                val loader = SingletonImageLoader.get(context)
-                val request = ImageRequest.Builder(context)
-                    .data(resolved)
-                    .size(64)
-                    .allowHardware(false)
-                    .build()
-                val result = loader.execute(request) as? SuccessResult ?: return@runCatching null
-                val bitmap = result.image.toBitmap()
-                extractPaletteFromBitmap(bitmap)
-            }.getOrNull()
-        }
-        if (extracted != null) {
-            paletteCache[resolved] = extracted
-            palette = extracted
-        }
+        palette = paletteCache[resolved] ?: withContext(Dispatchers.IO) {
+            paletteLocks[resolved.hashCode() and 15].withLock {
+                paletteCache[resolved] ?: runCatching {
+                    val request = ImageRequest.Builder(context)
+                        .data(resolved)
+                        .size(64)
+                        .allowHardware(false)
+                        .build()
+                    val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult
+                        ?: return@runCatching null
+                    extractPaletteFromBitmap(result.image.toBitmap()).also { paletteCache[resolved] = it }
+                }.getOrNull()
+            }
+        } ?: ArtworkColorPalette.Default
     }
     return palette
 }
@@ -107,133 +109,36 @@ private fun extractPaletteFromBitmap(bitmap: Bitmap): ArtworkColorPalette {
     val height = bitmap.height.coerceAtLeast(1)
     val pixels = IntArray(width * height)
     bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-    return extractPaletteFromArgb(pixels)
+    return extractPaletteFromArgb(pixels, width)
 }
 
-/**
- * Extracts four harmonious, readable backdrop tones directly from album cover pixels.
- * Uses 12 hue buckets weighted by saturation & mid-tone vibrancy so vivid cover accents shine
- * while clamping luminance to keep white player controls legible.
- */
-fun extractPaletteFromArgb(pixels: IntArray): ArtworkColorPalette {
-    if (pixels.isEmpty()) return ArtworkColorPalette.Default
+@Composable
+private fun animatedField(field: ArtworkField, duration: Int): ArtworkField {
+    val coverage by animateFloatAsState(field.coverage, tween(duration), label = "coverArea")
+    val center by animateOffsetAsState(field.center, tween(duration), label = "coverPosition")
+    return ArtworkField(coverage, center)
+}
 
-    data class Bucket(
-        var weightSum: Float = 0f,
-        var rSum: Float = 0f,
-        var gSum: Float = 0f,
-        var bSum: Float = 0f,
-        var satSum: Float = 0f,
-        var valSum: Float = 0f,
-        var count: Int = 0,
-    )
-
-    val hueBuckets = Array(12) { Bucket() }
-    val neutralBucket = Bucket()
-    val hsv = FloatArray(3)
-    val step = max(1, pixels.size / 2048)
-
-    var i = 0
-    while (i < pixels.size) {
-        val argb = pixels[i]
-        i += step
-        val alpha = (argb ushr 24) and 0xFF
-        if (alpha < 128) continue
-        val r = ((argb ushr 16) and 0xFF) / 255f
-        val g = ((argb ushr 8) and 0xFF) / 255f
-        val b = (argb and 0xFF) / 255f
-        rgbToHsv(r, g, b, hsv)
-        val h = hsv[0]
-        val s = hsv[1]
-        val v = hsv[2]
-        if (v < 0.05f) continue
-
-        if (s < 0.14f) {
-            val w = 0.25f + 0.5f * (1f - abs(v - 0.45f))
-            neutralBucket.weightSum += w
-            neutralBucket.rSum += r * w
-            neutralBucket.gSum += g * w
-            neutralBucket.bSum += b * w
-            neutralBucket.satSum += s * w
-            neutralBucket.valSum += v * w
-            neutralBucket.count++
-        } else {
-            val bucketIdx = ((h / 30f).toInt()).coerceIn(0, 11)
-            val midToneBoost = 1f - abs(v - 0.58f) * 0.7f
-            val weight = (0.35f + s * 1.65f) * midToneBoost.coerceAtLeast(0.2f)
-            val bucket = hueBuckets[bucketIdx]
-            bucket.weightSum += weight
-            bucket.rSum += r * weight
-            bucket.gSum += g * weight
-            bucket.bSum += b * weight
-            bucket.satSum += s * weight
-            bucket.valSum += v * weight
-            bucket.count++
-        }
-    }
-
-    val ranked = hueBuckets
-        .mapIndexed { idx, bucket -> idx to bucket }
-        .filter { (_, bucket) -> bucket.count > 0 && bucket.weightSum > 0f }
-        .sortedByDescending { (_, bucket) -> bucket.weightSum }
-
-    if (ranked.isEmpty()) {
-        // Monochrome or very low-saturation cover: build a refined tonal charcoal gradient.
-        val avgV = if (neutralBucket.weightSum > 0f) (neutralBucket.valSum / neutralBucket.weightSum) else 0.3f
-        val baseV = (0.08f + avgV * 0.06f).coerceIn(0.07f, 0.14f)
-        val midV = (0.18f + avgV * 0.14f).coerceIn(0.16f, 0.34f)
-        val hiV = (0.26f + avgV * 0.16f).coerceIn(0.24f, 0.42f)
-        return ArtworkColorPalette(
-            base = hsvColor(225f, 0.10f, baseV),
-            primary = hsvColor(220f, 0.12f, midV),
-            secondary = hsvColor(240f, 0.10f, (midV * 0.85f).coerceAtLeast(0.14f)),
-            accent = hsvColor(210f, 0.14f, hiV),
-        )
-    }
-
-    fun bucketToColor(bucket: Bucket, minV: Float, maxV: Float, satBoost: Float = 1.05f): Color {
-        val r = (bucket.rSum / bucket.weightSum).coerceIn(0f, 1f)
-        val g = (bucket.gSum / bucket.weightSum).coerceIn(0f, 1f)
-        val b = (bucket.bSum / bucket.weightSum).coerceIn(0f, 1f)
-        val localHsv = FloatArray(3)
-        rgbToHsv(r, g, b, localHsv)
-        val sat = (localHsv[1] * satBoost).coerceIn(0.22f, 0.84f)
-        val value = localHsv[2].coerceIn(minV, maxV)
-        return hsvColor(localHsv[0], sat, value)
-    }
-
-    val primaryEntry = ranked.first()
-    val primaryColor = bucketToColor(primaryEntry.second, minV = 0.28f, maxV = 0.48f, satBoost = 1.08f)
-
-    // Pick a visually distinct secondary hue (at least 2 buckets away if available).
-    val secondaryEntry = ranked.drop(1).firstOrNull { (idx, _) ->
-        circularBucketDistance(idx, primaryEntry.first) >= 2
-    } ?: ranked.getOrNull(1)
-
-    val secondaryColor = if (secondaryEntry != null) {
-        bucketToColor(secondaryEntry.second, minV = 0.22f, maxV = 0.44f, satBoost = 1.04f)
-    } else {
-        shiftHue(primaryColor, deltaHue = 28f, targetV = 0.34f)
-    }
-
-    // Pick a third accent hue distinct from both primary and secondary if present.
-    val accentEntry = ranked.drop(1).firstOrNull { (idx, _) ->
-        idx != secondaryEntry?.first &&
-            circularBucketDistance(idx, primaryEntry.first) >= 1 &&
-            (secondaryEntry == null || circularBucketDistance(idx, secondaryEntry.first) >= 1)
-    }
-    val accentColor = if (accentEntry != null) {
-        bucketToColor(accentEntry.second, minV = 0.30f, maxV = 0.52f, satBoost = 1.12f)
-    } else {
-        shiftHue(primaryColor, deltaHue = -26f, targetV = 0.42f)
-    }
-
-    val baseColor = bucketToColor(primaryEntry.second, minV = 0.08f, maxV = 0.15f, satBoost = 0.85f)
-    return ArtworkColorPalette(
-        base = baseColor,
-        primary = primaryColor,
-        secondary = secondaryColor,
-        accent = accentColor,
+private fun DrawScope.drawArtworkField(
+    field: ArtworkField,
+    color: Color,
+    radius: Float,
+    opacity: Float,
+    drift: Offset,
+    home: Offset = Offset(0.5f, 0.5f),
+) {
+    if (field.coverage <= 0f || opacity <= 0f) return
+    val position = home * 0.55f + field.center * 0.45f + drift
+    val center = Offset(position.x * size.width, position.y * size.height)
+    val r = radius * field.radiusScale
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(color.copy(alpha = opacity * field.influence), color.copy(alpha = 0f)),
+            center = center,
+            radius = r,
+        ),
+        radius = r,
+        center = center,
     )
 }
 
@@ -252,46 +157,26 @@ fun ArtworkMeshBackground(
     val primary by animateColorAsState(palette.primary, tween(900), label = "npBgPrimary")
     val secondary by animateColorAsState(palette.secondary, tween(900), label = "npBgSecondary")
     val accent by animateColorAsState(palette.accent, tween(900), label = "npBgAccent")
+    val first = animatedField(palette.mainField, 900)
+    val second = animatedField(palette.secondField, 900)
+    val third = animatedField(palette.accentField, 900)
+    val motion by animateFloatAsState(palette.motion, tween(900), label = "npBgMotion")
 
-    val phaseA: Float
-    val phaseB: Float
-    val phaseC: Float
-    if (animate) {
-        val transition = rememberInfiniteTransition(label = "npBgFlow")
-        phaseA = transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 18_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "phaseA",
-        ).value
-        phaseB = transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 25_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "phaseB",
-        ).value
-        phaseC = transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 33_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "phaseC",
-        ).value
-    } else {
-        phaseA = 0.4f
-        phaseB = 1.9f
-        phaseC = 3.6f
-    }
+    val transition = if (animate) rememberInfiniteTransition(label = "npBgFlow") else null
+    val phaseAState = transition?.animateFloat(
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(18_000, easing = LinearEasing)), label = "phaseA",
+    )
+    val phaseBState = transition?.animateFloat(
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(25_000, easing = LinearEasing)), label = "phaseB",
+    )
+    val phaseCState = transition?.animateFloat(
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(33_000, easing = LinearEasing)), label = "phaseC",
+    )
 
     Canvas(modifier = modifier.fillMaxSize()) {
+        val phaseA = phaseAState?.value ?: 0.4f
+        val phaseB = phaseBState?.value ?: 1.9f
+        val phaseC = phaseCState?.value ?: 3.6f
         val w = size.width
         val h = size.height
         val radius = max(w, h) * 0.85f
@@ -300,12 +185,12 @@ fun ArtworkMeshBackground(
         val t2 = (sin(phaseB) * 0.5f + 0.5f)
         val t3 = (cos(phaseC) * 0.5f + 0.5f)
 
-        // Slow color transformations staying strictly inside the cover's extracted palette.
-        val blob1Color = lerp(primary, accent, t1 * 0.65f)
-        val blob2Color = lerp(secondary, primary, t2 * 0.65f)
-        val blob3Color = lerp(accent, secondary, t3 * 0.65f)
+        // Compose lerp interpolates in OKLab. Keep the two broad washes tied to the dominant hue.
+        val blob1Color = lerp(primary, base, t1 * 0.26f)
+        val blob2Color = lerp(secondary, primary, t2 * 0.35f)
+        val blob3Color = lerp(accent, primary, t3 * 0.30f)
         val topTint = lerp(base, blob1Color, 0.35f)
-        val bottomTint = lerp(base, blob2Color, 0.22f)
+        val bottomTint = lerp(base, primary, 0.22f)
 
         drawRect(
             brush = Brush.verticalGradient(
@@ -313,47 +198,12 @@ fun ArtworkMeshBackground(
             ),
         )
 
-        val c1 = Offset(
-            x = w * (0.22f + 0.24f * cos(phaseA)),
-            y = h * (0.18f + 0.14f * sin(phaseB)),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(blob1Color.copy(alpha = 0.88f), blob1Color.copy(alpha = 0f)),
-                center = c1,
-                radius = radius,
-            ),
-            radius = radius,
-            center = c1,
-        )
-
-        val c2 = Offset(
-            x = w * (0.78f + 0.20f * sin(phaseB)),
-            y = h * (0.42f + 0.18f * cos(phaseC)),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(blob2Color.copy(alpha = 0.82f), blob2Color.copy(alpha = 0f)),
-                center = c2,
-                radius = radius * 0.95f,
-            ),
-            radius = radius * 0.95f,
-            center = c2,
-        )
-
-        val c3 = Offset(
-            x = w * (0.35f + 0.30f * sin(phaseC)),
-            y = h * (0.76f + 0.14f * cos(phaseA)),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(blob3Color.copy(alpha = 0.72f), blob3Color.copy(alpha = 0f)),
-                center = c3,
-                radius = radius * 0.9f,
-            ),
-            radius = radius * 0.9f,
-            center = c3,
-        )
+        drawArtworkField(first, blob1Color, radius, 0.88f,
+            Offset(0.24f * cos(phaseA), 0.14f * sin(phaseB)) * motion, Offset(0.22f, 0.18f))
+        drawArtworkField(second, blob2Color, radius, 0.82f,
+            Offset(0.20f * sin(phaseB), 0.18f * cos(phaseC)) * motion, Offset(0.78f, 0.42f))
+        drawArtworkField(third, blob3Color, radius, 0.72f,
+            Offset(0.30f * sin(phaseC), 0.14f * cos(phaseA)) * motion, Offset(0.35f, 0.76f))
 
         // Subtle scrim guarantees crisp contrast for player text, slider, and queue rows.
         drawRect(
@@ -410,7 +260,7 @@ internal fun miniPlayerArtworkColors(
         useLightText -> Color.White.copy(alpha = 0.78f)
         else -> base.secondaryContent
     }
-    val borderTint = lerp(palette.primary, palette.accent, 0.5f)
+    val borderTint = lerp(palette.primary, palette.accent, 0.5f * palette.accentField.influence)
     return ChromeBarColors(
         container = blendedBg,
         content = content,
@@ -435,7 +285,7 @@ internal fun miniPlayerOutlineBorder(
     val fraction = intensityPercent.coerceIn(0, 100) / 100f
     val widthDp = 1.0f + 0.75f * fraction
     val color = when {
-        artworkActive -> lerp(lerp(palette.primary, palette.accent, 0.5f), Color.White, 0.48f)
+        artworkActive -> lerp(lerp(palette.primary, palette.accent, 0.5f * palette.accentField.influence), Color.White, 0.48f)
             .copy(alpha = 0.18f + 0.54f * fraction)
         tintMode == ChromeBarTintMode.THEME -> scheme.primary.copy(alpha = 0.18f + 0.52f * fraction)
         else -> lerp(scheme.outlineVariant, scheme.primary, 0.35f).copy(alpha = 0.22f + 0.54f * fraction)
@@ -472,7 +322,7 @@ internal fun bottomBarActivePillColors(
         ChromeBarEffect.FLUID, ChromeBarEffect.DEPTH -> blendedLum
     }
     return if (effectiveLum < 0.44f) {
-        val pillTint = lerp(lerp(palette.accent, palette.primary, 0.4f), Color.White, 0.38f)
+        val pillTint = lerp(lerp(palette.primary, palette.accent, 0.6f * palette.accentField.influence), Color.White, 0.38f)
             .copy(alpha = 0.26f + 0.14f * fraction)
         pillTint to Color.White
     } else {
@@ -500,6 +350,10 @@ fun MiniPlayerArtworkBackground(
     val primary by animateColorAsState(palette.primary, tween(650), label = "miniBgPrimary")
     val secondary by animateColorAsState(palette.secondary, tween(650), label = "miniBgSecondary")
     val accent by animateColorAsState(palette.accent, tween(650), label = "miniBgAccent")
+    val first = animatedField(palette.mainField, 650)
+    val second = animatedField(palette.secondField, 650)
+    val third = animatedField(palette.accentField, 650)
+    val motion by animateFloatAsState(palette.motion, tween(650), label = "miniBgMotion")
 
     // Read infinite transition states inside Canvas draw phase so motion is silky 60-120 FPS
     // without triggering Compose recomposition on every frame, sharing one transition per bar.
@@ -559,13 +413,13 @@ fun MiniPlayerArtworkBackground(
 
         val livelyAccent = lerp(accent, Color.White, 0.16f)
         val livelyPrimary = lerp(primary, Color.White, 0.08f)
-        val blob1Color = lerp(livelyPrimary, livelyAccent, t1 * 0.80f)
+        val blob1Color = lerp(livelyPrimary, base, t1 * 0.32f)
         val blob2Color = lerp(secondary, livelyPrimary, t2 * 0.75f)
-        val blob3Color = lerp(livelyAccent, secondary, t3 * 0.70f)
+        val blob3Color = lerp(livelyAccent, livelyPrimary, t3 * 0.35f)
 
         val leftTint = lerp(base, blob1Color, 0.44f).copy(alpha = tintScale)
-        val midTint = lerp(base, secondary, 0.30f).copy(alpha = tintScale)
-        val rightTint = lerp(base, blob2Color, 0.42f).copy(alpha = tintScale)
+        val midTint = lerp(base, primary, 0.30f).copy(alpha = tintScale)
+        val rightTint = lerp(base, livelyPrimary, 0.42f).copy(alpha = tintScale)
 
         drawRect(
             brush = Brush.horizontalGradient(
@@ -573,53 +427,15 @@ fun MiniPlayerArtworkBackground(
             ),
         )
 
-        // Sweeping luminous pools sized tightly enough that drift is unmistakably visible on a bar.
-        val r1 = max(w * 0.42f, h * 1.45f)
-        val c1 = Offset(
-            x = w * (0.50f + 0.40f * cos(phaseA)),
-            y = h * (0.45f + 0.38f * sin(phaseB)),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(blob1Color.copy(alpha = 0.90f * tintScale), blob1Color.copy(alpha = 0f)),
-                center = c1,
-                radius = r1,
-            ),
-            radius = r1,
-            center = c1,
-        )
-
-        val r2 = max(w * 0.38f, h * 1.35f)
-        val c2 = Offset(
-            x = w * (0.50f - 0.38f * sin(phaseB)),
-            y = h * (0.55f - 0.35f * cos(phaseA)),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(blob2Color.copy(alpha = 0.85f * tintScale), blob2Color.copy(alpha = 0f)),
-                center = c2,
-                radius = r2,
-            ),
-            radius = r2,
-            center = c2,
-        )
+        drawArtworkField(first, blob1Color, max(w * 0.42f, h * 1.45f), 0.90f * tintScale,
+            Offset(0.40f * cos(phaseA), 0.38f * sin(phaseB)) * motion)
+        drawArtworkField(second, blob2Color, max(w * 0.38f, h * 1.35f), 0.85f * tintScale,
+            Offset(-0.38f * sin(phaseB), -0.35f * cos(phaseA)) * motion)
+        drawArtworkField(third, blob3Color, max(w * 0.30f, h * 1.1f), 0.58f * tintScale,
+            Offset(0.34f * sin(phaseC), 0.30f * cos(phaseC)) * motion)
 
         when (effect) {
             ChromeBarEffect.FLUID -> {
-                val r3 = max(w * 0.30f, h * 1.1f)
-                val c3 = Offset(
-                    x = w * (0.50f + 0.34f * sin(phaseC)),
-                    y = h * (0.50f + 0.30f * cos(phaseC)),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(blob3Color.copy(alpha = 0.58f * tintScale), blob3Color.copy(alpha = 0f)),
-                        center = c3,
-                        radius = r3,
-                    ),
-                    radius = r3,
-                    center = c3,
-                )
                 drawRect(color = Color.Black.copy(alpha = 0.14f * clamped))
             }
             ChromeBarEffect.GLASS -> {
@@ -631,7 +447,7 @@ fun MiniPlayerArtworkBackground(
                         1f to Color.Black.copy(alpha = 0.16f * clamped),
                     ),
                 )
-                val sheenX = w * (0.50f + 0.48f * cos(phaseC))
+                val sheenX = w * (0.50f + 0.48f * motion * cos(phaseC))
                 val sheenRadius = max(w * 0.34f, h * 1.3f)
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -651,7 +467,7 @@ fun MiniPlayerArtworkBackground(
                 for (i in 0 until starCount) {
                     val seedX = ((i * 73 + 19) % 100) / 100f
                     val seedY = ((i * 41 + 13) % 86 + 7) / 100f
-                    val speed = 0.08f + (i % 3) * 0.04f
+                    val speed = motion * (0.08f + (i % 3) * 0.04f)
                     val drift = (phaseC / (2f * PI.toFloat())) * speed
                     val x = ((seedX + drift) % 1f) * w
                     val y = seedY * h + sin(phaseB + i * 0.9f) * (h * 0.04f)
@@ -669,13 +485,13 @@ fun MiniPlayerArtworkBackground(
                 // Counter-moving foreground parallax highlight + sculpted 3D bevel & inner shadow.
                 val causticR = max(w * 0.36f, h * 1.45f)
                 val causticCenter = Offset(
-                    x = w * (0.50f - 0.42f * cos(phaseA)),
-                    y = h * (0.20f + 0.25f * sin(phaseC)),
+                    x = w * (0.50f - 0.42f * motion * cos(phaseA)),
+                    y = h * (0.20f + 0.25f * motion * sin(phaseC)),
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            lerp(livelyAccent, Color.White, 0.32f).copy(alpha = 0.52f * clamped),
+                            lerp(livelyPrimary, Color.White, 0.32f).copy(alpha = 0.38f * clamped),
                             Color.Transparent,
                         ),
                         center = causticCenter,
@@ -695,58 +511,4 @@ fun MiniPlayerArtworkBackground(
             }
         }
     }
-}
-
-private fun circularBucketDistance(a: Int, b: Int): Int {
-    val diff = abs(a - b)
-    return min(diff, 12 - diff)
-}
-
-private fun shiftHue(color: Color, deltaHue: Float, targetV: Float): Color {
-    val argb = color.toArgb()
-    val r = ((argb ushr 16) and 0xFF) / 255f
-    val g = ((argb ushr 8) and 0xFF) / 255f
-    val b = (argb and 0xFF) / 255f
-    val hsv = FloatArray(3)
-    rgbToHsv(r, g, b, hsv)
-    val newHue = ((hsv[0] + deltaHue) % 360f + 360f) % 360f
-    return hsvColor(newHue, hsv[1].coerceIn(0.24f, 0.80f), targetV.coerceIn(0.16f, 0.50f))
-}
-
-private fun rgbToHsv(r: Float, g: Float, b: Float, out: FloatArray) {
-    val maxC = max(r, max(g, b))
-    val minC = min(r, min(g, b))
-    val delta = maxC - minC
-    val h = when {
-        delta == 0f -> 0f
-        maxC == r -> 60f * (((g - b) / delta) % 6f)
-        maxC == g -> 60f * (((b - r) / delta) + 2f)
-        else -> 60f * (((r - g) / delta) + 4f)
-    }
-    out[0] = (h + 360f) % 360f
-    out[1] = if (maxC == 0f) 0f else delta / maxC
-    out[2] = maxC
-}
-
-private fun hsvColor(hue: Float, saturation: Float, value: Float): Color {
-    val h = ((hue % 360f) + 360f) % 360f
-    val s = saturation.coerceIn(0f, 1f)
-    val v = value.coerceIn(0f, 1f)
-    val c = v * s
-    val x = c * (1f - abs((h / 60f) % 2f - 1f))
-    val m = v - c
-    val (r1, g1, b1) = when {
-        h < 60f -> Triple(c, x, 0f)
-        h < 120f -> Triple(x, c, 0f)
-        h < 180f -> Triple(0f, c, x)
-        h < 240f -> Triple(0f, x, c)
-        h < 300f -> Triple(x, 0f, c)
-        else -> Triple(c, 0f, x)
-    }
-    return Color(
-        red = (r1 + m).coerceIn(0f, 1f),
-        green = (g1 + m).coerceIn(0f, 1f),
-        blue = (b1 + m).coerceIn(0f, 1f),
-        alpha = 1f,
-    )
 }
