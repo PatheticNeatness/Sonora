@@ -2,13 +2,36 @@ package com.takt.music
 
 import androidx.compose.ui.graphics.luminance
 import com.takt.music.ui.ArtworkColorPalette
+import com.takt.music.ui.artworkHighlight
+import com.takt.music.ui.barLightCenter
 import com.takt.music.ui.extractPaletteFromArgb
+import kotlin.math.PI
 import org.junit.Assert.*
 import org.junit.Test
 
 class ArtworkPaletteTest {
     private val navy = 0xff02283e.toInt()
     private val green = 0xff00cc44.toInt()
+
+    @Test fun barSweepCrossesMostOfTheBarEvenWithoutAccentColors() {
+        for (color in listOf(navy, 0xff888888.toInt(), -1)) {
+            val palette = extractPaletteFromArgb(IntArray(64) { color })
+            val points = (0..64).map { barLightCenter((it * PI / 32).toFloat(), palette.motion) }
+            assertTrue(points.all { it in 0f..1f })
+            assertTrue(points.max() - points.min() >= 0.69f)
+            assertEquals(points.first(), points.last(), 0.0001f)
+        }
+    }
+
+    @Test fun movingHighlightStaysBlueOnNavyAndReadableOnBrightCovers() {
+        for (color in listOf(navy, green, -1, 0xff000000.toInt(), 0xffffcc00.toInt())) {
+            val palette = extractPaletteFromArgb(IntArray(64) { color })
+            val highlight = artworkHighlight(palette.primary)
+            assertTrue(highlight.luminance() - palette.base.luminance() > 0.07f)
+            assertTrue(1.05f / (highlight.luminance() + 0.05f) >= 4.5f)
+            if (color == navy) assertTrue(highlight.blue > highlight.green && highlight.green > highlight.red)
+        }
+    }
 
     @Test fun smallSaturatedDetailsStayLocalOnBlueArtwork() {
         val pixels = IntArray(4096) {

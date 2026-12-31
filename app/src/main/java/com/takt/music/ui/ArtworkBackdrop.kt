@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
@@ -119,6 +120,18 @@ private fun animatedField(field: ArtworkField, duration: Int): ArtworkField {
     return ArtworkField(coverage, center)
 }
 
+// A cover with one large color still needs visible motion. Keep the travel independent
+// of accent coverage and create contrast using a lighter shade of the dominant color.
+internal fun artworkTravel(motion: Float) = 0.72f + 0.28f * motion.coerceIn(0f, 1f)
+
+internal fun artworkHighlight(primary: Color): Color {
+    val lift = ((0.15f - primary.luminance()) * 1.65f).coerceIn(0f, 0.22f)
+    return lerp(primary, Color.White, lift)
+}
+
+internal fun barLightCenter(phase: Float, motion: Float) =
+    0.5f + 0.43f * artworkTravel(motion) * sin(phase)
+
 private fun DrawScope.drawArtworkField(
     field: ArtworkField,
     color: Color,
@@ -162,12 +175,13 @@ fun ArtworkMeshBackground(
     val third = animatedField(palette.accentField, 900)
     val motion by animateFloatAsState(palette.motion, tween(900), label = "npBgMotion")
 
+    val highlight = remember(primary) { artworkHighlight(primary) }
     val transition = if (animate) rememberInfiniteTransition(label = "npBgFlow") else null
     val phaseAState = transition?.animateFloat(
-        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(18_000, easing = LinearEasing)), label = "phaseA",
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(14_000, easing = LinearEasing)), label = "phaseA",
     )
     val phaseBState = transition?.animateFloat(
-        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(25_000, easing = LinearEasing)), label = "phaseB",
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(19_000, easing = LinearEasing)), label = "phaseB",
     )
     val phaseCState = transition?.animateFloat(
         0f, (2 * PI).toFloat(), infiniteRepeatable(tween(33_000, easing = LinearEasing)), label = "phaseC",
@@ -186,7 +200,8 @@ fun ArtworkMeshBackground(
         val t3 = (cos(phaseC) * 0.5f + 0.5f)
 
         // Compose lerp interpolates in OKLab. Keep the two broad washes tied to the dominant hue.
-        val blob1Color = lerp(primary, base, t1 * 0.26f)
+        val travel = if (animate) artworkTravel(motion) else motion
+        val blob1Color = if (animate) lerp(highlight, primary, t1 * 0.6f) else lerp(primary, base, t1 * 0.26f)
         val blob2Color = lerp(secondary, primary, t2 * 0.35f)
         val blob3Color = lerp(accent, primary, t3 * 0.30f)
         val topTint = lerp(base, blob1Color, 0.35f)
@@ -198,12 +213,17 @@ fun ArtworkMeshBackground(
             ),
         )
 
+        if (animate) {
+            // Carry light below the cover, where the main field is often hidden by the artwork.
+            drawArtworkField(first, highlight, radius * 0.64f, 0.64f,
+                Offset(0.39f * sin(phaseB), 0.12f * cos(phaseA)) * travel, Offset(0.55f, 1f))
+        }
         drawArtworkField(first, blob1Color, radius, 0.88f,
-            Offset(0.24f * cos(phaseA), 0.14f * sin(phaseB)) * motion, Offset(0.22f, 0.18f))
+            Offset(0.24f * cos(phaseA), 0.14f * sin(phaseB)) * travel, Offset(0.22f, 0.18f))
         drawArtworkField(second, blob2Color, radius, 0.82f,
-            Offset(0.20f * sin(phaseB), 0.18f * cos(phaseC)) * motion, Offset(0.78f, 0.42f))
+            Offset(0.20f * sin(phaseB), 0.18f * cos(phaseC)) * travel, Offset(0.78f, 0.42f))
         drawArtworkField(third, blob3Color, radius, 0.72f,
-            Offset(0.30f * sin(phaseC), 0.14f * cos(phaseA)) * motion, Offset(0.35f, 0.76f))
+            Offset(0.30f * sin(phaseC), 0.14f * cos(phaseA)) * travel, Offset(0.35f, 0.76f))
 
         // Subtle scrim guarantees crisp contrast for player text, slider, and queue rows.
         drawRect(
@@ -355,6 +375,8 @@ fun MiniPlayerArtworkBackground(
     val third = animatedField(palette.accentField, 650)
     val motion by animateFloatAsState(palette.motion, tween(650), label = "miniBgMotion")
 
+    val highlight = remember(primary) { artworkHighlight(primary) }
+
     // Read infinite transition states inside Canvas draw phase so motion is silky 60-120 FPS
     // without triggering Compose recomposition on every frame, sharing one transition per bar.
     val transition = if (animate && clamped > 0.001f) rememberInfiniteTransition(label = "miniBgFlow") else null
@@ -362,7 +384,7 @@ fun MiniPlayerArtworkBackground(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 7_500, easing = LinearEasing),
+            animation = tween(durationMillis = 6_400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "miniPhaseA",
@@ -371,7 +393,7 @@ fun MiniPlayerArtworkBackground(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 10_800, easing = LinearEasing),
+            animation = tween(durationMillis = 9_200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "miniPhaseB",
@@ -413,22 +435,40 @@ fun MiniPlayerArtworkBackground(
 
         val livelyAccent = lerp(accent, Color.White, 0.16f)
         val livelyPrimary = lerp(primary, Color.White, 0.08f)
-        val blob1Color = lerp(livelyPrimary, base, t1 * 0.32f)
+        val travel = if (animate) artworkTravel(motion) else motion
+        val blob1Color = if (animate) lerp(highlight, primary, t2 * 0.45f)
+            else lerp(livelyPrimary, base, t1 * 0.32f)
         val blob2Color = lerp(secondary, livelyPrimary, t2 * 0.75f)
         val blob3Color = lerp(livelyAccent, livelyPrimary, t3 * 0.35f)
 
-        val leftTint = lerp(base, blob1Color, 0.44f).copy(alpha = tintScale)
-        val midTint = lerp(base, primary, 0.30f).copy(alpha = tintScale)
-        val rightTint = lerp(base, livelyPrimary, 0.42f).copy(alpha = tintScale)
+        if (animate) {
+            // A broad light band traverses the full height of narrow bars, even for
+            // monochrome covers. The tint slider still controls the entire wash.
+            val center = w * barLightCenter(phaseA, motion)
+            val span = w * (0.32f + 0.08f * t3)
+            val shade = lerp(base, primary, 0.16f).copy(alpha = tintScale)
+            val shoulder = lerp(base, primary, 0.55f).copy(alpha = tintScale)
+            drawRect(brush = Brush.horizontalGradient(
+                colors = listOf(shade, shoulder, blob1Color.copy(alpha = tintScale), shoulder, shade),
+                startX = center - span,
+                endX = center + span,
+            ))
+        } else {
+            val leftTint = lerp(base, blob1Color, 0.44f).copy(alpha = tintScale)
+            val midTint = lerp(base, primary, 0.30f).copy(alpha = tintScale)
+            val rightTint = lerp(base, livelyPrimary, 0.42f).copy(alpha = tintScale)
 
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(leftTint, midTint, rightTint),
-            ),
-        )
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(leftTint, midTint, rightTint),
+                ),
+            )
+        }
 
-        drawArtworkField(first, blob1Color, max(w * 0.42f, h * 1.45f), 0.90f * tintScale,
-            Offset(0.40f * cos(phaseA), 0.38f * sin(phaseB)) * motion)
+        // A second, slower moving pool keeps the background alive at the turnarounds.
+        val drift = if (animate) Offset(0.39f * cos(phaseB), 0.32f * sin(phaseC))
+            else Offset(0.40f * cos(phaseA), 0.38f * sin(phaseB))
+        drawArtworkField(first, blob1Color, max(w * 0.42f, h * 1.45f), 0.90f * tintScale, drift * travel)
         drawArtworkField(second, blob2Color, max(w * 0.38f, h * 1.35f), 0.85f * tintScale,
             Offset(-0.38f * sin(phaseB), -0.35f * cos(phaseA)) * motion)
         drawArtworkField(third, blob3Color, max(w * 0.30f, h * 1.1f), 0.58f * tintScale,
@@ -447,7 +487,7 @@ fun MiniPlayerArtworkBackground(
                         1f to Color.Black.copy(alpha = 0.16f * clamped),
                     ),
                 )
-                val sheenX = w * (0.50f + 0.48f * motion * cos(phaseC))
+                val sheenX = w * (0.50f + 0.48f * travel * cos(phaseC))
                 val sheenRadius = max(w * 0.34f, h * 1.3f)
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -485,7 +525,7 @@ fun MiniPlayerArtworkBackground(
                 // Counter-moving foreground parallax highlight + sculpted 3D bevel & inner shadow.
                 val causticR = max(w * 0.36f, h * 1.45f)
                 val causticCenter = Offset(
-                    x = w * (0.50f - 0.42f * motion * cos(phaseA)),
+                    x = w * (0.50f - 0.42f * travel * cos(phaseA)),
                     y = h * (0.20f + 0.25f * motion * sin(phaseC)),
                 )
                 drawCircle(
