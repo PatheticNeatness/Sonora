@@ -21,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -130,9 +132,6 @@ internal fun artworkHighlight(primary: Color): Color {
     val lift = ((0.15f - primary.luminance()) * 1.65f).coerceIn(0f, 0.22f)
     return lerp(primary, Color.White, lift)
 }
-
-internal fun barLightCenter(phase: Float, motion: Float) =
-    0.5f + 0.43f * artworkTravel(motion) * sin(phase)
 
 // Each bar samples its own timing once. Mixing the three cycles gives smooth variations
 // in speed and direction without generating random coordinates on every frame.
@@ -411,7 +410,6 @@ internal class BarTones(container: Color, base: Color, primary: Color, secondary
     }
 
     val glow = tone(primary, 0.10f)
-    val wash = tone(primary, 0.055f)
     val secondaryGlow = tone(secondary, 0.065f)
     val accentGlow = tone(accent, 0.075f)
 }
@@ -436,7 +434,6 @@ fun MiniPlayerArtworkBackground(
     val primary by animateColorAsState(palette.primary, tween(650), label = "miniBgPrimary")
     val secondary by animateColorAsState(palette.secondary, tween(650), label = "miniBgSecondary")
     val accent by animateColorAsState(palette.accent, tween(650), label = "miniBgAccent")
-    val first = animatedField(palette.mainField, 650)
     val second = animatedField(palette.secondField, 650)
     val third = animatedField(palette.accentField, 650)
     val motion by animateFloatAsState(palette.motion, tween(650), label = "miniBgMotion")
@@ -454,6 +451,9 @@ fun MiniPlayerArtworkBackground(
     // without triggering Compose recomposition on every frame, sharing one transition per bar.
     val transition = if (animate && clamped > 0.001f) rememberInfiniteTransition(label = "miniBgFlow") else null
     val flow = remember { BarFlow() }
+    val cloud = remember { BarCloud() }
+    val texture = remember { Bitmap.createBitmap(BarCloud.WIDTH, BarCloud.HEIGHT, Bitmap.Config.ARGB_8888) }
+    val image = remember(texture) { texture.asImageBitmap() }
     val phaseAState = transition?.animateFloat(
         0f, (2 * PI).toFloat(), infiniteRepeatable(tween(flow.lightMs, easing = LinearEasing)), label = "miniPhaseA",
     )
@@ -482,18 +482,9 @@ fun MiniPlayerArtworkBackground(
 
         val w = size.width
         val h = size.height
-        val travel = if (animate) artworkTravel(motion) else motion
-        // Layer two broad, independently drifting pools over a continuous midtone.
-        // Keep the smaller colors tied to their actual share of the cover.
-        val lightX = if (animate) barLightCenter(phaseA, motion) - 0.5f else -0.24f
-        drawArtworkField(first, tones.glow, max(w * 0.60f, h * 1.8f), 0.78f * tintScale,
-            Offset(lightX, 0.34f * sin(phaseC)))
-        drawArtworkField(first, tones.wash, max(w * 0.54f, h * 1.6f), 0.74f * tintScale,
-            Offset(-0.41f * cos(phaseB), -0.32f * cos(phaseC)) * travel)
-        drawArtworkField(second, tones.secondaryGlow, max(w * 0.47f, h * 1.4f), 0.72f * tintScale,
-            Offset(-0.38f * sin(phaseB), -0.35f * cos(phaseA)) * motion)
-        drawArtworkField(third, tones.accentGlow, max(w * 0.39f, h * 1.2f), 0.56f * tintScale,
-            Offset(0.34f * sin(phaseC), 0.30f * cos(phaseC)) * motion)
+        cloud.render(tones, second, third, phaseA, phaseB, phaseC)
+        texture.setPixels(cloud.pixels, 0, BarCloud.WIDTH, 0, 0, BarCloud.WIDTH, BarCloud.HEIGHT)
+        drawImage(image, dstSize = IntSize(w.toInt(), h.toInt()), alpha = tintScale)
 
         when (effect) {
             ChromeBarEffect.FLUID -> {
@@ -508,7 +499,7 @@ fun MiniPlayerArtworkBackground(
                         1f to Color.Black.copy(alpha = 0.16f * clamped),
                     ),
                 )
-                val sheenX = w * (0.50f + 0.48f * travel * cos(phaseC))
+                val sheenX = w * (0.50f + 0.12f * motion * cos(phaseC))
                 val sheenRadius = max(w * 0.34f, h * 1.3f)
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -546,13 +537,13 @@ fun MiniPlayerArtworkBackground(
                 // Counter-moving foreground parallax highlight + sculpted 3D bevel & inner shadow.
                 val causticR = max(w * 0.36f, h * 1.45f)
                 val causticCenter = Offset(
-                    x = w * (0.50f - 0.42f * travel * cos(phaseA)),
+                    x = w * (0.50f - 0.13f * motion * cos(phaseA)),
                     y = h * (0.20f + 0.25f * motion * sin(phaseC)),
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            tones.glow.copy(alpha = 0.36f * clamped),
+                            tones.glow.copy(alpha = 0.26f * clamped),
                             tones.glow.copy(alpha = 0f),
                         ),
                         center = causticCenter,

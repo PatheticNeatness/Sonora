@@ -9,7 +9,7 @@ import com.takt.music.ui.ArtworkColorPalette
 import com.takt.music.ui.BarFlow
 import com.takt.music.ui.playerLightPosition
 import com.takt.music.ui.artworkHighlight
-import com.takt.music.ui.barLightCenter
+import com.takt.music.ui.BarCloud
 import com.takt.music.ui.extractPaletteFromArgb
 import kotlin.math.PI
 import kotlin.math.abs
@@ -36,7 +36,7 @@ class ArtworkPaletteTest {
                 for (tint in listOf(0.25f, 0.54f, 0.75f, 1f)) {
                     val tones = BarTones(container, p.base, p.primary, p.secondary, p.accent, tint)
                     val floor = light(tones.surface)
-                    for (color in listOf(tones.glow, tones.wash, tones.secondaryGlow, tones.accentGlow)) {
+                    for (color in listOf(tones.glow, tones.secondaryGlow, tones.accentGlow)) {
                         assertTrue(abs(light(color) - floor) <= 0.11f)
                     }
                     assertTrue(light(tones.glow) - floor > 0.055f)
@@ -51,27 +51,34 @@ class ArtworkPaletteTest {
         val previous = light(artworkHighlight(p.primary)) - light(lerp(p.base, p.primary, 0.16f))
         val tones = BarTones(Color.Black, p.base, p.primary, p.secondary, p.accent, 1f)
         assertTrue(light(tones.glow) - light(tones.surface) < previous * 0.4f)
-        for (c in listOf(tones.surface, tones.glow, tones.wash)) {
+        for (c in listOf(tones.surface, tones.glow)) {
             assertTrue(c.blue > c.green && c.green > c.red)
         }
     }
 
-    @Test fun barMotionIsSlowerAndVariesSmoothlyAcrossCycles() {
+    @Test fun cloudMotionKeepsItsPaceAndHasNoSeamsAtCycleBoundaries() {
         val turn = (2 * PI).toFloat()
-        val starts = mutableSetOf<Float>()
+        val p = extractPaletteFromArgb(IntArray(100) { if (it < 70) navy else green })
+        val tones = BarTones(Color.Black, p.base, p.primary, p.secondary, p.accent, 1f)
+        val cloud = BarCloud()
+        val starts = mutableSetOf<Int>()
         repeat(24) { seed ->
             val flow = BarFlow(Random(seed))
             assertTrue(flow.lightMs in 10800..13600)
-            fun center(ms: Int): Float {
-                fun phase(period: Int) = turn * (ms % period) / period
-                return barLightCenter(flow.light(phase(flow.lightMs), phase(flow.poolMs), phase(flow.tiltMs)), 1f)
+            fun frame(a: Float, b: Float, c: Float): IntArray {
+                cloud.render(tones, p.secondField, p.accentField, flow.light(a,b,c), flow.pool(b,c), flow.tilt(c))
+                return cloud.pixels.copyOf()
             }
-            starts += center(0)
-            val samples = (0..60000 step 20).map(::center)
-            assertTrue(samples.max() - samples.min() > 0.84f)
-            assertTrue(samples.zipWithNext().all { (x, y) -> abs(x - y) < 0.008f })
-            assertTrue((0..flow.lightMs step 200).any { abs(center(it) - center(it + flow.lightMs)) > 0.05f })
-            assertEquals(cos(flow.pool(0f, turn)), cos(flow.pool(turn, 0f)), 0.00001f)
+            val start = frame(0f,0f,0f)
+            starts += start.contentHashCode()
+            for (end in listOf(frame(turn,0f,0f), frame(0f,turn,0f), frame(0f,0f,turn))) {
+                assertTrue(start.indices.all { i ->
+                    (0..16 step 8).all { shift ->
+                        abs(((end[i] ushr shift) and 255) - ((start[i] ushr shift) and 255)) <= 1
+                    }
+                })
+            }
+            assertFalse(start.contentEquals(frame(turn, turn * flow.lightMs / flow.poolMs, turn * flow.lightMs / flow.tiltMs)))
         }
         assertTrue(starts.size > 20)
     }
@@ -88,13 +95,19 @@ class ArtworkPaletteTest {
         }
     }
 
-    @Test fun barSweepCrossesMostOfTheBarEvenWithoutAccentColors() {
+    @Test fun cloudsChangeLocallyAcrossBothAxesEvenWithoutAccentColors() {
         for (color in listOf(navy, 0xff888888.toInt(), -1)) {
-            val palette = extractPaletteFromArgb(IntArray(64) { color })
-            val points = (0..64).map { barLightCenter((it * PI / 32).toFloat(), palette.motion) }
-            assertTrue(points.all { it in 0f..1f })
-            assertTrue(points.max() - points.min() >= 0.69f)
-            assertEquals(points.first(), points.last(), 0.0001f)
+            val p = extractPaletteFromArgb(IntArray(64) { color })
+            val tones = BarTones(Color.Black, p.base, p.primary, p.secondary, p.accent, 1f)
+            val cloud = BarCloud()
+            cloud.render(tones, p.secondField, p.accentField, 0f, 0f, 0f)
+            val before = cloud.pixels.copyOf()
+            cloud.render(tones, p.secondField, p.accentField, 1.8f, 1.2f, 0.9f)
+            val changes = before.indices.map { (cloud.pixels[it] and 255) - (before[it] and 255) }
+            assertTrue(changes.any { it > 5 } && changes.any { it < -5 })
+            val bottom = (BarCloud.HEIGHT - 1) * BarCloud.WIDTH
+            assertTrue((0 until BarCloud.WIDTH).count { abs(changes[it] - changes[bottom + it]) > 4 } > 12)
+            assertTrue(cloud.pixels.all { it ushr 24 == 255 })
         }
     }
 
